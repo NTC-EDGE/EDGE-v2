@@ -8,7 +8,7 @@ import {
   View,
   useWindowDimensions,
 } from 'react-native';
-import { AnimatedCard, Icon as Lucide, SPACING, TYPOGRAPHY, useTheme, SkeletonLoader } from '@edge/ui';
+import { AnimatedCard, Icon as Lucide, SPACING, TYPOGRAPHY, useTheme, SkeletonLoader, formatStatusBadgeLabel } from '@edge/ui';
 import { useRole } from '../../shell/context/RoleContext';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { useAdminApplications, ApplicationSummaryDto } from '@edge/api';
@@ -377,6 +377,7 @@ export function DashboardScreen(): React.ReactElement {
               applications.slice(0, 5).map((app, idx) => {
                 const statusDot = app.status === 'Approved' || app.status === 'Completed' ? '#10B981' :
                   app.status === 'Returned' ? '#EF4444' :
+                  app.status === 'ReturnedForOp' ? '#7C3AED' :
                   app.status === 'Evaluating' ? '#3B82F6' : '#F59E0B';
 
                 const applicantName = app.filingUser?.name ?? app.filingUser?.company?.name ?? 'Applicant';
@@ -394,7 +395,7 @@ export function DashboardScreen(): React.ReactElement {
                     <View style={[styles.actDot, { backgroundColor: statusDot }]} />
                     <View style={styles.actText}>
                       <Text style={[styles.actTitle, { color: textColor }]} numberOfLines={1}>
-                        {appIdentifier} — {app.status}
+                        {appIdentifier} — {formatStatusBadgeLabel(app.status)}
                       </Text>
                       <Text style={[styles.actMeta, { color: mutedColor }]}>
                         {formatRelativeTime(app.createdAt)} · {applicantName}

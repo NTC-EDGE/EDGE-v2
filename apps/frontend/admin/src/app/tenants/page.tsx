@@ -5,7 +5,6 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   Building2,
-  Building,
   Plus,
   Search,
   MapPin,
@@ -27,6 +26,7 @@ import { Tenant, Region } from "@edge/api";
 import { Button } from "@/components/ui/button";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { DataTable } from "@/components/ui/data-table";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import {
   Dialog,
   DialogContent,
@@ -100,8 +100,8 @@ export default function TenantsPage() {
       name: "",
       code: "",
       description: "",
-      regionId: regions.length > 0 ? regions[0].id : "",
-      isActive: false,
+      regionId: "",
+      isActive: true,
     });
     setErrorMsg(null);
     setIsCreateOpen(true);
@@ -153,6 +153,12 @@ export default function TenantsPage() {
 
   const handleCreateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!formData.regionId) {
+      const msg = "Please select a Regional Office / Region.";
+      setErrorMsg(msg);
+      setToast({ message: msg, type: "error" });
+      return;
+    }
     setSubmitting(true);
     setErrorMsg(null);
 
@@ -162,10 +168,11 @@ export default function TenantsPage() {
         code: formData.code,
         description: formData.description,
         regionId: formData.regionId,
+        isActive: formData.isActive,
       });
       await mutate();
       setToast({
-        message: `Tenant "${formData.name}" and its equivalent Main Office (${formData.code.toUpperCase()}-MAIN) were created successfully.`,
+        message: `Tenant "${formData.name}" created successfully.`,
         type: "success",
       });
       setIsCreateOpen(false);
@@ -181,6 +188,12 @@ export default function TenantsPage() {
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (selectedTenant === null) return;
+    if (!formData.regionId) {
+      const msg = "Please select a Regional Office / Region.";
+      setErrorMsg(msg);
+      setToast({ message: msg, type: "error" });
+      return;
+    }
 
     setSubmitting(true);
     setErrorMsg(null);
@@ -225,38 +238,24 @@ export default function TenantsPage() {
   };
 
   return (
-    <div className="space-y-6 transition-colors duration-200">
-      {/* Header Banner */}
-      <div className="p-5 md:p-6 rounded-2xl bg-white dark:bg-gradient-to-r dark:from-slate-900 dark:via-slate-900/90 dark:to-indigo-950/60 border border-slate-200 dark:border-slate-800 shadow-md dark:shadow-xl relative overflow-hidden transition-colors duration-200">
-        <div className="absolute top-0 right-0 p-8 opacity-10 pointer-events-none">
-          <Building2 className="w-64 h-64 text-indigo-600 dark:text-indigo-400" />
-        </div>
-        <div className="relative z-10 flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2 mb-2">
-              <span className="px-2.5 py-0.5 rounded-full bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 text-xs font-semibold border border-indigo-500/30 flex items-center gap-1.5">
-                <Building className="w-3.5 h-3.5" /> System & Regional Branches
-              </span>
-            </div>
-            <h1 className="text-2xl md:text-3xl font-extrabold text-slate-900 dark:text-white tracking-tight">
-              Tenants & Regional Offices Directory
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1 max-w-2xl">
-              Register organizational tenant branches, map regional ownership, and manage staff & client access controls.
-            </p>
-          </div>
-
-          {canManageTenants && (
+    <div className="w-full space-y-6 transition-colors duration-200">
+      <AdminPageHeader
+        title="Tenants & Regional Offices"
+        description="Register regional office tenants, map region ownership, and manage branch access."
+        icon={Building2}
+        accent="indigo"
+        actions={
+          canManageTenants ? (
             <Button
               onClick={handleOpenCreate}
-              className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-5 py-2.5 rounded-xl shadow-lg shadow-indigo-600/30 flex items-center gap-2 shrink-0"
+              className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-2 shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>Register New Tenant</span>
             </Button>
-          )}
-        </div>
-      </div>
+          ) : undefined
+        }
+      />
 
       {/* Search and Filters Bar */}
       <div className="flex flex-col sm:flex-row items-center justify-between gap-4 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 rounded-2xl shadow-sm dark:shadow-xl transition-colors duration-200">
@@ -446,13 +445,20 @@ export default function TenantsPage() {
               </div>
             )}
 
-            {/* Status Informational Note */}
-            <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <label className="flex items-center justify-between gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 cursor-pointer">
               <div>
-                <span className="font-semibold">Default Inactive Status:</span> Newly provisioned tenant organizations are created as <strong>Inactive</strong> by default until activated by an administrator.
+                <p className="text-xs font-semibold text-slate-900 dark:text-white">Activate tenant immediately</p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Allow assigned staff to sign in right away.
+                </p>
               </div>
-            </div>
+              <input
+                type="checkbox"
+                checked={formData.isActive}
+                onChange={(e) => setFormData({ ...formData, isActive: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+              />
+            </label>
 
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">Tenant Name *</label>
@@ -487,6 +493,9 @@ export default function TenantsPage() {
                   onChange={(e) => setFormData({ ...formData, regionId: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
                 >
+                  <option value="" disabled>
+                    Select Regional Office / Region...
+                  </option>
                   {regions.map((reg) => (
                     <option key={reg.id} value={reg.id}>
                       {reg.name} ({reg.code})
@@ -574,6 +583,9 @@ export default function TenantsPage() {
                   onChange={(e) => setFormData({ ...formData, regionId: e.target.value })}
                   className="w-full px-3.5 py-2.5 bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 rounded-lg text-sm text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 cursor-pointer"
                 >
+                  <option value="" disabled>
+                    Select Regional Office / Region...
+                  </option>
                   {regions.map((reg) => (
                     <option key={reg.id} value={reg.id}>
                       {reg.name} ({reg.code})

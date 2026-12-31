@@ -34,6 +34,7 @@ export interface InfoRowProps {
 export interface ApplicationDetailsTabProps {
   app: ApplicationData;
   isEditable: boolean;
+  canAmendServiceNotes?: boolean;
   updateApplication: (id: string, patch: Partial<ApplicationData>) => void;
   selectedApplicantIndex?: number;
   onSelectApplicantIndex?: (index: number) => void;

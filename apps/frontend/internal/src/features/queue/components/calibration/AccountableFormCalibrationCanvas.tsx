@@ -1102,9 +1102,10 @@ export function AccountableFormCalibrationCanvas({
                         {
                           style: {
                             width: '100%',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: isPhotoField || isQrField ? 'normal' : 'nowrap',
+                            overflow: 'visible',
+                            whiteSpace: 'normal',
+                            wordBreak: 'break-word',
+                            overflowWrap: 'anywhere',
                             textAlign: isPhotoField || isQrField ? 'center' : (field.textAlign ?? 'left'),
                             fontFamily: field.isMonospace
                               ? '"Courier New", Courier, monospace'
@@ -1112,7 +1113,7 @@ export function AccountableFormCalibrationCanvas({
                             fontSize: `${scaledFontPx}px`,
                             fontWeight: field.fontWeight ?? 'normal',
                             color: showLiveValues ? '#0F172A' : '#991B1B',
-                            lineHeight: 1.15,
+                            lineHeight: 1.18,
                             pointerEvents: 'none',
                           },
                         },

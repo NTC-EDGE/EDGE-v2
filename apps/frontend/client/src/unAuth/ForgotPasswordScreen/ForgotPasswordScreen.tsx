@@ -1,5 +1,5 @@
 import { styles } from "./ForgotPasswordScreen.styles";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -14,8 +14,12 @@ import { COLORS, SHADOWS } from "../../shared/theme/tokens";
 import { Input } from "../../shared/components/Input";
 import { Button } from "../../shared/components/Button";
 import { Logo } from "../../shared/components/Logo";
+import {
+  HumanVerificationBox,
+  HumanVerificationBoxHandle,
+} from "../SignUpScreen/HumanVerificationBox";
 import { useAppNavigation } from "../../navigation";
-import { isClerkAPIResponseError } from "@clerk/expo";
+import { parseAuthError } from "@edge/api";
 import { useSignIn } from "@clerk/expo/legacy";
 
 interface ResetFirstFactor {
@@ -64,6 +68,17 @@ export function ForgotPasswordScreen() {
   const [generalError, setGeneralError] = useState("");
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [isHumanVerified, setIsHumanVerified] = useState(false);
+  const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
+
+  const handleHumanVerificationChange = useCallback((verified: boolean) => {
+    setIsHumanVerified(verified);
+    if (verified) {
+      setGeneralError((prev) =>
+        prev.toLowerCase().includes("human verification") ? "" : prev
+      );
+    }
+  }, []);
 
   // Verification and new password states
   const [pendingVerification, setPendingVerification] = useState(false);
@@ -118,6 +133,14 @@ export function ForgotPasswordScreen() {
   const handlePasswordReset = async () => {
     if (!validate()) return;
 
+    const humanPassed =
+      isHumanVerified ||
+      (humanCheckRef.current !== null && (await humanCheckRef.current.ensureVerified()));
+    if (!humanPassed) {
+      setGeneralError("Please complete the human verification check to request a reset code.");
+      return;
+    }
+
     setLoading(true);
     setGeneralError("");
 
@@ -130,17 +153,9 @@ export function ForgotPasswordScreen() {
     }
 
     try {
-      let si = signIn;
-      try {
-        si = await signIn.create({
-          strategy: "reset_password_email_code",
-          identifier: email.trim(),
-        });
-      } catch {
-        si = await signIn.create({
-          identifier: email.trim(),
-        });
-      }
+      const si = await signIn.create({
+        identifier: email.trim(),
+      });
 
       const firstFactors = extractResetFactors(
         si.supportedFirstFactors ?? signIn.supportedFirstFactors,
@@ -152,29 +167,32 @@ export function ForgotPasswordScreen() {
       const emailFactor = firstFactors.find((f) => f.strategy === "email_code");
       const targetFactor = resetFactor || emailFactor;
 
-      if (targetFactor && typeof signIn.prepareFirstFactor === "function") {
-        const emailAddressId =
-          targetFactor.emailAddressId || targetFactor.email_address_id || "";
-        const strategy =
-          targetFactor.strategy === "email_code"
-            ? "email_code"
-            : "reset_password_email_code";
-        await signIn.prepareFirstFactor({
-          strategy,
-          emailAddressId,
-        });
+      if (!targetFactor || typeof signIn.prepareFirstFactor !== "function") {
+        setGeneralError(
+          "Password reset via email OTP is not available for this account. Please verify your email or contact support.",
+        );
+        return;
       }
+
+      const emailAddressId =
+        targetFactor.emailAddressId || targetFactor.email_address_id || "";
+      const strategy =
+        targetFactor.strategy === "email_code"
+          ? "email_code"
+          : "reset_password_email_code";
+      await signIn.prepareFirstFactor({
+        strategy,
+        emailAddressId,
+      });
 
       setPendingVerification(true);
     } catch (err: unknown) {
-      console.error("Forgot password request error:", err);
-      let errMsg = "Failed to send reset instructions.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
+      setGeneralError(
+        parseAuthError(err, "Failed to send reset instructions. Please try again."),
+      );
+      if (humanCheckRef.current !== null) {
+        void humanCheckRef.current.resetChallenge();
       }
-      setGeneralError(errMsg);
     } finally {
       setLoading(false);
     }
@@ -243,21 +261,36 @@ export function ForgotPasswordScreen() {
           session: result.createdSessionId || signIn.createdSessionId,
         });
         setSuccess(true);
-      } else {
+      } else if (result.status === "needs_new_password" && typeof signIn.resetPassword === "function") {
+        const resetResult = await signIn.resetPassword({ password: newPassword });
+        if (resetResult.status === "complete") {
+          await setActive({
+            session: resetResult.createdSessionId || signIn.createdSessionId,
+          });
+          setSuccess(true);
+        } else {
+          setGeneralError(
+            "Password updated. Please return to sign in to complete device verification.",
+          );
+        }
+      } else if (
+        result.status === "needs_second_factor" ||
+        result.status === "needs_client_trust"
+      ) {
         setGeneralError(
-          "Failed to complete password reset. Status: " + result.status,
+          "Your password has been reset. Please return to Sign In to complete your 6-digit email verification.",
         );
+      } else {
+        console.error("[ForgotPasswordScreen] Incomplete reset status:", result.status);
+        setGeneralError("Failed to complete password reset. Please try again.");
       }
     } catch (err: unknown) {
-      console.error("Password reset verification error:", err);
-      let errMsg =
-        "Failed to reset password. Please check the code and try again.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setGeneralError(errMsg);
+      setGeneralError(
+        parseAuthError(
+          err,
+          "Failed to reset password. Please check the code and try again.",
+        ),
+      );
     } finally {
       setLoading(false);
     }
@@ -520,6 +553,12 @@ export function ForgotPasswordScreen() {
                     keyboardType="email-address"
                     autoCapitalize="none"
                     iconName="mail"
+                  />
+                  <HumanVerificationBox
+                    ref={humanCheckRef}
+                    disabled={loading || success}
+                    showClerkCaptcha={false}
+                    onVerificationChange={handleHumanVerificationChange}
                   />
                   <Button
                     title={loading ? "Sending Code..." : "Send Verification Code"}

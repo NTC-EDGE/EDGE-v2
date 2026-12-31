@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
-import { Province, Region } from "@edge/api";
+import { parseApiError, Province, Region } from "@edge/api";
 
 export interface CreateProvinceDialogProps {
   open: boolean;
@@ -34,12 +34,12 @@ export function CreateProvinceDialog({
 
   useEffect(() => {
     if (open) {
-      setRegionId(regions[0]?.id ?? "");
+      setRegionId("");
       setCode("");
       setName("");
       setError(null);
     }
-  }, [open, regions]);
+  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,8 +55,9 @@ export function CreateProvinceDialog({
     setError(null);
     try {
       await onSubmit({ regionId, code: code.trim(), name: name.trim() });
-    } catch (err: any) {
-      setError(err?.message || "Failed to create province.");
+    } catch (err: unknown) {
+      console.error("[ProvinceDialogs] Create failed:", err);
+      setError(parseApiError(err, "Failed to create province."));
     } finally {
       setLoading(false);
     }
@@ -78,8 +79,12 @@ export function CreateProvinceDialog({
             <select
               value={regionId}
               onChange={(e) => setRegionId(e.target.value)}
+              required
               className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
             >
+              <option value="" disabled className="bg-white dark:bg-slate-950 text-slate-400">
+                Select Region...
+              </option>
               {regions.map((r) => (
                 <option key={r.id} value={r.id} className="bg-white dark:bg-slate-950 text-slate-900 dark:text-white">
                   {r.code} - {r.name}
@@ -180,8 +185,9 @@ export function EditProvinceDialog({
     setError(null);
     try {
       await onSubmit(selectedProvince.id, { regionId, code: code.trim(), name: name.trim() });
-    } catch (err: any) {
-      setError(err?.message || "Failed to update province.");
+    } catch (err: unknown) {
+      console.error("[ProvinceDialogs] Update failed:", err);
+      setError(parseApiError(err, "Failed to update province."));
     } finally {
       setLoading(false);
     }
@@ -203,8 +209,12 @@ export function EditProvinceDialog({
             <select
               value={regionId}
               onChange={(e) => setRegionId(e.target.value)}
+              required
               className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
             >
+              <option value="" disabled className="bg-white dark:bg-slate-950 text-slate-400">
+                Select Region...
+              </option>
               {regions.map((r) => (
                 <option key={r.id} value={r.id} className="bg-white dark:bg-slate-950 text-slate-900 dark:text-white">
                   {r.code} - {r.name}

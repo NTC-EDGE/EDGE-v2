@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
-import { Region } from "@edge/api";
+import { parseApiError, Region } from "@edge/api";
 
 export interface CreateRegionDialogProps {
   open: boolean;
@@ -47,8 +47,9 @@ export function CreateRegionDialog({
     setError(null);
     try {
       await onSubmit({ code: code.trim(), name: name.trim() });
-    } catch (err: any) {
-      setError(err?.message || "Failed to create region.");
+    } catch (err: unknown) {
+      console.error("[RegionDialogs] Create failed:", err);
+      setError(parseApiError(err, "Failed to create region."));
     } finally {
       setLoading(false);
     }
@@ -149,8 +150,9 @@ export function EditRegionDialog({
     setError(null);
     try {
       await onSubmit(selectedRegion.id, { code: code.trim(), name: name.trim() });
-    } catch (err: any) {
-      setError(err?.message || "Failed to update region.");
+    } catch (err: unknown) {
+      console.error("[RegionDialogs] Update failed:", err);
+      setError(parseApiError(err, "Failed to update region."));
     } finally {
       setLoading(false);
     }

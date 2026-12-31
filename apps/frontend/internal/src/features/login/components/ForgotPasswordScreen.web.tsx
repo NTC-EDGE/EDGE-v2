@@ -36,6 +36,8 @@ export function ForgotPasswordScreen({ onBackToLogin }: ForgotPasswordScreenProp
     dismissToast,
     onRequestSubmit,
     onResetSubmit,
+    humanCheckRef,
+    onHumanVerificationChange,
   } = useForgotPasswordForm();
 
   return (
@@ -104,6 +106,8 @@ export function ForgotPasswordScreen({ onBackToLogin }: ForgotPasswordScreenProp
                 form={requestForm}
                 onSubmit={onRequestSubmit}
                 isSubmitting={isSubmitting}
+                humanCheckRef={humanCheckRef}
+                onHumanVerificationChange={onHumanVerificationChange}
               />
             )}
 

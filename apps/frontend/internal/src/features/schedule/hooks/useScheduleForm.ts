@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useForm, SubmitHandler } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
-import { ScheduleItemDto } from '@edge/api';
+import { parseApiError, ScheduleItemDto } from '@edge/api';
 import {
   scheduleFormSchema,
   ScheduleFormData,
@@ -93,13 +93,8 @@ export function useScheduleForm({
     try {
       await onSave(data);
     } catch (err: unknown) {
-      if (err instanceof Error) {
-        setErrorMessage(err.message);
-      } else if (typeof err === 'string') {
-        setErrorMessage(err);
-      } else {
-        setErrorMessage('An unexpected error occurred while saving schedule.');
-      }
+      console.error('[useScheduleForm] Save error:', err);
+      setErrorMessage(parseApiError(err, 'An unexpected error occurred while saving schedule.'));
     } finally {
       setIsSubmitting(false);
     }

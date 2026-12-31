@@ -11,10 +11,14 @@ namespace EDGE.Application.Users.Queries.GetGlobalSupportUsers;
 public class GetGlobalSupportUsersQueryHandler : IRequestHandler<GetGlobalSupportUsersQuery, List<GlobalSupportUserDto>>
 {
     private readonly IUserRepository _userRepository;
+    private readonly IUserTransactionCheckRepository? _userTransactionCheckRepository;
 
-    public GetGlobalSupportUsersQueryHandler(IUserRepository userRepository)
+    public GetGlobalSupportUsersQueryHandler(
+        IUserRepository userRepository,
+        IUserTransactionCheckRepository? userTransactionCheckRepository = null)
     {
         _userRepository = userRepository;
+        _userTransactionCheckRepository = userTransactionCheckRepository;
     }
 
     public async Task<List<GlobalSupportUserDto>> Handle(GetGlobalSupportUsersQuery request, CancellationToken cancellationToken)
@@ -29,7 +33,14 @@ public class GetGlobalSupportUsersQueryHandler : IRequestHandler<GetGlobalSuppor
             parsedTenantId,
             parsedRegionId,
             null,
+            false,
             cancellationToken);
+
+        var userIdsWithTransactions = _userTransactionCheckRepository != null && users.Count > 0
+            ? await _userTransactionCheckRepository.GetUserIdsWithTransactionsAsync(
+                users.Select(u => u.Id).ToList(),
+                cancellationToken)
+            : new HashSet<Guid>();
 
         return users.Select(u =>
         {
@@ -63,11 +74,12 @@ public class GetGlobalSupportUsersQueryHandler : IRequestHandler<GetGlobalSuppor
                 LastLoginAt = u.LastOnline ?? u.CreatedAt,
                 LastOnline = u.LastOnline,
                 FailedLoginAttempts = 0,
-                AuthProvider = "Clerk",
+                AuthProvider = "Managed Identity",
                 AssignedRoles = assignedRoles,
                 CreatedAt = u.CreatedAt,
                 OpenTicketsCount = 0,
-                TotalTicketsCount = 0
+                TotalTicketsCount = 0,
+                HasTransactions = userIdsWithTransactions.Contains(u.Id)
             };
         }).ToList();
     }

@@ -21,6 +21,8 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
     private readonly IFormRepository? _formRepository;
     private readonly IRegionalConfigurationService? _regionalConfigurationService;
     private readonly IServiceRepository? _serviceRepository;
+    private readonly IServiceVariantComputationRuleRepository? _computationRuleRepository;
+    private readonly IApplicationFullRepository? _applicationRepository;
 
     public ApplicationFeeComputationService(
         IFeeCalculationEngine calculationEngine,
@@ -30,7 +32,9 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         IServiceVariantFormulaRepository? formulaRepository = null,
         IFormRepository? formRepository = null,
         IRegionalConfigurationService? regionalConfigurationService = null,
-        IServiceRepository? serviceRepository = null)
+        IServiceRepository? serviceRepository = null,
+        IServiceVariantComputationRuleRepository? computationRuleRepository = null,
+        IApplicationFullRepository? applicationRepository = null)
     {
         _calculationEngine = calculationEngine;
         _serviceFeeRepository = serviceFeeRepository;
@@ -40,6 +44,8 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         _formRepository = formRepository;
         _regionalConfigurationService = regionalConfigurationService;
         _serviceRepository = serviceRepository;
+        _computationRuleRepository = computationRuleRepository;
+        _applicationRepository = applicationRepository;
     }
 
     public async Task<ApplicationFeeComputationOutcome> ComputeForApplicationAsync(
@@ -65,6 +71,32 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
                 : null) ?? await _formRepository.GetFormByServiceIdAsync(primaryService.Id, cancellationToken))
             : null;
 
+        // Resolve fallback expiry date from the linked prior issued license/permit on renewals
+        DateTime? priorIssuedExpiryDate = null;
+        if (overrides?.ExpirationDate == null &&
+            app.RenewedFromApplicationId.HasValue &&
+            app.RenewedFromApplicationId.Value != Guid.Empty)
+        {
+            var navPriorDoc = app.RenewedFromApplication?.IssuedDocumentDetails?
+                .Where(d => !d.IsDeleted && d.ExpiryDate.HasValue)
+                .OrderByDescending(d => d.LastModifiedAt ?? d.IssueDate)
+                .FirstOrDefault();
+            if (navPriorDoc?.ExpiryDate != null)
+            {
+                priorIssuedExpiryDate = navPriorDoc.ExpiryDate;
+            }
+            else if (_applicationRepository != null)
+            {
+                var priorDoc = await _applicationRepository.GetIssuedDocumentByApplicationIdAsync(
+                    app.RenewedFromApplicationId.Value,
+                    cancellationToken);
+                if (priorDoc?.ExpiryDate != null)
+                {
+                    priorIssuedExpiryDate = priorDoc.ExpiryDate;
+                }
+            }
+        }
+
         var inputs = ApplicationFeeInputExtractor.Extract(
             app: app,
             targetApplicantId: targetApplicantId,
@@ -72,7 +104,8 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
             primaryVariant: primaryVariant,
             activeServiceForm: activeServiceForm,
             overrides: overrides,
-            asOfDate: evalDate);
+            asOfDate: evalDate,
+            priorIssuedExpiryDate: priorIssuedExpiryDate);
 
         var serviceFees = _serviceFeeRepository != null && primaryService != null
             ? await _serviceFeeRepository.GetAllAsync(serviceId: primaryService.Id, activeOnly: true, cancellationToken: cancellationToken)
@@ -84,6 +117,10 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
 
         var elementFees = _elementFeeRepository != null && primaryVariant != null
             ? await _elementFeeRepository.GetByServiceVariantIdAsync(primaryVariant.Id, cancellationToken)
+            : null;
+
+        var computationRules = _computationRuleRepository != null && primaryVariant != null
+            ? await _computationRuleRepository.GetByServiceVariantIdAsync(primaryVariant.Id, activeOnly: true, cancellationToken: cancellationToken)
             : null;
 
         string? formulaExpression = null;
@@ -160,7 +197,10 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
             FrequencyBand: inputs.FrequencyBand,
             OverrideAnnualSufRate: inputs.OverrideAnnualSufRate,
             IncludeAmateurRocCoCollection: inputs.IncludeAmateurRocCoCollection,
-            PaymentStage: inputs.PaymentStage
+            PaymentStage: inputs.PaymentStage,
+            TechnicalContext: inputs.TechnicalContext,
+            ComputationRules: computationRules,
+            ActiveFormId: activeServiceForm?.Id
         );
 
         var computed = _calculationEngine.Calculate(calculationRequest);
@@ -168,25 +208,50 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
         // Multi-particular auto-extraction for Licensing applications with 2+ distinct station classes/groups in equipment repeaters
         if (string.IsNullOrWhiteSpace(overrides?.Element) && !(overrides?.NoOfUnits.HasValue ?? false))
         {
-            var multiGroups = ApplicationFeeInputExtractor.ExtractMultiParticularGroups(app, targetApplicantId, primaryService);
+            var multiGroups = ApplicationFeeInputExtractor.ExtractMultiParticularGroups(app, targetApplicantId, primaryService, primaryVariant, activeServiceForm);
             if (multiGroups.Count >= 2)
             {
                 var multiLineItems = new List<CalculatedFeeLineItemDto>();
                 var multiAdvisories = new List<string>();
                 foreach (var group in multiGroups)
                 {
+                    var mergedTechCtx = group.TechnicalContext != null
+                        ? group.TechnicalContext with
+                        {
+                            ModificationScope = inputs.TechnicalContext?.ModificationScope,
+                            TransmissionMode = inputs.TechnicalContext?.TransmissionMode,
+                            AmateurClass = inputs.TechnicalContext?.AmateurClass,
+                            HasOriginalEquipment = inputs.TechnicalContext?.HasOriginalEquipment,
+                            RawFieldValuesById = inputs.TechnicalContext?.RawFieldValuesById,
+                            RawFieldValuesByKey = inputs.TechnicalContext?.RawFieldValuesByKey
+                        }
+                        : inputs.TechnicalContext;
+
                     var groupReq = calculationRequest with
                     {
                         Element = group.ElementHint,
                         NoOfUnits = group.NoOfUnits,
-                        NoOfChannels = group.NoOfChannels ?? calculationRequest.NoOfChannels
+                        NoOfChannels = group.NoOfChannels ?? calculationRequest.NoOfChannels,
+                        TechnicalContext = mergedTechCtx
                     };
                     var groupRes = _calculationEngine.Calculate(groupReq);
+                    var isModificationFiling = primaryVariant?.Type == ServiceVariantType.Modification ||
+                        (calculationRequest.ApplicationType?.Contains("Modification", StringComparison.OrdinalIgnoreCase) ?? false);
                     foreach (var li in groupRes.LineItems)
                     {
-                        var isDst = li.IsTax || FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, li.Particular) == FeeConstants.Codes.Dst;
+                        var canonicalCode = FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, li.Particular);
+                        var isDst = li.IsTax || canonicalCode == FeeConstants.Codes.Dst;
                         // Default DST to Particular 1 unless explicitly edited/toggled per particular by the evaluator
                         if (isDst && group.ColumnIndex > 1)
+                        {
+                            continue;
+                        }
+
+                        // A Modification application (even combining Name + Address + Frequency/Equipment) is ONE payment
+                        // per application: never duplicate Filing Fee (FF) or Modification Fee (MOD) across columns (Row 113).
+                        if (isModificationFiling &&
+                            group.ColumnIndex > 1 &&
+                            (canonicalCode == FeeConstants.Codes.FilingFee || canonicalCode == FeeConstants.Codes.Modification))
                         {
                             continue;
                         }
@@ -331,6 +396,10 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
                 ? await _elementFeeRepository.GetByServiceVariantIdAsync(secondaryVariant.Id, cancellationToken)
                 : null;
 
+            var secComputationRules = _computationRuleRepository != null && secondaryVariant != null
+                ? await _computationRuleRepository.GetByServiceVariantIdAsync(secondaryVariant.Id, activeOnly: true, cancellationToken: cancellationToken)
+                : null;
+
             string? secFormula = null;
             if (_formulaRepository != null && secondaryVariant != null)
             {
@@ -361,6 +430,7 @@ public class ApplicationFeeComputationService : IApplicationFeeComputationServic
                 ServiceVariantName = secondaryVariant?.Description ?? nameof(ServiceVariantType.Modification),
                 VariantFees = secVariantFees,
                 ElementFees = secElementFees,
+                ComputationRules = secComputationRules,
                 FormulaExpression = secFormula,
                 ApplyLateRenewalSurcharge = false,
                 ExpirationDate = null,

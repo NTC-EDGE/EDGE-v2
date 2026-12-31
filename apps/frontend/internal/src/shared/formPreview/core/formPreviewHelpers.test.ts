@@ -334,6 +334,44 @@ describe('resolvePreviewElements', () => {
       })
     ).toBe('Elements 1, 2, 3 & 4');
   });
+
+  it('unwraps raw Form Builder JSON element objects, arrays, and repeater rows into clean labels', () => {
+    expect(
+      resolvePreviewElements({
+        element: '{"id":"opt-1","code":"Element 1","description":"Radio Laws and Regulations"}',
+      })
+    ).toBe('Element 1 — Radio Laws and Regulations');
+
+    expect(
+      resolvePreviewElements({
+        element: '[{"label":"Element 2","value":"el-2"},{"label":"Element 3","value":"el-3"}]',
+      })
+    ).toBe('Element 2, Element 3');
+
+    expect(
+      resolvePreviewElements({
+        formFieldValues: [
+          {
+            fieldId: 'field-station-repeater',
+            fieldLabel: 'Station Class & Equipment',
+            value: '[{"_id":"row-1","classOfStation":"FX - Fixed Station","makeTypeModel":"Motorola GP328"}]',
+          },
+        ],
+      })
+    ).toBe('FX - Fixed Station');
+
+    expect(
+      resolvePreviewElements({
+        formFieldValues: [
+          {
+            fieldId: 'field-equipment-only',
+            fieldLabel: 'Station Class & Equipment',
+            value: '[{"_id":"row-1","makeTypeModel":"Motorola GP328","serialNumber":"SN-100"}]',
+          },
+        ],
+      })
+    ).toBeNull();
+  });
 });
 
 describe('resolvePreviewVariant and resolvePreviewApplicationType', () => {

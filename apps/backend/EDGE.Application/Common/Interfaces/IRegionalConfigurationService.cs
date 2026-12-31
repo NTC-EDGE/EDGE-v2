@@ -18,10 +18,45 @@ public class ClientServiceVisibilitySummaryDto
     public List<Guid> GloballyHiddenServiceIds { get; set; } = new();
     public Dictionary<Guid, ServicePrerequisiteVisibilityDto> TenantVisibilityMap { get; set; } = new();
     public Dictionary<Guid, bool> TenantCombinationApplicationsMap { get; set; } = new();
+    public Dictionary<Guid, bool> TenantAssessmentApplicationsMap { get; set; } = new();
+}
+
+public static class SoaApprovalSignatoryModes
+{
+    public const string ApprovingOfficer = "ApprovingOfficer";
+    public const string RegionalDirector = "RegionalDirector";
+    public const string ChiefEod = "ChiefEod";
+
+    public static readonly string[] All =
+    {
+        ApprovingOfficer,
+        RegionalDirector,
+        ChiefEod
+    };
+
+    public static bool IsValid(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return false;
+        var trimmed = value.Trim();
+        return string.Equals(trimmed, ApprovingOfficer, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, RegionalDirector, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(trimmed, ChiefEod, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string Normalize(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return ApprovingOfficer;
+        var trimmed = value.Trim();
+        if (string.Equals(trimmed, RegionalDirector, StringComparison.OrdinalIgnoreCase)) return RegionalDirector;
+        if (string.Equals(trimmed, ChiefEod, StringComparison.OrdinalIgnoreCase)) return ChiefEod;
+        return ApprovingOfficer;
+    }
 }
 
 public class ReportSignatoriesDto
 {
+    public string CommissionerName { get; set; } = string.Empty;
+    public string CommissionerTitle { get; set; } = "Commissioner";
     public string RegionalDirectorName { get; set; } = string.Empty;
     public string RegionalDirectorTitle { get; set; } = "Regional Director";
     public string ChiefEodName { get; set; } = string.Empty;
@@ -57,13 +92,17 @@ public class RegionalConfigurationDto
     public bool RequireFeedbackBeforeRelease { get; set; } = true;
     public bool AllowSystemAdminDataVisibility { get; set; } = true;
     public bool AllowCombinationApplications { get; set; } = false;
+    public bool AllowAssessmentApplications { get; set; } = true;
     public bool ChargeDuplicateFeeOnCombinedRenewal { get; set; } = true;
+    public bool RequireIssuanceApprovalChain { get; set; } = false;
+    public bool ReturnToEvaluatorAfterRdApproval { get; set; } = true;
     public List<string> EndorsementOnlyEvaluationRoles { get; set; } = new()
     {
         "regional_director",
         "chief_eod",
         "legal"
     };
+    public string SoaApprovalSignatoryMode { get; set; } = SoaApprovalSignatoryModes.ApprovingOfficer;
     public ReportSignatoriesDto? ReportSignatories { get; set; }
 }
 

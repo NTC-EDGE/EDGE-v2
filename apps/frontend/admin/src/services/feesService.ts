@@ -17,6 +17,14 @@ import {
   UpdateUacsAccountPayload,
   RemapUacsAccountPayload,
   RemapUacsAccountResult,
+  ServiceVariantComputationRuleDto,
+  VariantComputationRulesResponseDto,
+  FormFieldFeeRuleLinkDto,
+  FormRuleSyncStatusDto,
+  ComputationRuleVariantGroupDto,
+  UpsertComputationRulePayload,
+  SimulateVariantComputationPayload,
+  SimulatedFeeCalculationResultDto,
 } from '@edge/api';
 
 export interface ServiceCatalogItem {
@@ -347,7 +355,7 @@ export function useFeesService() {
   };
 
   const updateNote = async (id: string, data: Omit<Note, 'id'>): Promise<Note> => {
-    return await put<Note, Omit<Note, 'id'>>(`/api/v2/service-notes/${id}`, data);
+    return await put<Note, Note>(`/api/v2/service-notes/${id}`, { id, ...data });
   };
 
   const deleteNote = async (id: string): Promise<void> => {
@@ -380,12 +388,12 @@ export function useFeesService() {
     };
   };
 
-  const createSoaNote = async (data: { notes: string; code?: string | null; title?: string | null; tenantId?: string | null }): Promise<SoaNote> => {
-    return await post<SoaNote, { notes: string; code?: string | null; title?: string | null; tenantId?: string | null }>('/api/v2/soa-notes', data);
+  const createSoaNote = async (data: { notes: string; code?: string | null; title?: string | null; tenantId?: string | null; serviceId?: string | null }): Promise<SoaNote> => {
+    return await post<SoaNote, { notes: string; code?: string | null; title?: string | null; tenantId?: string | null; serviceId?: string | null }>('/api/v2/soa-notes', data);
   };
 
-  const updateSoaNote = async (id: string, data: { id: string; notes: string; code?: string | null; title?: string | null; tenantId?: string | null }): Promise<SoaNote> => {
-    return await put<SoaNote, { id: string; notes: string; code?: string | null; title?: string | null; tenantId?: string | null }>(`/api/v2/soa-notes/${id}`, data);
+  const updateSoaNote = async (id: string, data: { id: string; notes: string; code?: string | null; title?: string | null; tenantId?: string | null; serviceId?: string | null }): Promise<SoaNote> => {
+    return await put<SoaNote, { id: string; notes: string; code?: string | null; title?: string | null; tenantId?: string | null; serviceId?: string | null }>(`/api/v2/soa-notes/${id}`, data);
   };
 
   const deleteSoaNote = async (id: string): Promise<void> => {
@@ -463,6 +471,122 @@ export function useFeesService() {
     return res.succeeded;
   };
 
+  // --- CONDITIONAL COMPUTATION RULES CRUD & SIMULATOR ---
+  const useComputationRuleVariantGroups = (
+    pageNumber = 1,
+    pageSize = 10,
+    searchTerm?: string,
+    enabled = true,
+    filters?: { serviceId?: string; applicationType?: string }
+  ) => {
+    let url: string | null = null;
+    if (enabled) {
+      const params = new URLSearchParams();
+      params.append('pageNumber', pageNumber.toString());
+      params.append('pageSize', pageSize.toString());
+      if (filters?.serviceId) params.append('serviceId', filters.serviceId);
+      if (filters?.applicationType) params.append('applicationType', filters.applicationType);
+      if (searchTerm) params.append('searchTerm', searchTerm);
+      url = `/api/v2/fees/computation-rules/variants?${params.toString()}`;
+    }
+    const query = useQuery<PaginatedApiResponse<ComputationRuleVariantGroupDto>>(url);
+    return {
+      ...query,
+      data: query.data?.data !== undefined && query.data?.data !== null ? query.data.data : [],
+      totalCount: query.data?.totalCount ?? 0,
+      totalPages: query.data?.totalPages ?? 0,
+    };
+  };
+
+  const useVariantComputationRules = (
+    serviceVariantId?: string | null,
+    enabled = true,
+    pageNumber?: number,
+    pageSize?: number
+  ) => {
+    let url: string | null = null;
+    if (enabled && serviceVariantId) {
+      const params = new URLSearchParams();
+      if (pageNumber !== undefined) params.append('pageNumber', pageNumber.toString());
+      if (pageSize !== undefined) params.append('pageSize', pageSize.toString());
+      const qs = params.toString();
+      url = qs
+        ? `/api/v2/fees/variants/${serviceVariantId}/computation-rules?${qs}`
+        : `/api/v2/fees/variants/${serviceVariantId}/computation-rules`;
+    }
+    const query = useQuery<{ succeeded: boolean; data: VariantComputationRulesResponseDto }>(url);
+    return {
+      ...query,
+      data: query.data?.data ?? null,
+    };
+  };
+
+  const useFormFieldFeeRuleLinks = (
+    serviceId?: string | null,
+    formId?: string | null,
+    enabled = true
+  ) => {
+    let url: string | null = null;
+    if (enabled && (serviceId || formId)) {
+      const params = new URLSearchParams();
+      if (serviceId) params.append('serviceId', serviceId);
+      if (formId) params.append('formId', formId);
+      url = `/api/v2/fees/computation-rules/form-links?${params.toString()}`;
+    }
+    const query = useQuery<{ succeeded: boolean; data: FormFieldFeeRuleLinkDto[] }>(url);
+    return {
+      ...query,
+      data: query.data?.data !== undefined && query.data?.data !== null ? query.data.data : [],
+    };
+  };
+
+  const createComputationRule = async (
+    serviceVariantId: string,
+    payload: UpsertComputationRulePayload
+  ): Promise<ServiceVariantComputationRuleDto | null> => {
+    const res = await post<{ succeeded: boolean; data: ServiceVariantComputationRuleDto }, UpsertComputationRulePayload>(
+      `/api/v2/fees/variants/${serviceVariantId}/computation-rules`,
+      payload
+    );
+    return res.data ?? null;
+  };
+
+  const updateComputationRule = async (
+    ruleId: string,
+    payload: UpsertComputationRulePayload
+  ): Promise<ServiceVariantComputationRuleDto | null> => {
+    const res = await put<{ succeeded: boolean; data: ServiceVariantComputationRuleDto }, UpsertComputationRulePayload>(
+      `/api/v2/fees/computation-rules/${ruleId}`,
+      payload
+    );
+    return res.data ?? null;
+  };
+
+  const deleteComputationRule = async (ruleId: string): Promise<void> => {
+    await del<void>(`/api/v2/fees/computation-rules/${ruleId}`);
+  };
+
+  const syncVariantComputationRules = async (
+    serviceVariantId: string
+  ): Promise<FormRuleSyncStatusDto | null> => {
+    const res = await post<{ succeeded: boolean; data: FormRuleSyncStatusDto }, Record<string, never>>(
+      `/api/v2/fees/variants/${serviceVariantId}/computation-rules/sync`,
+      {}
+    );
+    return res.data ?? null;
+  };
+
+  const simulateVariantComputation = async (
+    serviceVariantId: string,
+    payload: SimulateVariantComputationPayload
+  ): Promise<SimulatedFeeCalculationResultDto | null> => {
+    const res = await post<{ succeeded: boolean; data: SimulatedFeeCalculationResultDto }, SimulateVariantComputationPayload>(
+      `/api/v2/fees/variants/${serviceVariantId}/simulate`,
+      payload
+    );
+    return res.data ?? null;
+  };
+
   return {
     useFees,
     createFee,
@@ -489,6 +613,14 @@ export function useFeesService() {
     deleteServiceVariantFee,
     updateVariantFormula,
     updateVariantElementFormula,
+    useComputationRuleVariantGroups,
+    useVariantComputationRules,
+    useFormFieldFeeRuleLinks,
+    createComputationRule,
+    updateComputationRule,
+    deleteComputationRule,
+    syncVariantComputationRules,
+    simulateVariantComputation,
     useServiceVariantElementFees,
     createServiceVariantElementFee,
     updateServiceVariantElementFee,

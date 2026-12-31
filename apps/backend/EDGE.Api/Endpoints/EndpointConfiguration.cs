@@ -11,15 +11,21 @@ namespace EDGE.Api.Endpoints;
 
 public static class EndpointConfiguration
 {
-    public static void MapApiEndpoints(this IEndpointRouteBuilder app)
+    public static void MapApiEndpoints(this IEndpointRouteBuilder app, bool includeDemoPrintingEndpoints = false)
     {
         // Keep webhooks at '/webhooks/clerk' as configured in the Clerk developer portal
         app.MapWebhookEndpoints();
-        app.MapFormPrintingEndpoints();
+
+        // Only mount mock demo PDF rendering endpoints in Development to prevent unauthenticated compute abuse in Production
+        if (includeDemoPrintingEndpoints)
+        {
+            app.MapFormPrintingEndpoints();
+        }
 
         // Standardize all CRUD endpoints under the '/api/v2' route group prefix
         var apiV2Group = app.MapGroup("/api/v2");
 
+        apiV2Group.MapHumanVerificationEndpoints();
         apiV2Group.MapTenantEndpoints();
         apiV2Group.MapTenantMemberEndpoints();
         apiV2Group.MapApplicationEndpoints();
@@ -44,6 +50,7 @@ public static class EndpointConfiguration
         apiV2Group.MapFeeEndpoints();
         apiV2Group.MapUacsAccountEndpoints();
         apiV2Group.MapFeeCalculationEndpoints();
+        apiV2Group.MapComputationRuleEndpoints();
         apiV2Group.MapElementEndpoints();
         apiV2Group.MapServiceVariantFeeEndpoints();
         apiV2Group.MapServiceVariantElementFeeEndpoints();
@@ -68,5 +75,6 @@ public static class EndpointConfiguration
         apiV2Group.MapTemplateEndpoints();
         apiV2Group.MapChatEndpoints();
         apiV2Group.MapMeetingEndpoints();
+        apiV2Group.MapNotificationEndpoints();
     }
 }

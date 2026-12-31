@@ -29,9 +29,18 @@ public class UpdateUserCommandHandler : IRequestHandler<UpdateUserCommand, bool>
             return false;
         }
 
-        user.Email = request.Email;
-        user.FirstName = request.FirstName;
-        user.LastName = request.LastName;
+        if (!string.IsNullOrWhiteSpace(request.Email))
+        {
+            user.Email = request.Email.Trim().ToLowerInvariant();
+        }
+        if (!string.IsNullOrWhiteSpace(request.FirstName))
+        {
+            user.FirstName = request.FirstName.Trim();
+        }
+        if (!string.IsNullOrWhiteSpace(request.LastName))
+        {
+            user.LastName = request.LastName.Trim();
+        }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         return true;

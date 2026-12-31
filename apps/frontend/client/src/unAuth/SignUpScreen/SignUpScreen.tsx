@@ -1,5 +1,5 @@
 import { styles } from "./SignUpScreen.styles";
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useCallback } from "react";
 import {
   View,
   Text,
@@ -15,6 +15,10 @@ import { COLORS, SHADOWS } from "../../shared/theme/tokens";
 import { Input } from "../../shared/components/Input";
 import { Button } from "../../shared/components/Button";
 import { Logo } from "../../shared/components/Logo";
+import {
+  HumanVerificationBox,
+  HumanVerificationBoxHandle,
+} from "./HumanVerificationBox";
 import { useAppNavigation } from "../../navigation";
 import { isClerkAPIResponseError, useSSO } from "@clerk/expo";
 import { useSignUp } from "@clerk/expo/legacy";
@@ -24,6 +28,7 @@ import {
   generateSafeUsername,
   isClerkUnknownParamError,
   isGoogleSsoEnabled,
+  parseAuthError,
   startWebSameTabSso,
 } from "@edge/api";
 
@@ -58,6 +63,17 @@ export function SignUpScreen() {
   const [googleLoading, setGoogleLoading] = useState(false);
   const [resendingCode, setResendingCode] = useState(false);
   const [success, setSuccess] = useState(false);
+  const [isHumanVerified, setIsHumanVerified] = useState(false);
+  const humanCheckRef = useRef<HumanVerificationBoxHandle | null>(null);
+
+  const handleHumanVerificationChange = useCallback((verified: boolean) => {
+    setIsHumanVerified(verified);
+    if (verified) {
+      setGeneralError((prev) =>
+        prev.toLowerCase().includes("human verification") ? "" : prev
+      );
+    }
+  }, []);
 
   useEffect(() => {
     if (Platform.OS === "web") {
@@ -162,6 +178,14 @@ export function SignUpScreen() {
   const handleSignUp = async () => {
     if (!validateForm()) return;
 
+    const humanPassed =
+      isHumanVerified ||
+      (humanCheckRef.current !== null && (await humanCheckRef.current.ensureVerified()));
+    if (!humanPassed) {
+      setGeneralError("Please complete the human verification check to create your account.");
+      return;
+    }
+
     setLoading(true);
     setGeneralError("");
 
@@ -220,30 +244,24 @@ export function SignUpScreen() {
         }
       }
     } catch (err: unknown) {
-      let errMsg = "Sign up failed. Please check your inputs.";
       if (isClerkAPIResponseError(err)) {
         const firstErr = err.errors[0];
         const errCode = firstErr?.code || "";
-        const rawMsg = firstErr?.message || "";
         if (
           errCode === "form_identifier_exists" ||
-          errCode === "form_identifier_not_unique" ||
-          rawMsg.toLowerCase().includes("already exists") ||
-          rawMsg.toLowerCase().includes("taken") ||
-          rawMsg.toLowerCase().includes("in use")
+          errCode === "form_identifier_not_unique"
         ) {
-          errMsg =
-            "An account with this email address already exists. One email address must be associated with only one account.";
           setEmailError(
             "This email address is already in use by an existing account.",
           );
-        } else {
-          errMsg = rawMsg || errMsg;
         }
-      } else if (err instanceof Error) {
-        errMsg = err.message;
       }
-      setGeneralError(errMsg);
+      setGeneralError(
+        parseAuthError(err, "Sign up failed. Please check your inputs and try again."),
+      );
+      if (humanCheckRef.current !== null) {
+        void humanCheckRef.current.resetChallenge();
+      }
     } finally {
       setLoading(false);
     }
@@ -274,19 +292,15 @@ export function SignUpScreen() {
         await setActive({ session: completeSignUp.createdSessionId });
         setSuccess(true);
       } else {
+        console.error("[SignUpScreen] Incomplete verification status:", completeSignUp.status);
         setGeneralError(
-          "Verification failed. Verification status is: " +
-            completeSignUp.status,
+          "Verification could not be completed. Please check your code and try again.",
         );
       }
     } catch (err: unknown) {
-      let errMsg = "Verification failed. Please check the code.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setGeneralError(errMsg);
+      setGeneralError(
+        parseAuthError(err, "Verification failed. Please check the code and try again."),
+      );
     } finally {
       setLoading(false);
     }
@@ -304,13 +318,9 @@ export function SignUpScreen() {
         `A new 6-digit verification code was sent to ${email.trim()}.`,
       );
     } catch (err: unknown) {
-      let errMsg = "Failed to resend verification code.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setCodeError(errMsg);
+      setCodeError(
+        parseAuthError(err, "Failed to resend verification code. Please try again."),
+      );
     } finally {
       setResendingCode(false);
     }
@@ -318,6 +328,15 @@ export function SignUpScreen() {
 
   const handleGoogleSignUp = async () => {
     if (!showGoogleSso || loading || googleLoading) return;
+
+    const humanPassed =
+      isHumanVerified ||
+      (humanCheckRef.current !== null && (await humanCheckRef.current.ensureVerified()));
+    if (!humanPassed) {
+      setGeneralError("Please complete the human verification check before continuing with Google.");
+      return;
+    }
+
     setGoogleLoading(true);
     setGeneralError("");
     try {
@@ -348,13 +367,9 @@ export function SignUpScreen() {
         setSuccess(true);
       }
     } catch (err: unknown) {
-      let errMsg = "Google registration failed. Please try again.";
-      if (isClerkAPIResponseError(err)) {
-        errMsg = err.errors[0]?.message || errMsg;
-      } else if (err instanceof Error) {
-        errMsg = err.message;
-      }
-      setGeneralError(errMsg);
+      setGeneralError(
+        parseAuthError(err, "Google registration failed. Please try again."),
+      );
     } finally {
       setGoogleLoading(false);
     }
@@ -696,6 +711,12 @@ export function SignUpScreen() {
                       </Text>
                     </View>
                   </View>
+
+                  <HumanVerificationBox
+                    ref={humanCheckRef}
+                    disabled={loading || googleLoading || success}
+                    onVerificationChange={handleHumanVerificationChange}
+                  />
 
                   <Button
                     title={loading ? "Creating Account..." : "Create Account"}

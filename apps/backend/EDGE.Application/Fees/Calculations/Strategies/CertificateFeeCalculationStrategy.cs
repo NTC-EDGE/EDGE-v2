@@ -445,19 +445,21 @@ public class CertificateFeeCalculationStrategy : IFeeCalculationStrategy
         DateTime asOfDate,
         List<CalculatedFeeLineItemDto> lineItems)
     {
-        var (multiplier, description) = SurchargeCalculator.CalculateSurchargeTier(expirationDate, asOfDate);
-        if (multiplier > 0)
+        var tier = SurchargeCalculator.CalculateSurchargeTierDetailed(expirationDate, asOfDate);
+        if (tier.RateMultiplier > 0m)
         {
-            var surchargeAmount = baseAnnualRate * multiplier;
+            var surchargeAmount = SurchargeCalculator.RoundCurrency(baseAnnualRate * tier.RateMultiplier);
             lineItems.Add(new CalculatedFeeLineItemDto(
                 Particular: "Surcharge (Late Renewal Penalty)",
                 ItemCode: FeeConstants.Codes.Surcharge,
-                Description: description,
-                ValidityYears: 1,
+                Description: tier.Description,
+                ValidityYears: 0,
                 NoOfUnits: 1,
                 FeeRate: surchargeAmount,
                 Amount: surchargeAmount,
-                IsSurcharge: true
+                IsSurcharge: true,
+                CalculationNote: $"Annual Base ₱{baseAnnualRate:N2} × {tier.RateMultiplier:0.##} ({tier.Percentage:0.##}%) = ₱{surchargeAmount:N2}",
+                Percentage: tier.Percentage
             ));
         }
     }

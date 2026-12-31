@@ -10,7 +10,11 @@ using EDGE.Application.Receipts.Dtos;
 
 namespace EDGE.Application.Receipts.Queries.Receipts.GetUndepositedReceipts;
 
-public record GetUndepositedReceiptsQuery(Guid TenantId) : IRequest<ApiResponse<List<OfficialReceiptDto>>>;
+public record GetUndepositedReceiptsQuery(
+    Guid TenantId,
+    DateTime? FromDate = null,
+    DateTime? ToDate = null
+) : IRequest<ApiResponse<List<OfficialReceiptDto>>>;
 
 public class GetUndepositedReceiptsQueryHandler : IRequestHandler<GetUndepositedReceiptsQuery, ApiResponse<List<OfficialReceiptDto>>>
 {
@@ -23,7 +27,11 @@ public class GetUndepositedReceiptsQueryHandler : IRequestHandler<GetUndeposited
 
     public async Task<ApiResponse<List<OfficialReceiptDto>>> Handle(GetUndepositedReceiptsQuery request, CancellationToken cancellationToken)
     {
-        var receipts = await _receiptRepository.GetUndepositedReceiptsAsync(request.TenantId, cancellationToken);
+        var receipts = await _receiptRepository.GetUndepositedReceiptsAsync(
+            request.TenantId,
+            request.FromDate,
+            request.ToDate,
+            cancellationToken);
 
         var dtos = receipts.Select(r => new OfficialReceiptDto(
             r.Id,
@@ -43,7 +51,7 @@ public class GetUndepositedReceiptsQueryHandler : IRequestHandler<GetUndeposited
             r.CheckBank,
             r.CheckDate,
             r.DepositId,
-            null,
+            r.Deposit?.DepositSlipNumber,
             r.Status,
             r.IssuedAt,
             r.IssuedByUserId,
@@ -53,7 +61,8 @@ public class GetUndepositedReceiptsQueryHandler : IRequestHandler<GetUndeposited
             r.CancelledByUser != null ? $"{r.CancelledByUser.FirstName} {r.CancelledByUser.LastName}".Trim() : null,
             r.CancellationReason,
             r.Remarks,
-            r.LineItems.Select(l => new OfficialReceiptLineItemDto(l.Id, l.FeeCode, l.Description, l.Amount)).ToList()
+            r.LineItems.Select(l => new OfficialReceiptLineItemDto(l.Id, l.FeeCode, l.Description, l.Amount)).ToList(),
+            r.DstDepositId
         )).ToList();
 
         return ApiResponse<List<OfficialReceiptDto>>.Success(dtos);

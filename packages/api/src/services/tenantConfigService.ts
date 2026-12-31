@@ -9,6 +9,8 @@ import {
 import { resolveEffectiveTenantId } from '../utils/tenantUtils';
 
 export const DEFAULT_REPORT_SIGNATORIES: ReportSignatoriesDto = {
+  commissionerName: '',
+  commissionerTitle: 'Commissioner',
   regionalDirectorName: '',
   regionalDirectorTitle: 'Regional Director',
   chiefEodName: '',
@@ -45,8 +47,12 @@ export const DEFAULT_TENANT_CONFIG: RegionalConfigDto = {
   requireFeedbackBeforeRelease: true,
   allowSystemAdminDataVisibility: true,
   allowCombinationApplications: false,
+  allowAssessmentApplications: true,
   chargeDuplicateFeeOnCombinedRenewal: true,
+  requireIssuanceApprovalChain: false,
+  returnToEvaluatorAfterRdApproval: true,
   endorsementOnlyEvaluationRoles: [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
+  soaApprovalSignatoryMode: 'ApprovingOfficer',
   reportSignatories: DEFAULT_REPORT_SIGNATORIES,
 };
 
@@ -125,11 +131,21 @@ export const updateTenantConfig = async (
       config.allowSystemAdminDataVisibility ?? DEFAULT_TENANT_CONFIG.allowSystemAdminDataVisibility,
     allowCombinationApplications:
       config.allowCombinationApplications ?? DEFAULT_TENANT_CONFIG.allowCombinationApplications,
+    allowAssessmentApplications:
+      config.allowAssessmentApplications ?? DEFAULT_TENANT_CONFIG.allowAssessmentApplications,
     chargeDuplicateFeeOnCombinedRenewal:
       config.chargeDuplicateFeeOnCombinedRenewal ?? DEFAULT_TENANT_CONFIG.chargeDuplicateFeeOnCombinedRenewal,
+    requireIssuanceApprovalChain:
+      config.requireIssuanceApprovalChain ?? DEFAULT_TENANT_CONFIG.requireIssuanceApprovalChain,
+    returnToEvaluatorAfterRdApproval:
+      config.returnToEvaluatorAfterRdApproval ?? DEFAULT_TENANT_CONFIG.returnToEvaluatorAfterRdApproval,
     endorsementOnlyEvaluationRoles:
       config.endorsementOnlyEvaluationRoles ?? [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES],
-    reportSignatories: config.reportSignatories ?? DEFAULT_REPORT_SIGNATORIES,
+    soaApprovalSignatoryMode:
+      config.soaApprovalSignatoryMode ?? DEFAULT_TENANT_CONFIG.soaApprovalSignatoryMode,
+    reportSignatories: config.reportSignatories !== undefined
+      ? { ...DEFAULT_REPORT_SIGNATORIES, ...config.reportSignatories }
+      : DEFAULT_REPORT_SIGNATORIES,
   };
 };
 
@@ -176,6 +192,8 @@ export const DEFAULT_SERVICE_VISIBILITY: ServicePrerequisiteVisibilityDto = {
 export const DEFAULT_CLIENT_SERVICE_VISIBILITY_SUMMARY: ClientServiceVisibilitySummaryDto = {
   globallyHiddenServiceIds: [],
   tenantVisibilityMap: {},
+  tenantCombinationApplicationsMap: {},
+  tenantAssessmentApplicationsMap: {},
 };
 
 function isRecordObject(value: unknown): value is Record<string, unknown> {
@@ -228,9 +246,31 @@ function parseClientServiceVisibilitySummary(value: unknown): ClientServiceVisib
     }
   }
 
+  const tenantCombinationApplicationsMap: Record<string, boolean> = {};
+  if (isRecordObject(source.tenantCombinationApplicationsMap)) {
+    for (const [tenantKey, allowedRaw] of Object.entries(source.tenantCombinationApplicationsMap)) {
+      const normalizedKey = tenantKey.trim();
+      if (normalizedKey.length > 0 && typeof allowedRaw === 'boolean') {
+        tenantCombinationApplicationsMap[normalizedKey] = allowedRaw;
+      }
+    }
+  }
+
+  const tenantAssessmentApplicationsMap: Record<string, boolean> = {};
+  if (isRecordObject(source.tenantAssessmentApplicationsMap)) {
+    for (const [tenantKey, allowedRaw] of Object.entries(source.tenantAssessmentApplicationsMap)) {
+      const normalizedKey = tenantKey.trim();
+      if (normalizedKey.length > 0 && typeof allowedRaw === 'boolean') {
+        tenantAssessmentApplicationsMap[normalizedKey] = allowedRaw;
+      }
+    }
+  }
+
   return {
     globallyHiddenServiceIds,
     tenantVisibilityMap,
+    tenantCombinationApplicationsMap,
+    tenantAssessmentApplicationsMap,
   };
 }
 

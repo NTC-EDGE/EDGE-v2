@@ -183,9 +183,9 @@ export function ExamSteps1To2({
           <Text style={styles.formSectionHeading}>Region & Office Selection</Text>
           <Text style={styles.stepSubtitle}>Select from which region you intend to apply:</Text>
 
-          <Text style={styles.selectLabel}>Region</Text>
+          <Text style={styles.selectLabel}>Regional Office*</Text>
           <Select
-            placeholder={loadingTenants ? "Loading Regions..." : "Region"}
+            placeholder={loadingTenants ? "Loading Regional Offices..." : "Select Regional Office"}
             value={selectedRegionId}
             onValueChange={(val: string) => {
               setSelectedRegionId(val);
@@ -194,9 +194,15 @@ export function ExamSteps1To2({
             options={tenants.map((t) => ({ label: t.name, value: t.id }))}
           />
 
-          <Text style={styles.selectLabel}>Select Office:</Text>
+          <Text style={styles.selectLabel}>Field Office*</Text>
           <Select
-            placeholder={loadingOffices ? "Loading Offices..." : "Offices*"}
+            placeholder={
+              loadingOffices
+                ? "Loading Field Offices..."
+                : selectedRegionId
+                ? "Select Field Office"
+                : "Select Regional Office first"
+            }
             value={selectedOfficeId}
             onValueChange={(val: string) => setSelectedOfficeId(val)}
             options={offices.map((o) => ({ label: o.name, value: o.id }))}

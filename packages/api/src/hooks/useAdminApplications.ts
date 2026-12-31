@@ -1,5 +1,6 @@
 import useSWR, { mutate as globalMutate } from 'swr';
 import { apiClient } from '../apiClient';
+import { matchesSwrKeyPrefix, emitRealtimeDomainEvent } from '../services/apiActivityTracker';
 import {
   ApiResponse,
   ApplicationDto,
@@ -38,14 +39,23 @@ export async function mutateApplications(applicationId?: string): Promise<void> 
     }
   }
 
-  await globalMutate((key: unknown) => {
-    if (typeof key !== 'string') return false;
-    if (detailUpdatedDirectly && key === detailKey) return false;
-    return (
-      key.startsWith('/api/v2/applications') ||
-      key.startsWith('/api/v2/receipts/pending-payments')
-    );
-  });
+  await globalMutate(
+    (key: unknown) => {
+      if (detailUpdatedDirectly && typeof key === 'string' && key === detailKey) {
+        return false;
+      }
+      return matchesSwrKeyPrefix(key, [
+        '/api/v2/applications',
+        '/api/v2/receipts',
+        '/api/v2/orders-of-payment',
+      ]);
+    },
+    undefined,
+    { revalidate: true }
+  );
+
+  emitRealtimeDomainEvent('applications');
+  emitRealtimeDomainEvent('receipts');
 
   if (detailKey !== null && !detailUpdatedDirectly) {
     await globalMutate(detailKey);
@@ -53,6 +63,7 @@ export async function mutateApplications(applicationId?: string): Promise<void> 
 }
 
 export interface UseAdminApplicationsOptions {
+  enabled?: boolean;
   refreshInterval?: number;
   revalidateOnFocus?: boolean;
   revalidateIfStale?: boolean;
@@ -90,7 +101,9 @@ export function useAdminApplications(
   if (params?.fieldOffice) searchParams.set('fieldOffice', params.fieldOffice);
 
   const queryString = searchParams.toString();
-  const key = `/api/v2/applications${queryString ? `?${queryString}` : ''}`;
+  const key = options?.enabled === false
+    ? null
+    : `/api/v2/applications${queryString ? `?${queryString}` : ''}`;
 
   const { data, error, isLoading, mutate } = useSWR<
     ApiResponse<PagedApplicationListDto | ApplicationSummaryDto[]>
@@ -104,7 +117,7 @@ export function useAdminApplications(
       revalidateOnFocus: options?.revalidateOnFocus ?? true,
       revalidateIfStale: options?.revalidateIfStale ?? true,
       refreshInterval: options?.refreshInterval,
-      dedupingInterval: options?.dedupingInterval ?? 5000,
+      dedupingInterval: options?.dedupingInterval ?? 1500,
     }
   );
 
@@ -168,7 +181,9 @@ export function useApplicationActivities(
   if (params?.fieldOffice) searchParams.set('fieldOffice', params.fieldOffice);
 
   const queryString = searchParams.toString();
-  const key = `/api/v2/applications/activities${queryString ? `?${queryString}` : ''}`;
+  const key = options?.enabled === false
+    ? null
+    : `/api/v2/applications/activities${queryString ? `?${queryString}` : ''}`;
 
   const { data, error, isLoading, mutate } = useSWR<
     ApiResponse<PagedApplicationActivitiesDto>
@@ -182,7 +197,7 @@ export function useApplicationActivities(
       revalidateOnFocus: options?.revalidateOnFocus ?? true,
       revalidateIfStale: options?.revalidateIfStale ?? true,
       refreshInterval: options?.refreshInterval,
-      dedupingInterval: options?.dedupingInterval ?? 5000,
+      dedupingInterval: options?.dedupingInterval ?? 1500,
     }
   );
 

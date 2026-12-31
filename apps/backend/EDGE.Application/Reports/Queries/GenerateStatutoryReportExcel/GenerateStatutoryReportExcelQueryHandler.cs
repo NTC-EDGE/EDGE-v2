@@ -234,6 +234,79 @@ public sealed class GenerateStatutoryReportExcelQueryHandler
             : request.Code.Trim().ToUpperInvariant();
         string trimmedSecondary = request.SecondaryFilter?.Trim() ?? "all";
 
+        // Row 89: Exam Masterlist (.xlsx) export following official NTC 9_ExamMasterlist.xlsx format/sequence
+        if (string.Equals(normalizedCode, ReportConstants.ExamMst01.Code, StringComparison.OrdinalIgnoreCase))
+        {
+            var examApps = new List<ApplicationSummaryDto>();
+            if (!skipAllGlobalOperationalData)
+            {
+                int page = 1;
+                while (examApps.Count < ReportConstants.MaxSafetyRecordThreshold)
+                {
+                    var pagedApps = await _applicationRepository.GetPagedApplicationSummaryDtosAsync(
+                        pageNumber: page,
+                        pageSize: ReportConstants.DefaultBatchPageSize,
+                        tenantId: targetTenantId,
+                        tenantIds: allowedGlobalTenantIds,
+                        cancellationToken: cancellationToken);
+                    var batch = pagedApps?.Items;
+                    if (batch == null || batch.Count == 0) break;
+                    examApps.AddRange(batch);
+                    if (pagedApps == null || !pagedApps.HasNextPage || examApps.Count >= pagedApps.TotalCount) break;
+                    page++;
+                }
+            }
+
+            var filteredExamApps = examApps
+                .Where(a => a.CreatedAt >= filterStart && a.CreatedAt <= filterEnd)
+                .Where(a =>
+                {
+                    var cat = (a.ServiceCategory ?? string.Empty).ToUpperInvariant();
+                    var svc = (a.ServiceName ?? string.Empty).ToUpperInvariant();
+                    return cat.Contains("EXAM") || svc.Contains("EXAMINATION") || svc.Contains("ADMISSION SLIP");
+                })
+                .ToList();
+
+            if (!string.IsNullOrWhiteSpace(trimmedSecondary) &&
+                !string.Equals(trimmedSecondary, "all", StringComparison.OrdinalIgnoreCase))
+            {
+                filteredExamApps = filteredExamApps.Where(a =>
+                    (a.ServiceVariantName != null && a.ServiceVariantName.Contains(trimmedSecondary, StringComparison.OrdinalIgnoreCase)) ||
+                    (a.Element != null && a.Element.Contains(trimmedSecondary, StringComparison.OrdinalIgnoreCase)) ||
+                    (a.ServiceName != null && a.ServiceName.Contains(trimmedSecondary, StringComparison.OrdinalIgnoreCase)))
+                    .ToList();
+            }
+
+            string examPeriod = !string.IsNullOrWhiteSpace(request.Period)
+                ? request.Period.Trim()
+                : $"{filterStart:MMMM d} - {filterEnd:MMMM d, yyyy}";
+
+            var examDocData = new StatutoryReportDocumentData
+            {
+                Code = ReportConstants.ExamMst01.Code,
+                Format = ReportConstants.FormatNtcSheet,
+                Title = ReportConstants.ExamMst01.Title,
+                Agency = ReportConstants.ExamMst01.Agency,
+                Frequency = ReportConstants.ExamMst01.Frequency,
+                LegalBasis = ReportConstants.ExamMst01.LegalBasis,
+                TenantName = tenantDisplayName,
+                Period = examPeriod,
+                StartDate = filterStart.ToString("yyyy-MM-dd"),
+                EndDate = filterEnd.ToString("yyyy-MM-dd"),
+                GeneratedBy = generatedBy,
+                GeneratedByTitle = generatedByTitle,
+                GeneratedAt = DateTime.UtcNow,
+                RegionalOfficeAddress = regionalOfficeAddress,
+                Signatories = reportSignatories,
+                SecondaryFilter = trimmedSecondary,
+                Applications = filteredExamApps
+            };
+
+            byte[] examExcelBytes = ExamMasterlistExcelGenerator.GenerateExcel(examDocData);
+            string examFileName = $"NTC_Exam_Masterlist_{examDocData.StartDate}_to_{examDocData.EndDate}.xlsx".Replace(" ", "_");
+            return ApiResponse<StatutoryReportExcelResult>.Success(new StatutoryReportExcelResult(examExcelBytes, examFileName));
+        }
+
         var allFeedback = skipAllGlobalOperationalData
             ? new List<EDGE.Domain.Entities.Feedback>()
             : await _feedbackRepository.GetByTenantAsync(targetTenantId, cancellationToken);

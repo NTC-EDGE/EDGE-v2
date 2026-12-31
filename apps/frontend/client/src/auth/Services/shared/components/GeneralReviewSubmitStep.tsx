@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { EditedImageResult } from '@edge/ui';
 import { DocumentPreviewModal } from '../../../../shared/components/DocumentPreviewModal';
 import { GeneralReviewSubmitStepProps, PreviewFileTarget } from './generalReview/generalReviewTypes';
 import { useGeneralReviewData } from './generalReview/useGeneralReviewData';
@@ -14,6 +15,7 @@ import { BulkCohortReviewCard } from './generalReview/BulkCohortReviewCard';
 import { UploadedDocumentsReviewCard } from './generalReview/UploadedDocumentsReviewCard';
 import { FilingIntentReviewCard } from './generalReview/FilingIntentReviewCard';
 import { isServiceVariantIndividual } from '../helpers/applicantDisplayHelper';
+import { normalizeUploadSlot, replaceUploadFileAt } from '../../../../shared/utils/uploadSlotHelpers';
 
 export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
   const {
@@ -26,6 +28,8 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
     variantRequirements = [],
     filingIntent = 'Regular',
     onFilingIntentChange,
+    allowAssessmentApplications = false,
+    onUpdateUpload,
   } = props;
 
   const isIndividualApp = isServiceVariantIndividual(
@@ -37,6 +41,8 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
 
   const [previewFile, setPreviewFile] = useState<PreviewFileTarget>(null);
   const [previewLabel, setPreviewLabel] = useState<string>('');
+  const [previewUploadKey, setPreviewUploadKey] = useState<string | null>(null);
+  const [previewFileIndex, setPreviewFileIndex] = useState<number>(0);
   const [isPreviewOpen, setIsPreviewOpen] = useState(false);
 
   const isComplaintsOrRequest = Boolean(
@@ -59,10 +65,36 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
     formFieldValues: reviewData.formFieldValues,
   });
 
-  const handlePreviewFile = (file: PreviewFileTarget, label: string) => {
+  const handlePreviewFile = (
+    file: PreviewFileTarget,
+    label: string,
+    uploadKey?: string,
+    fileIndex: number = 0
+  ) => {
     setPreviewFile(file);
     setPreviewLabel(label);
+    setPreviewUploadKey(uploadKey ?? null);
+    setPreviewFileIndex(fileIndex);
     setIsPreviewOpen(true);
+  };
+
+  const handleSaveEditedReviewImage = (result: EditedImageResult) => {
+    if (previewUploadKey !== null && onUpdateUpload !== undefined) {
+      const existingFiles = normalizeUploadSlot(activeApplicant.uploads?.[previewUploadKey]);
+      const editedItem = {
+        name: result.name,
+        uri: result.uri,
+        type: result.type,
+        file: result.file ?? result.blob,
+      };
+      if (existingFiles.length > 1) {
+        const nextFiles = replaceUploadFileAt(existingFiles, previewFileIndex, editedItem);
+        onUpdateUpload(previewUploadKey, nextFiles);
+      } else {
+        onUpdateUpload(previewUploadKey, editedItem);
+      }
+      setPreviewFile({ name: result.name, uri: result.uri });
+    }
   };
 
   return (
@@ -98,10 +130,11 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
         headerSlot={
           <>
             <HeroReviewHeader />
-            {!isComplaintsOrRequest && (
+            {!isComplaintsOrRequest && allowAssessmentApplications && (
               <FilingIntentReviewCard
                 filingIntent={filingIntent}
                 onFilingIntentChange={onFilingIntentChange}
+                allowAssessmentApplications={allowAssessmentApplications}
               />
             )}
             <JurisdictionParametersCard
@@ -141,7 +174,8 @@ export function GeneralReviewSubmitStep(props: GeneralReviewSubmitStepProps) {
         onClose={() => setIsPreviewOpen(false)}
         file={previewFile}
         label={previewLabel}
-        allowEditImage={true}
+        allowEditImage={previewUploadKey !== null && onUpdateUpload !== undefined}
+        onSaveEditedImage={handleSaveEditedReviewImage}
       />
     </>
   );

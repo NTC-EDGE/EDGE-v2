@@ -7,6 +7,7 @@ using MediatR;
 using EDGE.Domain.Entities;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
+using EDGE.Application.Fees.ComputationRules;
 using EDGE.Application.Forms.Dtos;
 using EDGE.Application.Forms.Services;
 
@@ -16,18 +17,21 @@ public class UpdateFormCommandHandler : IRequestHandler<UpdateFormCommand, ApiRe
 {
     private readonly IFormRepository _formRepository;
     private readonly ContractFormValidator _contractValidator;
+    private readonly IComputationRuleFormSyncService? _ruleSyncService;
 
     public UpdateFormCommandHandler(
         IFormRepository formRepository,
-        ContractFormValidator? contractValidator = null)
+        ContractFormValidator? contractValidator = null,
+        IComputationRuleFormSyncService? ruleSyncService = null)
     {
         _formRepository = formRepository;
         _contractValidator = contractValidator ?? new ContractFormValidator();
+        _ruleSyncService = ruleSyncService;
     }
 
     public async Task<ApiResponse<FormDto>> Handle(UpdateFormCommand request, CancellationToken cancellationToken)
     {
-        if (!request.ServiceVariantId.HasValue)
+        if (!request.ServiceVariantId.HasValue && !request.PropagateToCustomizedVariants)
         {
             var deletionError = await _formRepository.ValidateBaseFormDeletionsAsync(
                 request.Id,
@@ -39,6 +43,15 @@ public class UpdateFormCommandHandler : IRequestHandler<UpdateFormCommand, ApiRe
             {
                 return ApiResponse<FormDto>.Fail(deletionError);
             }
+        }
+
+        FormRuleSyncSnapshot? beforeSnapshot = null;
+        if (_ruleSyncService != null && request.ServiceId != Guid.Empty)
+        {
+            beforeSnapshot = await _ruleSyncService.CaptureSnapshotAsync(
+                request.ServiceId,
+                request.ServiceVariantId,
+                cancellationToken);
         }
 
         var form = await _formRepository.SaveFormStructureAsync(
@@ -59,6 +72,22 @@ public class UpdateFormCommandHandler : IRequestHandler<UpdateFormCommand, ApiRe
             await _formRepository.SyncBaseFormToVariantFormsAsync(
                 form,
                 request.PropagateToCustomizedVariants,
+                cancellationToken);
+
+            var reloadedForm = await _formRepository.GetByIdAsync(form.Id, cancellationToken);
+            if (reloadedForm != null)
+            {
+                form = reloadedForm;
+            }
+        }
+
+        if (_ruleSyncService != null && form.ServiceId != Guid.Empty && form.IsActive)
+        {
+            await _ruleSyncService.SyncAfterFormChangeAsync(
+                form.ServiceId,
+                form.ServiceVariantId,
+                beforeSnapshot,
+                isRevert: false,
                 cancellationToken);
         }
 

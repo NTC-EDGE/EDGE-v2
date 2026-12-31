@@ -14,17 +14,20 @@ public class RemoveConversationParticipantCommandHandler : IRequestHandler<Remov
     private readonly IUserRepository _userRepository;
     private readonly ICurrentUserService _currentUserService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IChatNotificationService? _chatNotificationService;
 
     public RemoveConversationParticipantCommandHandler(
         IConversationRepository conversationRepository,
         IUserRepository userRepository,
         ICurrentUserService currentUserService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IChatNotificationService? chatNotificationService = null)
     {
         _conversationRepository = conversationRepository;
         _userRepository = userRepository;
         _currentUserService = currentUserService;
         _unitOfWork = unitOfWork;
+        _chatNotificationService = chatNotificationService;
     }
 
     public async Task<bool> Handle(RemoveConversationParticipantCommand request, CancellationToken cancellationToken)
@@ -51,6 +54,18 @@ public class RemoveConversationParticipantCommandHandler : IRequestHandler<Remov
             participant.HasLeft = true;
             participant.LeftAt = DateTimeOffset.UtcNow;
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+            if (_chatNotificationService != null)
+            {
+                var notifyIds = conversation.Participants
+                    .Where(p => !p.HasLeft)
+                    .Select(p => p.UserId)
+                    .Append(request.UserId)
+                    .Distinct()
+                    .ToList();
+                await _chatNotificationService.NotifyConversationUpdatedAsync(conversation.Id, notifyIds, cancellationToken);
+            }
+
             return true;
         }
 

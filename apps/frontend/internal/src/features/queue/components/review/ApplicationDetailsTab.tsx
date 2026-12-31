@@ -9,6 +9,7 @@ import { BulkApplicantsRosterSection } from "./BulkApplicantsRosterSection";
 import { HeroReviewHeader } from "../HeroReviewHeader";
 import { CompanyDetailsSection } from "./CompanyDetailsSection";
 import { PrimaryApplicantDetailsSection } from "./PrimaryApplicantDetailsSection";
+import { ServiceNotesCard } from "./ServiceNotesCard";
 import { reviewStyles as styles } from "./reviewStyles";
 import { ApplicantVerdictType } from "../modals/ApplicantVerdictModal";
 import { BatchActionType } from "../modals/BatchConfirmationModal";
@@ -24,6 +25,7 @@ import {
 export function ApplicationDetailsTab({
   app,
   isEditable,
+  canAmendServiceNotes = false,
   updateApplication,
   onInspectApplicant,
   onPrintAccountableForm,
@@ -293,9 +295,8 @@ export function ApplicationDetailsTab({
     tenantSchedules,
   ]);
 
-  const handleSaveDetails = () => {
-    setIsEditingSection(false);
-    updateApplication(app.id, {
+  const handleSaveDetails = async () => {
+    await updateApplication(app.id, {
       referenceNumber: refDraft,
       applicationNumber: applicationDraft,
       applicant: nameDraft,
@@ -316,22 +317,23 @@ export function ApplicationDetailsTab({
         address: compAddrDraft,
       } : undefined,
     });
+    setIsEditingSection(false);
   };
 
-  const handleUpdateApplicantVerdict = (index: number, verdict: ApplicantVerdictType, remarks?: string) => {
+  const handleUpdateApplicantVerdict = async (index: number, verdict: ApplicantVerdictType, remarks?: string) => {
     const list = [...(app.applicantsList ?? [])];
     const target = list[index];
     if (target) {
       list[index] = { ...target, status: verdict, evaluationRemarks: remarks ?? target.evaluationRemarks };
-      updateApplication(app.id, { applicantsList: list });
+      await updateApplication(app.id, { applicantsList: list });
       toast.success(`Applicant #${index + 1} marked as ${verdict}.`);
     }
   };
 
-  const handleBatchAction = (action: BatchActionType) => {
+  const handleBatchAction = async (action: BatchActionType) => {
     const targetVerdict: ApplicantVerdictType = action === "MarkAllComplete" ? "Complete" : "ForEndorsement";
     const list = (app.applicantsList ?? []).map((a: ApplicantItem) => ({ ...a, status: targetVerdict }));
-    updateApplication(app.id, { applicantsList: list });
+    await updateApplication(app.id, { applicantsList: list });
     toast.success(`All ${list.length} applicants marked as ${targetVerdict}.`);
   };
 
@@ -559,6 +561,61 @@ export function ApplicationDetailsTab({
             </Text>
           </View>
         )}
+        {app.priorLicenseSummary !== undefined && (
+          <View
+            style={{
+              marginTop: SPACING[10],
+              padding: SPACING[12],
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: isDark ? "#1E3A8A" : "#BFDBFE",
+              backgroundColor: isDark ? "rgba(37, 99, 235, 0.12)" : "#EFF6FF",
+              gap: 6,
+            }}
+          >
+            <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                <Lucide name="refresh-cw" size={14} color={isDark ? "#60A5FA" : "#1D4ED8"} />
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: isDark ? "#93C5FD" : "#1E3A8A" }}>
+                  Renewed License Reference
+                </Text>
+              </View>
+              {app.priorLicenseSummary.issuingRegionName ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "600", color: isDark ? "#BFDBFE" : "#1D4ED8" }}>
+                  Issued by {app.priorLicenseSummary.issuingRegionName}
+                </Text>
+              ) : null}
+            </View>
+
+            <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 14 }}>
+              {app.priorLicenseSummary.licenseNumber ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: isDark ? "#E2E8F0" : "#1E293B" }}>
+                  License / Permit No.: <Text style={{ fontWeight: "700" }}>{app.priorLicenseSummary.licenseNumber}</Text>
+                </Text>
+              ) : null}
+              {app.priorLicenseSummary.documentType ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: isDark ? "#E2E8F0" : "#1E293B" }}>
+                  Type: <Text style={{ fontWeight: "700" }}>{app.priorLicenseSummary.documentType}</Text>
+                </Text>
+              ) : null}
+              {app.priorLicenseSummary.callSign ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: isDark ? "#E2E8F0" : "#1E293B" }}>
+                  Call Sign: <Text style={{ fontWeight: "700" }}>{app.priorLicenseSummary.callSign}</Text>
+                </Text>
+              ) : null}
+              {app.priorLicenseSummary.issueDate ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: isDark ? "#E2E8F0" : "#1E293B" }}>
+                  Issued: <Text style={{ fontWeight: "700" }}>{new Date(app.priorLicenseSummary.issueDate).toLocaleDateString()}</Text>
+                </Text>
+              ) : null}
+              {app.priorLicenseSummary.expiryDate ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: isDark ? "#FCA5A5" : "#B91C1C" }}>
+                  Expired: <Text style={{ fontWeight: "700" }}>{new Date(app.priorLicenseSummary.expiryDate).toLocaleDateString()}</Text>
+                </Text>
+              ) : null}
+            </View>
+          </View>
+        )}
       </View>
 
       <View style={styles.infoBlock}>
@@ -573,36 +630,96 @@ export function ApplicationDetailsTab({
         <InfoRow label="Application Number:" value={app.applicationNumber} isEditing={isEditingSection} editValue={applicationDraft} onEditChange={setApplicationDraft} />
       </View>
 
-      <FormsAttachmentSection
-        accountableForms={accountableForms}
-        onViewForm={() => setIsFormPdfPreviewOpen(true)}
-        onPrintForm={(form) => void handlePrintFormAction(form)}
-        onDownloadForm={() => void handleDownloadFormAction()}
-      />
-
-      {Boolean(app.includeDuplicate) && (
-        <View
-          style={{
-            marginHorizontal: SPACING[16],
-            marginBottom: SPACING[12],
-            padding: SPACING[12],
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: isDark ? colors.neutral[700] : "#BFDBFE",
-            backgroundColor: isDark ? colors.neutral[800] : "#EFF6FF",
-            flexDirection: "row",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 8,
-          }}
-        >
-          <View style={{ flex: 1, minWidth: 180 }}>
-            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: isDark ? colors.neutral[100] : "#1E3A8A" }}>
-              Companion Form NTC 1-21 (Duplicate Replacement)
+      {/* Consolidated Downloadable Forms & Official Documents Section (Row 95) */}
+      <View
+        style={{
+          marginHorizontal: SPACING[16],
+          marginBottom: SPACING[12],
+          padding: SPACING[12],
+          borderRadius: 10,
+          borderWidth: 1,
+          borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+          backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
+          gap: 10,
+        }}
+      >
+        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 8 }}>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+            <Lucide name="file-text" size={14} color={isDark ? colors.brand[400] : colors.brand[700]} />
+            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: isDark ? colors.neutral[100] : colors.neutral[900] }}>
+              Downloadable Forms
             </Text>
-            <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, color: isDark ? colors.neutral[400] : "#1D4ED8" }}>
-              Supporting duplicate request sheet for COA / audit filing alongside the primary form.
+          </View>
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
+            <Pressable
+              onPress={() => setIsFormPdfPreviewOpen(true)}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 7,
+                backgroundColor: isDark ? colors.neutral[800] : colors.neutral.white,
+                borderWidth: 1,
+                borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+              }}
+            >
+              <Lucide name="eye" size={12} color={isDark ? colors.brand[300] : colors.brand[700]} />
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "600", color: isDark ? colors.brand[300] : colors.brand[700] }}>
+                View Application Form
+              </Text>
+            </Pressable>
+            <Pressable
+              onPress={() => void handleDownloadFormAction()}
+              style={{
+                flexDirection: "row",
+                alignItems: "center",
+                gap: 5,
+                paddingHorizontal: 10,
+                paddingVertical: 6,
+                borderRadius: 7,
+                backgroundColor: colors.brand[700],
+              }}
+            >
+              <Lucide name="download" size={12} color={colors.neutral.white} />
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: "600", color: colors.neutral.white }}>
+                Download PDF
+              </Text>
+            </Pressable>
+          </View>
+        </View>
+
+        {accountableForms.length > 0 && (
+          <FormsAttachmentSection
+            accountableForms={accountableForms}
+            onViewForm={() => setIsFormPdfPreviewOpen(true)}
+            onPrintForm={(form) => void handlePrintFormAction(form)}
+            onDownloadForm={() => void handleDownloadFormAction()}
+          />
+        )}
+
+        {Boolean(app.includeDuplicate) && (
+          <View
+            style={{
+              padding: SPACING[10],
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: isDark ? colors.neutral[700] : "#BFDBFE",
+              backgroundColor: isDark ? colors.neutral[800] : "#EFF6FF",
+              flexDirection: "row",
+              alignItems: "center",
+              justifyContent: "space-between",
+              flexWrap: "wrap",
+              gap: 8,
+            }}
+          >
+            <View style={{ flex: 1, minWidth: 180 }}>
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, fontWeight: "700", color: isDark ? colors.neutral[100] : "#1E3A8A" }}>
+                Companion Form NTC 1-21 (Duplicate Replacement)
+              </Text>
+              <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, color: isDark ? colors.neutral[400] : "#1D4ED8" }}>
+                Supporting duplicate request sheet for COA / audit filing alongside the primary form.
             </Text>
           </View>
           <View style={{ flexDirection: "row", gap: 6 }}>
@@ -633,6 +750,19 @@ export function ApplicationDetailsTab({
           </View>
         </View>
       )}
+      </View>
+
+      <ServiceNotesCard
+        app={app}
+        isEditable={isEditable}
+        canAmend={canAmendServiceNotes}
+        onUpdated={(nextNotes, nextNoteId) => {
+          updateApplication(app.id, {
+            serviceNotes: nextNotes,
+            serviceNoteId: nextNoteId,
+          });
+        }}
+      />
 
       {isCompanyApplication && (
         <CompanyDetailsSection

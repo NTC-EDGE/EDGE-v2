@@ -62,12 +62,12 @@ public class AccreditationFeeCalculationStrategy : IFeeCalculationStrategy
 
                 if (request.ExpirationDate.HasValue)
                 {
-                    var (multiplier, description) = SurchargeCalculator.CalculateSurchargeTier(request.ExpirationDate.Value, asOfDate);
-                    if (multiplier > 0)
+                    var tier = SurchargeCalculator.CalculateSurchargeTierDetailed(request.ExpirationDate.Value, asOfDate);
+                    if (tier.RateMultiplier > 0m)
                     {
                         // NTC CCT 3rd Ed. p. 89: SUR = (PF)(50%/100%/+50% per 6 mos) — annual PF base, NEVER multiplied by YR
-                        var surcharge = SurchargeCalculator.RoundCurrency(pfRate * multiplier);
-                        lineItems.Add(new CalculatedFeeLineItemDto("Surcharge (Late Renewal Penalty)", FeeConstants.Codes.Surcharge, description, 0, 1, surcharge, surcharge, IsSurcharge: true, CalculationNote: $"Annual Permit Fee ₱{pfRate:N2} × {multiplier:P0} = ₱{surcharge:N2}"));
+                        var surcharge = SurchargeCalculator.RoundCurrency(pfRate * tier.RateMultiplier);
+                        lineItems.Add(new CalculatedFeeLineItemDto("Surcharge (Late Renewal Penalty)", FeeConstants.Codes.Surcharge, tier.Description, 0, 1, surcharge, surcharge, IsSurcharge: true, CalculationNote: $"Annual Permit Fee ₱{pfRate:N2} × {tier.RateMultiplier:0.##} ({tier.Percentage:0.##}%) = ₱{surcharge:N2}", Percentage: tier.Percentage));
                     }
                 }
                 formulaApplied = FeeConstants.Formulas.CpeAccreditationRenewal;
@@ -111,11 +111,11 @@ public class AccreditationFeeCalculationStrategy : IFeeCalculationStrategy
 
                 if (request.ExpirationDate.HasValue)
                 {
-                    var (multiplier, description) = SurchargeCalculator.CalculateSurchargeTier(request.ExpirationDate.Value, asOfDate);
-                    if (multiplier > 0)
+                    var tier = SurchargeCalculator.CalculateSurchargeTierDetailed(request.ExpirationDate.Value, asOfDate);
+                    if (tier.RateMultiplier > 0m)
                     {
-                        var surcharge = SurchargeCalculator.RoundCurrency(baseRate * multiplier);
-                        lineItems.Add(new CalculatedFeeLineItemDto("Surcharge (Late Renewal Penalty)", FeeConstants.Codes.Surcharge, description, 0, 1, surcharge, surcharge, IsSurcharge: true, CalculationNote: $"Annual Accreditation Fee ₱{baseRate:N2} × {multiplier:P0} = ₱{surcharge:N2}"));
+                        var surcharge = SurchargeCalculator.RoundCurrency(baseRate * tier.RateMultiplier);
+                        lineItems.Add(new CalculatedFeeLineItemDto("Surcharge (Late Renewal Penalty)", FeeConstants.Codes.Surcharge, tier.Description, 0, 1, surcharge, surcharge, IsSurcharge: true, CalculationNote: $"Annual Accreditation Fee ₱{baseRate:N2} × {tier.RateMultiplier:0.##} ({tier.Percentage:0.##}%) = ₱{surcharge:N2}", Percentage: tier.Percentage));
                     }
                 }
                 formulaApplied = FeeConstants.Formulas.AccreditationRenewal;

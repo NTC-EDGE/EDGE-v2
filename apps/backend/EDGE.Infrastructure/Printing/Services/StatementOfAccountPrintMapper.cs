@@ -1,7 +1,9 @@
 using System;
 using System.Linq;
 using System.Text.RegularExpressions;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Helpers;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 using EDGE.Infrastructure.Printing.Models;
@@ -22,7 +24,10 @@ public static class StatementOfAccountPrintMapper
         OfficialReceipt? receipt = null,
         string? overrideOrNumber = null,
         IEnumerable<OfficialReceipt>? receipts = null,
-        SoaNote? tenantSoaNote = null)
+        SoaNote? tenantSoaNote = null,
+        RegionalConfigurationDto? regionalConfig = null,
+        ResolvedSoaApprovingOfficer? actualApprovingOfficer = null,
+        string? actualEvaluatorTitle = null)
     {
         var sheets = MapToPrintModels(
             soa: soa,
@@ -32,7 +37,10 @@ public static class StatementOfAccountPrintMapper
             receipt: receipt,
             overrideOrNumber: overrideOrNumber,
             receipts: receipts,
-            tenantSoaNote: tenantSoaNote);
+            tenantSoaNote: tenantSoaNote,
+            regionalConfig: regionalConfig,
+            actualApprovingOfficer: actualApprovingOfficer,
+            actualEvaluatorTitle: actualEvaluatorTitle);
         return sheets[0];
     }
 
@@ -48,7 +56,10 @@ public static class StatementOfAccountPrintMapper
         OfficialReceipt? receipt = null,
         string? overrideOrNumber = null,
         IEnumerable<OfficialReceipt>? receipts = null,
-        SoaNote? tenantSoaNote = null)
+        SoaNote? tenantSoaNote = null,
+        RegionalConfigurationDto? regionalConfig = null,
+        ResolvedSoaApprovingOfficer? actualApprovingOfficer = null,
+        string? actualEvaluatorTitle = null)
     {
         var baseModel = BuildBasePrintModel(
             soa: soa,
@@ -59,6 +70,9 @@ public static class StatementOfAccountPrintMapper
             overrideOrNumber: overrideOrNumber,
             receipts: receipts,
             tenantSoaNote: tenantSoaNote,
+            regionalConfig: regionalConfig,
+            actualApprovingOfficer: actualApprovingOfficer,
+            actualEvaluatorTitle: actualEvaluatorTitle,
             out var creationDate,
             out var activeOp,
             out var primaryService);
@@ -331,7 +345,13 @@ public static class StatementOfAccountPrintMapper
         if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.PermitFee || partLower.Contains("permit fee"))
             return items.FirstOrDefault(i => i.Category == SoaCategory.Permits && i.Description.Contains("Permit Fees", StringComparison.OrdinalIgnoreCase));
 
-        if (partLower.Contains("operator's cert") || partLower.Contains("operator cert") || partLower.Contains("roc"))
+        var isRocService = primaryService != null &&
+            ((primaryService.Name != null && primaryService.Name.Contains("Operator", StringComparison.OrdinalIgnoreCase)) ||
+             (primaryService.Code != null && primaryService.Code.Contains("ROC", StringComparison.OrdinalIgnoreCase))) &&
+            (primaryService.Name == null || !primaryService.Name.Contains("Station License", StringComparison.OrdinalIgnoreCase));
+
+        if (partLower.Contains("operator's cert") || partLower.Contains("operator cert") || partLower.Contains("radio operator") || partLower.Contains("roc") ||
+            (isRocService && (canonical == EDGE.Domain.Constants.FeeConstants.Codes.LicenseFee || partLower.Contains("certificate"))))
             return items.FirstOrDefault(i => i.Category == SoaCategory.AmateurRoc && i.Description.Contains("Operator", StringComparison.OrdinalIgnoreCase));
 
         if (canonical == EDGE.Domain.Constants.FeeConstants.Codes.LicenseFee || partLower.Contains("radio station license") || partLower.Contains("license fee"))
@@ -414,6 +434,9 @@ public static class StatementOfAccountPrintMapper
         string? overrideOrNumber,
         IEnumerable<OfficialReceipt>? receipts,
         SoaNote? tenantSoaNote,
+        RegionalConfigurationDto? regionalConfig,
+        ResolvedSoaApprovingOfficer? actualApprovingOfficer,
+        string? actualEvaluatorTitle,
         out DateTime creationDate,
         out OrderOfPayment? activeOp,
         out Service? primaryService)
@@ -497,9 +520,11 @@ public static class StatementOfAccountPrintMapper
                 : (fallbackApplicantName ?? (app?.User != null ? $"{app.User.FirstName} {app.User.LastName}".Trim() : "Applicant"));
         }
 
-        model.AccountNo = !string.IsNullOrWhiteSpace(soa?.SoaNumber)
-            ? soa.SoaNumber
-            : (app?.ReferenceNumber != null ? $"SOA-{app.ReferenceNumber}" : (activeOp?.OpNumber != null ? $"SOA-{activeOp.OpNumber}" : "SOA-TEMP"));
+        model.AccountNo = app?.Intent == ApplicationIntent.AssessmentOnly
+            ? string.Empty
+            : (!string.IsNullOrWhiteSpace(soa?.SoaNumber)
+                ? soa.SoaNumber
+                : (app?.ReferenceNumber != null ? $"SOA-{app.ReferenceNumber}" : (activeOp?.OpNumber != null ? $"SOA-{activeOp.OpNumber}" : "SOA-TEMP")));
 
         creationDate = soa != null && soa.CreatedAt != default
             ? soa.CreatedAt
@@ -535,10 +560,6 @@ public static class StatementOfAccountPrintMapper
         {
             model.IsCv = true;
         }
-        else if (Regex.IsMatch(variantDesc, @"\broc\b", RegexOptions.IgnoreCase) || variantDesc.Contains("radio operator certificate"))
-        {
-            model.IsRoc = true;
-        }
         else if (Regex.IsMatch(variantDesc, @"\bco\b", RegexOptions.IgnoreCase) || variantDesc.Contains("change of ownership"))
         {
             model.IsCo = true;
@@ -550,6 +571,14 @@ public static class StatementOfAccountPrintMapper
         else if (Regex.IsMatch(variantDesc, @"\bms\b", RegexOptions.IgnoreCase) || variantDesc.Contains("mobile station"))
         {
             model.IsMs = true;
+        }
+        else if (primaryVariant?.Type == ServiceVariantType.New || Regex.IsMatch(variantDesc, @"\bnew\b", RegexOptions.IgnoreCase))
+        {
+            model.IsNew = true;
+        }
+        else if (Regex.IsMatch(variantDesc, @"\broc\b", RegexOptions.IgnoreCase) || variantDesc.Contains("radio operator certificate"))
+        {
+            model.IsRoc = true;
         }
         else
         {
@@ -699,16 +728,26 @@ public static class StatementOfAccountPrintMapper
         // 8A. Resolve PREPARED BY:
         // Rule: The evaluator who evaluated / prepared the SOA. In multi-evaluator / re-evaluation
         // chains, the last evaluator who evaluated or approved the evaluation for the next stage.
-        var evaluatorHistory = allHistories.FirstOrDefault(h =>
-            h.ToStatus == EDGE.Domain.Enums.ApplicationStatus.ForAccountant ||
-            (h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase)) ||
-            ((h.Action != null && (h.Action.Contains("Evaluation", StringComparison.OrdinalIgnoreCase) ||
-                                   h.Action.Contains("SOA", StringComparison.OrdinalIgnoreCase) ||
-                                   h.Action.Contains("Assessment", StringComparison.OrdinalIgnoreCase))) &&
-             (h.StaffRole == null || (!h.StaffRole.Contains("Accountant", StringComparison.OrdinalIgnoreCase) && !h.StaffRole.Contains("Cashier", StringComparison.OrdinalIgnoreCase)))));
+        // Never allow Accountant/Cashier records to overwrite the Evaluator ("PREPARED BY") signatory (Row 60).
+        static bool IsAccountantOrCashierRole(string? role) =>
+            !string.IsNullOrWhiteSpace(role) &&
+            (role.Contains("Accountant", StringComparison.OrdinalIgnoreCase) ||
+             role.Contains("Cashier", StringComparison.OrdinalIgnoreCase));
 
-        var soaEvaluatorHistory = soa?.Histories?.FirstOrDefault(h => h.Action == "Created" || (h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase)));
-        var opEvaluatorHistory = activeOp?.Histories?.FirstOrDefault(h => h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase));
+        var evaluatorHistory = allHistories.FirstOrDefault(h =>
+            !IsAccountantOrCashierRole(h.StaffRole) &&
+            (h.ToStatus == EDGE.Domain.Enums.ApplicationStatus.ForAccountant ||
+             (h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase)) ||
+             (h.Action != null && (h.Action.Contains("Evaluation", StringComparison.OrdinalIgnoreCase) ||
+                                   h.Action.Contains("SOA", StringComparison.OrdinalIgnoreCase) ||
+                                   h.Action.Contains("Assessment", StringComparison.OrdinalIgnoreCase)))));
+
+        var soaEvaluatorHistory = soa?.Histories?.FirstOrDefault(h =>
+            !IsAccountantOrCashierRole(h.StaffRole) &&
+            (h.Action == "Created" || (h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase))));
+        var opEvaluatorHistory = activeOp?.Histories?.FirstOrDefault(h =>
+            !IsAccountantOrCashierRole(h.StaffRole) &&
+            h.StaffRole != null && h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase));
 
         var evaluatorName = evaluatorHistory?.StaffName
             ?? soaEvaluatorHistory?.StaffName
@@ -730,7 +769,19 @@ public static class StatementOfAccountPrintMapper
                 ? regionalSignatories.GetResolvedEvaluatorName()
                 : (!string.IsNullOrWhiteSpace(fallbackRegionLabel) && fallbackRegionLabel != "NTC" ? $"EVALUATOR, {fallbackRegionLabel}" : "EVALUATOR"));
 
-        if (regionalSignatories != null)
+        var configuredEvaluatorTitle = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
+            model.PreparedByName,
+            regionalConfig?.ReportSignatories);
+
+        if (!string.IsNullOrWhiteSpace(configuredEvaluatorTitle))
+        {
+            model.PreparedByTitle = configuredEvaluatorTitle;
+        }
+        else if (!string.IsNullOrWhiteSpace(actualEvaluatorTitle))
+        {
+            model.PreparedByTitle = actualEvaluatorTitle.Trim();
+        }
+        else if (regionalSignatories != null)
         {
             model.PreparedByTitle = regionalSignatories.GetResolvedEvaluatorTitle(evaluatorHistory?.StaffRole);
         }
@@ -739,39 +790,19 @@ public static class StatementOfAccountPrintMapper
             model.PreparedByTitle = $"Evaluator, {fallbackRegionLabel}";
         }
 
-        // 8B. Resolve APPROVED BY:
-        // Rule: The Chief of Enforcement and Operations Division (Chief of EOD).
-        // If no Chief of EOD in the specified region, automatically defaults to Regional Director.
-        var chiefOrDirectorHistory = allHistories.FirstOrDefault(h =>
-            (h.StaffRole != null && (h.StaffRole.Contains("Chief", StringComparison.OrdinalIgnoreCase) ||
-                                     h.StaffRole.Contains("CEOD", StringComparison.OrdinalIgnoreCase) ||
-                                     h.StaffRole.Contains("Regional Director", StringComparison.OrdinalIgnoreCase) ||
-                                     h.StaffRole.Contains("Director", StringComparison.OrdinalIgnoreCase))) ||
-            (h.Action != null && (h.Action.Contains("Chief", StringComparison.OrdinalIgnoreCase) ||
-                                  h.Action.Contains("Director", StringComparison.OrdinalIgnoreCase))));
+        // 8B. Resolve APPROVED BY using regional SOA signatory configuration (report display only;
+        // application logs, SOA history, and staff reports always record the actual approving officer).
+        var resolvedApprover = SoaSignatoryResolver.Resolve(
+            soa: soa,
+            app: app,
+            regionalConfig: regionalConfig,
+            regionalSignatories: regionalSignatories,
+            actualApprovingOfficer: actualApprovingOfficer);
 
-        if (chiefOrDirectorHistory != null && !string.IsNullOrWhiteSpace(chiefOrDirectorHistory.StaffName))
-        {
-            model.ApprovedByName = chiefOrDirectorHistory.StaffName;
-            model.ApprovedByUserId = chiefOrDirectorHistory.PerformedByUserId;
-            var isDirector = chiefOrDirectorHistory.StaffRole != null &&
-                             chiefOrDirectorHistory.StaffRole.Contains("Director", StringComparison.OrdinalIgnoreCase);
-            model.ApprovedByTitle = isDirector
-                ? $"Regional Director, {fallbackRegionLabel}"
-                : $"Chief, Enforcement & Operations Division, {fallbackRegionLabel}";
-            model.ApprovedBySignature = regionalSignatories?.GetResolvedApproverSignature();
-        }
-        else if (regionalSignatories != null)
-        {
-            model.ApprovedByName = regionalSignatories.GetResolvedApproverName(defaultFallback: "CHIEF, EOD");
-            model.ApprovedByTitle = regionalSignatories.GetResolvedApproverTitle();
-            model.ApprovedBySignature = regionalSignatories.GetResolvedApproverSignature();
-        }
-        else
-        {
-            model.ApprovedByName = "CHIEF, EOD";
-            model.ApprovedByTitle = $"Chief, Enforcement & Operations Division, {fallbackRegionLabel}";
-        }
+        model.ApprovedByName = resolvedApprover.Name;
+        model.ApprovedByTitle = resolvedApprover.Title;
+        model.ApprovedByUserId = resolvedApprover.SignatureUserId;
+        model.ApprovedBySignature = resolvedApprover.InlineSignature;
 
         if (!string.IsNullOrWhiteSpace(model.ApprovedBySignature))
         {
@@ -799,15 +830,10 @@ public static class StatementOfAccountPrintMapper
             {
                 model.Remarks = noteText;
             }
-            else if (!string.IsNullOrWhiteSpace(app?.Remarks) && !app.Remarks.Contains("[PAYMENT_BREAKDOWN"))
-            {
-                model.Remarks = app.Remarks.Trim();
-            }
             else
             {
-                // SOA Note is not hardcoded and comes purely from backend.
-                // If nothing is saved in SOA note and no tenant SOA note can be pulled from backend,
-                // keep Remarks empty.
+                // SOA Note is strictly sourced from saved SOA snapshot or SoaNote template —
+                // never fall back to internal workflow app.Remarks so officer handoff notes never leak onto printed SOAs.
                 model.Remarks = string.Empty;
             }
         }

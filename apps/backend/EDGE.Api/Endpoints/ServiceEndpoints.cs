@@ -208,10 +208,12 @@ public static class ServiceEndpoints
     }
 
     public static async Task<IResult> GetClientServiceVisibility(
+        HttpContext httpContext,
         IRegionalConfigurationService regionalConfigurationService,
         CancellationToken cancellationToken)
     {
         var summary = await regionalConfigurationService.GetClientServiceVisibilitySummaryAsync(cancellationToken);
+        httpContext.Response.Headers.CacheControl = "no-store, no-cache, must-revalidate";
         return Results.Ok(ApiResponse<ClientServiceVisibilitySummaryDto>.Success(summary));
     }
 

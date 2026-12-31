@@ -130,6 +130,24 @@ describe('evaluationTakePolicy', () => {
         configuredRoles: [],
       })
     ).toBe(false);
+
+    // Hyphenated custom role name ("Higher-Ups") matches legacy compact role key ("higherups") and userRoleKeys
+    expect(
+      isRoleEndorsementOnlyForEvaluation({
+        currentRole: 'Evaluator',
+        userRoles: ['Higher-Ups'],
+        configuredRoles: ['higherups'],
+      })
+    ).toBe(true);
+
+    expect(
+      isRoleEndorsementOnlyForEvaluation({
+        currentRole: 'Evaluator',
+        userRoles: ['Division Chief'],
+        userRoleKeys: ['div_head_r10'],
+        configuredRoles: ['div_head_r10'],
+      })
+    ).toBe(true);
   });
 
   it('blocks RD/EOD/Legal from self-taking regular applications unless endorsed', () => {

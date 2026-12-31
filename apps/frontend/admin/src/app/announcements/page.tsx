@@ -33,6 +33,7 @@ import {
   getAnnouncementScheduleStatus,
 } from "@edge/api";
 import { useAnnouncementService, SystemAnnouncement } from "@/services/announcementService";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import { useTenantService } from "@/services/tenantService";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -125,7 +126,7 @@ export default function AnnouncementsPage() {
     setMessage("");
     setType("Info");
     setScope("SystemWide");
-    setTenantId(activeTenants[0]?.id ?? "");
+    setTenantId("");
     setTargetAudience("All");
     setStartDateInput("");
     setEndDateInput("");
@@ -141,7 +142,7 @@ export default function AnnouncementsPage() {
     setMessage(a.message);
     setType(normalizeAnnouncementType(a.type));
     setScope(normalizedScope);
-    setTenantId(a.tenantId ?? activeTenants[0]?.id ?? "");
+    setTenantId(a.tenantId ?? "");
     setTargetAudience(normalizeAnnouncementAudience(a.targetAudience));
     setStartDateInput(toDateInputValue(a.startDate));
     setEndDateInput(toDateInputValue(a.endDate));
@@ -213,16 +214,24 @@ export default function AnnouncementsPage() {
     setIsSubmitting(false);
   };
 
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+
   const handleTogglePublish = async (a: SystemAnnouncement) => {
-    const [res, err] = await safeAsync(togglePublishStatus(a.id, !a.isActive));
-    if (res !== null) {
-      setToast({
-        message: `Announcement status changed to ${!a.isActive ? "Published" : "Draft"}.`,
-        type: "success",
-      });
-      mutate();
-    } else {
-      setToast({ message: getErrorMessage(err, "Failed to update publish status."), type: "error" });
+    if (togglingId === a.id) return;
+    setTogglingId(a.id);
+    try {
+      const [res, err] = await safeAsync(togglePublishStatus(a.id, !a.isActive));
+      if (res !== null) {
+        await mutate();
+        setToast({
+          message: `Announcement status changed to ${!a.isActive ? "Published" : "Draft"}.`,
+          type: "success",
+        });
+      } else {
+        setToast({ message: getErrorMessage(err, "Failed to update publish status."), type: "error" });
+      }
+    } finally {
+      setTogglingId((curr) => (curr === a.id ? null : curr));
     }
   };
 
@@ -232,8 +241,8 @@ export default function AnnouncementsPage() {
     if (err !== null) {
       setToast({ message: getErrorMessage(err, "Failed to delete announcement."), type: "error" });
     } else {
+      await mutate();
       setToast({ message: "Announcement deleted successfully.", type: "success" });
-      mutate();
     }
     setDeletingId(null);
   };
@@ -287,47 +296,47 @@ export default function AnnouncementsPage() {
 
     return (
       <button
-        onClick={() => handleTogglePublish(a)}
-        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all ${pillStyles}`}
+        type="button"
+        disabled={togglingId === a.id}
+        onClick={() => void handleTogglePublish(a)}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium transition-all disabled:opacity-60 disabled:cursor-not-allowed ${pillStyles}`}
         title={a.isActive ? "Click to unpublish" : "Click to publish"}
       >
-        {status === "Published" ? (
-          <CheckCircle2 className="h-3 w-3" />
-        ) : status === "Scheduled" ? (
-          <Clock className="h-3 w-3" />
+        {togglingId === a.id ? (
+          "Updating..."
         ) : (
-          <XCircle className="h-3 w-3" />
+          <>
+            {status === "Published" ? (
+              <CheckCircle2 className="h-3 w-3" />
+            ) : status === "Scheduled" ? (
+              <Clock className="h-3 w-3" />
+            ) : (
+              <XCircle className="h-3 w-3" />
+            )}
+            {status}
+          </>
         )}
-        {status}
       </button>
     );
   };
 
   return (
-    <div className="w-full space-y-6 sm:space-y-8 transition-colors duration-200">
-      {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
-        <div className="flex items-center gap-4">
-          <div className="p-3 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-xl border border-indigo-500/20 shrink-0">
-            <Megaphone className="h-8 w-8" />
-          </div>
-          <div>
-            <h1 className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
-              Announcements & Reminders
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Publish system-wide notices or target specific NTC regional offices, their officers, and clients with regional transactions.
-            </p>
-          </div>
-        </div>
-        <button
-          onClick={handleOpenCreateModal}
-          className="flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl font-medium transition-all shadow-lg shadow-indigo-600/20 shrink-0"
-        >
-          <Plus className="h-4 w-4" />
-          <span>New Announcement</span>
-        </button>
-      </div>
+    <div className="w-full space-y-6 transition-colors duration-200">
+      <AdminPageHeader
+        title="Announcements & Reminders"
+        description="Publish system-wide notices or target specific NTC regional offices."
+        icon={Megaphone}
+        accent="indigo"
+        actions={
+          <button
+            onClick={handleOpenCreateModal}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-semibold transition-all shadow-sm shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            <span>New Announcement</span>
+          </button>
+        }
+      />
 
       {/* Filter & Search Bar */}
       <div className="space-y-3 bg-white dark:bg-slate-900/60 p-4 rounded-2xl border border-slate-200 dark:border-slate-800">
@@ -566,9 +575,6 @@ export default function AnnouncementsPage() {
                   type="button"
                   onClick={() => {
                     setScope("Regional");
-                    if (tenantId.length === 0 && activeTenants.length > 0) {
-                      setTenantId(activeTenants[0].id);
-                    }
                   }}
                   className={`flex items-start gap-2.5 p-3 rounded-xl border text-left transition-all ${
                     scope === "Regional"

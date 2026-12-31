@@ -1,4 +1,5 @@
 using MediatR;
+using EDGE.Application.Common.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Meetings.DTOs;
 using EDGE.Domain.Entities;
@@ -16,6 +17,7 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
     private readonly IUserNotificationRepository _userNotificationRepository;
     private readonly IMeetingNotificationService _meetingNotificationService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IInAppNotificationDispatcher? _notificationDispatcher;
 
     public CreateMeetingCommandHandler(
         IMeetingRepository meetingRepository,
@@ -25,7 +27,8 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
         ICurrentUserService currentUserService,
         IUserNotificationRepository userNotificationRepository,
         IMeetingNotificationService meetingNotificationService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IInAppNotificationDispatcher? notificationDispatcher = null)
     {
         _meetingRepository = meetingRepository;
         _userRepository = userRepository;
@@ -35,6 +38,7 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
         _userNotificationRepository = userNotificationRepository;
         _meetingNotificationService = meetingNotificationService;
         _unitOfWork = unitOfWork;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<MeetingDto> Handle(CreateMeetingCommand request, CancellationToken cancellationToken)
@@ -47,10 +51,19 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
             ?? allTenants.FirstOrDefault()?.Id;
 
         var userMemberships = await _tenantMemberRepository.GetMembersByUserAsync(currentUser.Id, cancellationToken);
+        if (!TenantParticipantPolicyHelper.IsEligibleInternalOfficer(currentUser, userMemberships))
+        {
+            throw new UnauthorizedAccessException(TenantParticipantPolicyHelper.OfficerAccessRequiredMessage);
+        }
+
+        var callerEligibleMembership = TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(
+            userMemberships,
+            request.TenantId)
+            ?? TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(currentUser.TenantMemberships, request.TenantId);
+
         var hostTenantId = (request.TenantId.HasValue && request.TenantId != Guid.Empty)
             ? request.TenantId
-            : userMemberships.FirstOrDefault()?.TenantId
-              ?? currentUser.TenantMemberships?.FirstOrDefault(tm => tm.TenantId != Guid.Empty)?.TenantId
+            : callerEligibleMembership?.TenantId
               ?? fallbackTenantId;
 
         var meetingCode = $"edg-{Guid.NewGuid().ToString()[..8]}";
@@ -85,23 +98,33 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
             foreach (var pUserId in request.ParticipantUserIds.Where(id => id != currentUser.Id && id != Guid.Empty).Distinct())
             {
                 var pUser = await _userRepository.GetByIdAsync(pUserId, cancellationToken);
-                if (pUser == null)
+                if (pUser == null || pUser.IsDeleted)
                 {
-                    continue;
+                    throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
                 }
 
                 var pMemberships = await _tenantMemberRepository.GetMembersByUserAsync(pUserId, cancellationToken);
-                var pTenantId = pMemberships.FirstOrDefault()?.TenantId
-                    ?? pUser.TenantMemberships?.FirstOrDefault(tm => tm.TenantId != Guid.Empty)?.TenantId
-                    ?? hostTenantId
-                    ?? fallbackTenantId;
+                var eligibleMembership = TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(pMemberships, hostTenantId)
+                    ?? TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(pUser.TenantMemberships, hostTenantId);
 
-                var participantTenantId = pTenantId.HasValue && pTenantId.Value != Guid.Empty ? pTenantId : fallbackTenantId;
+                if (eligibleMembership == null)
+                {
+                    throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
+                }
+
+                if (request.Scope == ConversationScope.IntraRegional &&
+                    hostTenantId.HasValue &&
+                    hostTenantId.Value != Guid.Empty &&
+                    eligibleMembership.TenantId != hostTenantId.Value)
+                {
+                    throw new InvalidOperationException(
+                        "Regional-only meetings can only invite officers from the same regional office. Switch Access Scope to Inter-Regional to invite other regions.");
+                }
 
                 meeting.Participants.Add(new MeetingParticipant
                 {
                     UserId = pUserId,
-                    TenantId = participantTenantId,
+                    TenantId = eligibleMembership.TenantId,
                     Role = ParticipantRole.Member,
                     IsDeleted = false,
                     IsDeletedBy = string.Empty
@@ -137,6 +160,30 @@ public class CreateMeetingCommandHandler : IRequestHandler<CreateMeetingCommand,
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_notificationDispatcher != null && notifications.Any())
+        {
+            foreach (var n in notifications)
+            {
+                await _notificationDispatcher.PushExistingNotificationAsync(
+                    n.UserId,
+                    new RealtimeNotificationPayload(
+                        Id: n.Id,
+                        Type: n.Type,
+                        TypeName: n.Type.ToString(),
+                        Title: n.Title,
+                        Body: n.Body,
+                        ActionUrl: n.ActionUrl,
+                        ReferenceId: n.ReferenceId,
+                        TenantId: n.TenantId,
+                        TargetRole: null,
+                        SoundEvent: NotificationSoundEvents.General,
+                        IsRead: false,
+                        CreatedAt: n.CreatedAt
+                    ),
+                    cancellationToken);
+            }
+        }
 
         var created = await _meetingRepository.GetByIdAsync(meeting.Id, cancellationToken)
             ?? throw new InvalidOperationException($"Failed to retrieve meeting with ID {meeting.Id} after creation.");

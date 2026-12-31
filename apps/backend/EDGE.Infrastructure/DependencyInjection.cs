@@ -83,6 +83,7 @@ public static class DependencyInjection
         services.AddScoped<ITenantRepository, TenantRepository>();
         services.AddScoped<ITenantMemberRepository, TenantMemberRepository>();
         services.AddScoped<IUserRepository, UserRepository>();
+        services.AddScoped<IUserTransactionCheckRepository, UserTransactionCheckRepository>();
         services.AddScoped<IRoleRepository, RoleRepository>();
         services.AddScoped<IRolePermissionRepository, RolePermissionRepository>();
         services.AddScoped<IGeographicRepository, GeographicRepository>();
@@ -109,10 +110,14 @@ public static class DependencyInjection
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<ISystemConfigRepository, SystemConfigRepository>();
         services.AddScoped<IDocumentVerificationRepository, DocumentVerificationRepository>();
+        services.AddScoped<ILegacyImportRepository, LegacyImportRepository>();
         services.AddScoped<INotificationTemplateRepository, NotificationTemplateRepository>();
         services.AddScoped<ISystemErrorLogRepository, SystemErrorLogRepository>();
         services.AddScoped<IOrBookletRepository, OrBookletRepository>();
         services.AddScoped<IOfficialReceiptRepository, OfficialReceiptRepository>();
+        services.AddScoped<IOfficerProcessingReportRepository, OfficerProcessingReportRepository>();
+        services.AddScoped<IExpiringAuthorizationsReportRepository, ExpiringAuthorizationsReportRepository>();
+        services.AddScoped<ISoaOpReportRepository, SoaOpReportRepository>();
         services.AddScoped<IAgencyBankAccountRepository, AgencyBankAccountRepository>();
         services.AddScoped<IBankDepositRepository, BankDepositRepository>();
         services.AddScoped<IDocumentTypeRepository, DocumentTypeRepository>();
@@ -120,11 +125,13 @@ public static class DependencyInjection
         services.AddScoped<IServiceVariantFeeRepository, ServiceVariantFeeRepository>();
         services.AddScoped<IServiceVariantElementFeeRepository, ServiceVariantElementFeeRepository>();
         services.AddScoped<IServiceVariantFormulaRepository, ServiceVariantFormulaRepository>();
+        services.AddScoped<IServiceVariantComputationRuleRepository, ServiceVariantComputationRuleRepository>();
         services.AddScoped<IServiceVariantRepository, ServiceVariantRepository>();
         services.AddScoped<IServiceInformationRepository, ServiceInformationRepository>();
         services.AddScoped<IConversationRepository, ConversationRepository>();
         services.AddScoped<IMeetingRepository, MeetingRepository>();
         services.AddScoped<IUserNotificationRepository, UserNotificationRepository>();
+        services.AddScoped<IInAppNotificationDispatcher, InAppNotificationDispatcher>();
         services.AddScoped<IChatNotificationService, ChatNotificationService>();
         services.AddScoped<IMeetingNotificationService, MeetingNotificationService>();
         services.AddScoped<IUnitOfWork, UnitOfWork>();
@@ -143,6 +150,7 @@ public static class DependencyInjection
 
         // Register Printing & PDF Rendering Services
         services.AddMemoryCache();
+        services.AddSingleton<IEmailChangeCodeStore, MemoryEmailChangeCodeStore>();
         services.AddSingleton<IReportLogoProvider, ReportLogoProvider>();
         services.AddSingleton<IVerificationUrlResolver, VerificationUrlResolver>();
         services.AddSingleton<IPdfTemplateProvider, CloudflareR2PdfTemplateProvider>();

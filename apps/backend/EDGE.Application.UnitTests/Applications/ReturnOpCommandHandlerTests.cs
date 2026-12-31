@@ -51,14 +51,31 @@ public class ReturnOpCommandHandlerTests
     }
 
     [Fact]
-    public async Task Handle_ShouldSetOpStatusReturned_WhenReturnToAccountant()
+    public async Task Handle_ShouldSetApplicationToReturnedForOp_AndPreserveSavedSoaNotes_WhenReturnToAccountant()
     {
         // Arrange
+        var appId = Guid.NewGuid();
+        var savedNoteId = Guid.NewGuid();
+        const string savedSoaNote = "<i>Official Region VII SOA Note</i>";
+        var soa = new StatementOfAccount
+        {
+            Id = Guid.NewGuid(),
+            ApplicationId = appId,
+            Status = SoaStatus.Approved,
+            SoaNoteId = savedNoteId,
+            Remarks = savedSoaNote
+        };
         var op = new OrderOfPayment
         {
             Id = Guid.NewGuid(),
+            ApplicationId = appId,
             Status = OpStatus.Billed,
-            StatementOfAccount = new StatementOfAccount { Id = Guid.NewGuid(), Status = SoaStatus.Approved }
+            StatementOfAccount = soa
+        };
+        var app = new Domain.Entities.Application
+        {
+            Id = appId,
+            Status = ApplicationStatus.PendingPayment
         };
 
         var command = new ReturnOpCommand(op.Id, "Fix billing line items", ReturnTarget.Accountant);
@@ -66,6 +83,9 @@ public class ReturnOpCommandHandlerTests
         _repositoryMock
             .Setup(r => r.GetOpByIdAsync(op.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(op);
+        _repositoryMock
+            .Setup(r => r.GetByIdWithDetailsAsync(appId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(app);
 
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);
@@ -74,22 +94,42 @@ public class ReturnOpCommandHandlerTests
         result.Succeeded.Should().BeTrue();
         op.Status.Should().Be(OpStatus.Returned);
         op.Remarks.Should().Be("Fix billing line items");
-        op.StatementOfAccount.Status.Should().Be(SoaStatus.Approved); // SOA remains Approved when returning to Accountant
+        soa.Status.Should().Be(SoaStatus.ForOrderOfPayment);
+        soa.Remarks.Should().Be(savedSoaNote);
+        soa.SoaNoteId.Should().Be(savedNoteId);
+        app.Status.Should().Be(ApplicationStatus.ReturnedForOp);
 
         _repositoryMock.Verify(r => r.AddOpHistoryAsync(It.Is<OpHistory>(h => h.ToStatus == OpStatus.Returned), It.IsAny<CancellationToken>()), Times.Once);
+        _repositoryMock.Verify(r => r.AddApplicationHistoryAsync(It.Is<ApplicationHistory>(h => h.ToStatus == ApplicationStatus.ReturnedForOp), It.IsAny<CancellationToken>()), Times.Once);
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 
     [Fact]
-    public async Task Handle_ShouldSetOpAndSoaStatusReturned_WhenReturnToEvaluator()
+    public async Task Handle_ShouldSetApplicationToReturnedForEvaluation_AndPreserveSavedSoaNotes_WhenReturnToEvaluator()
     {
         // Arrange
-        var soa = new StatementOfAccount { Id = Guid.NewGuid(), Status = SoaStatus.Approved };
+        var appId = Guid.NewGuid();
+        var savedNoteId = Guid.NewGuid();
+        const string savedSoaNote = "<b>Keep this SOA note unchanged</b>";
+        var soa = new StatementOfAccount
+        {
+            Id = Guid.NewGuid(),
+            ApplicationId = appId,
+            Status = SoaStatus.Approved,
+            SoaNoteId = savedNoteId,
+            Remarks = savedSoaNote
+        };
         var op = new OrderOfPayment
         {
             Id = Guid.NewGuid(),
+            ApplicationId = appId,
             Status = OpStatus.Billed,
             StatementOfAccount = soa
+        };
+        var app = new Domain.Entities.Application
+        {
+            Id = appId,
+            Status = ApplicationStatus.PendingPayment
         };
 
         var command = new ReturnOpCommand(op.Id, "Re-evaluate applicant qualifications", ReturnTarget.Evaluator);
@@ -97,6 +137,9 @@ public class ReturnOpCommandHandlerTests
         _repositoryMock
             .Setup(r => r.GetOpByIdAsync(op.Id, It.IsAny<CancellationToken>()))
             .ReturnsAsync(op);
+        _repositoryMock
+            .Setup(r => r.GetByIdWithDetailsAsync(appId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(app);
 
         // Act
         var result = await _handler.Handle(command, CancellationToken.None);
@@ -104,9 +147,13 @@ public class ReturnOpCommandHandlerTests
         // Assert
         result.Succeeded.Should().BeTrue();
         op.Status.Should().Be(OpStatus.Returned);
-        soa.Status.Should().Be(SoaStatus.Returned); // SOA transitions to Returned when returning to Evaluator
+        soa.Status.Should().Be(SoaStatus.Returned);
+        soa.Remarks.Should().Be(savedSoaNote);
+        soa.SoaNoteId.Should().Be(savedNoteId);
+        app.Status.Should().Be(ApplicationStatus.ReturnedForEvaluation);
 
         _repositoryMock.Verify(r => r.AddSoaHistoryAsync(It.Is<SoaHistory>(h => h.ToStatus == SoaStatus.Returned), It.IsAny<CancellationToken>()), Times.Once);
+        _repositoryMock.Verify(r => r.AddApplicationHistoryAsync(It.Is<ApplicationHistory>(h => h.ToStatus == ApplicationStatus.ReturnedForEvaluation), It.IsAny<CancellationToken>()), Times.Once);
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
 

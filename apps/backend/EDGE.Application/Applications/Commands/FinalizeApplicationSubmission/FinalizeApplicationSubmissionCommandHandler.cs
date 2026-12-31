@@ -26,6 +26,7 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
     private readonly ITenantRepository? _tenantRepository;
     private readonly IApplicationEmailNotificationService? _emailNotificationService;
     private readonly ISystemConfigRepository? _systemConfigRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
 
     public FinalizeApplicationSubmissionCommandHandler(
         IApplicationFullRepository applicationRepository,
@@ -38,7 +39,8 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
         ILogger<FinalizeApplicationSubmissionCommandHandler> logger,
         ITenantRepository? tenantRepository = null,
         IApplicationEmailNotificationService? emailNotificationService = null,
-        ISystemConfigRepository? systemConfigRepository = null)
+        ISystemConfigRepository? systemConfigRepository = null,
+        IRegionalConfigurationService? regionalConfigurationService = null)
     {
         _applicationRepository = applicationRepository;
         _requirementRepository = requirementRepository;
@@ -51,6 +53,7 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
         _tenantRepository = tenantRepository;
         _emailNotificationService = emailNotificationService;
         _systemConfigRepository = systemConfigRepository;
+        _regionalConfigurationService = regionalConfigurationService;
     }
 
     public async Task<ApiResponse<Guid>> Handle(FinalizeApplicationSubmissionCommand request, CancellationToken cancellationToken)
@@ -94,6 +97,21 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
             }
         }
 
+        if (app.Intent == ApplicationIntent.AssessmentOnly &&
+            _regionalConfigurationService != null &&
+            app.TenantId != Guid.Empty)
+        {
+            var regionalConfig = await _regionalConfigurationService.GetConfigurationAsync(app.TenantId, cancellationToken);
+            if (regionalConfig != null && !regionalConfig.AllowAssessmentApplications)
+            {
+                var officeLabel = string.IsNullOrWhiteSpace(regionalConfig.TenantName)
+                    ? "Selected Region"
+                    : regionalConfig.TenantName;
+                return ApiResponse<Guid>.Fail(
+                    $"Validation Error: Regional Office '{officeLabel}' currently does not offer Applications for Assessment. Please submit an Official Application instead.");
+            }
+        }
+
         // Verify authorization: caller must be an active tenant member, superadmin, or the creator/applicant
         var isMember = await _tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken);
         var isSuperAdmin = await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken);
@@ -129,6 +147,19 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
         {
             return ApiResponse<Guid>.Fail(
                 "You do not have permission to finalize this application.");
+        }
+
+        var hiddenRequirementIds = new HashSet<Guid>();
+        if (_regionalConfigurationService != null && app.TenantId != Guid.Empty)
+        {
+            var visibility = await _regionalConfigurationService.GetServiceVisibilityAsync(app.TenantId, cancellationToken);
+            if (visibility?.HiddenRequirementIds != null)
+            {
+                foreach (var hid in visibility.HiddenRequirementIds)
+                {
+                    hiddenRequirementIds.Add(hid);
+                }
+            }
         }
 
         // 1. Strict Validation: Verify mandatory fields on linked applicants
@@ -176,6 +207,7 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
                 var svrList = await _requirementRepository.GetServiceVariantRequirementsAsync(
                     effectiveServiceId.Value, effectiveVariantId, cancellationToken);
                 var distinctSvr = svrList
+                    .Where(svr => !hiddenRequirementIds.Contains(svr.Id) && !hiddenRequirementIds.Contains(svr.RequirementId))
                     .GroupBy(svr => svr.RequirementId)
                     .Select(g => g.OrderByDescending(x => x.IsRequired).First())
                     .ToList();
@@ -209,7 +241,13 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
 
                     if (missing.Any())
                     {
-                        return ApiResponse<Guid>.Fail($"Submission rejected: Applicant #{aa.SequenceOrder} ({ad.FirstName} {ad.LastName}) is lacking required document uploads.");
+                        var missingNames = missing
+                            .Select(m => m.Requirement?.Name?.Trim())
+                            .Where(n => !string.IsNullOrWhiteSpace(n))
+                            .Distinct(StringComparer.OrdinalIgnoreCase)
+                            .ToList();
+                        var detailSuffix = missingNames.Count > 0 ? $" ({string.Join(", ", missingNames)})" : string.Empty;
+                        return ApiResponse<Guid>.Fail($"Submission rejected: Applicant #{aa.SequenceOrder} ({ad.FirstName} {ad.LastName}) is lacking required document uploads{detailSuffix}.");
                     }
                 }
             }
@@ -279,6 +317,7 @@ public class FinalizeApplicationSubmissionCommandHandler : IRequestHandler<Final
         trackedApp.Status = targetStatus;
         if (isResubmission)
         {
+            trackedApp.IsArchived = false;
             trackedApp.Remarks = !string.IsNullOrWhiteSpace(retainedEvaluatorName)
                 ? $"Application updated and resubmitted by applicant. Returned to {retainedEvaluatorName} for continued evaluation."
                 : "Application updated and resubmitted by applicant.";

@@ -27,6 +27,7 @@ public interface IMeetingClient
     Task OnParticipantKicked(Guid targetUserId, string reason);
     Task OnParticipantJoined(object participant);
     Task OnParticipantLeft(Guid userId);
+    Task OnPeerDisconnected(string connectionId, Guid userId);
 
     Task OnJoinRequested(object request);
     Task OnWaitingQueueUpdated(object waitingRequests);

@@ -26,9 +26,10 @@ public class CreateAgencyBankAccountCommandValidator : AbstractValidator<CreateA
     public CreateAgencyBankAccountCommandValidator()
     {
         RuleFor(x => x.TenantId).NotEmpty().WithMessage("TenantId is required.");
-        RuleFor(x => x.BankName).NotEmpty().MaximumLength(150).WithMessage("Bank name is required.");
-        RuleFor(x => x.AccountName).NotEmpty().MaximumLength(200).WithMessage("Account name is required.");
-        RuleFor(x => x.AccountNumber).NotEmpty().MaximumLength(100).WithMessage("Account number is required.");
+        RuleFor(x => x.BankName).NotEmpty().MaximumLength(200).WithMessage("Bank name is required and must not exceed 200 characters.");
+        RuleFor(x => x.AccountName).NotEmpty().MaximumLength(200).WithMessage("Account name is required and must not exceed 200 characters.");
+        RuleFor(x => x.AccountNumber).NotEmpty().MaximumLength(100).WithMessage("Account number is required and must not exceed 100 characters.");
+        RuleFor(x => x.Branch).MaximumLength(200).WithMessage("Branch must not exceed 200 characters.");
         RuleFor(x => x.FundCluster).MaximumLength(100).WithMessage("Fund cluster must not exceed 100 characters.");
     }
 }
@@ -70,7 +71,7 @@ public class CreateAgencyBankAccountCommandHandler : IRequestHandler<CreateAgenc
             AccountName = request.AccountName.Trim(),
             AccountNumber = request.AccountNumber.Trim(),
             Branch = request.Branch?.Trim(),
-            FundCluster = string.IsNullOrWhiteSpace(request.FundCluster) ? "01" : request.FundCluster.Trim(),
+            FundCluster = string.IsNullOrWhiteSpace(request.FundCluster) ? "01 - Regular Agency Fund" : request.FundCluster.Trim(),
             IsActive = request.IsActive,
             Remarks = request.Remarks?.Trim()
         };

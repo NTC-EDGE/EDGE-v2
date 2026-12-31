@@ -158,7 +158,7 @@ export function AdminSettingsScreen(): React.ReactElement {
       requestAndComplaintRouting: tenantConfig.requestAndComplaintRouting,
       allowManualSoaNumber: tenantConfig.allowManualSoaNumber,
       allowManualOpNumber: tenantConfig.allowManualOpNumber,
-      commissionerName: 'Comm. Ella Blanca B. Lopez',
+      commissionerName: tenantConfig.reportSignatories?.commissionerName ?? '',
       supportEmail: tenantConfig.supportEmail ?? '',
       supportPhone: tenantConfig.supportPhone ?? '',
       badge: {
@@ -472,6 +472,33 @@ export function AdminSettingsScreen(): React.ReactElement {
                   void refetchTenantConfig();
                   return true;
                 }}
+                allowAssessmentApplications={tenantConfig.allowAssessmentApplications ?? true}
+                onToggleAllowAssessmentApplications={async (enabled) => {
+                  if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                    showToast('Active regional office context is required to update settings.', 'error');
+                    return false;
+                  }
+                  const targetTenantId = effectiveTenantId;
+                  const [res, err] = await safeAsync(
+                    updateTenantConfig({
+                      ...tenantConfig,
+                      tenantId: targetTenantId,
+                      allowAssessmentApplications: enabled,
+                    })
+                  );
+                  if (err || !res) {
+                    showToast(err || 'Failed to update assessment applications setting.', 'error');
+                    return false;
+                  }
+                  showToast(
+                    enabled
+                      ? 'Applications for Assessment enabled on the Client Portal for this regional office.'
+                      : 'Applications for Assessment disabled on the Client Portal for this regional office.',
+                    'success'
+                  );
+                  void refetchTenantConfig();
+                  return true;
+                }}
                 chargeDuplicateFeeOnCombinedRenewal={tenantConfig.chargeDuplicateFeeOnCombinedRenewal ?? true}
                 onToggleChargeDuplicateFeeOnCombinedRenewal={async (enabled) => {
                   if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
@@ -492,6 +519,60 @@ export function AdminSettingsScreen(): React.ReactElement {
                   }
                   showToast(
                     `Combined Renewal + Duplicate fee ${enabled ? 'enabled (₱120 charged)' : 'waived (Affidavit of Loss only)'}.`,
+                    'success'
+                  );
+                  void refetchTenantConfig();
+                  return true;
+                }}
+                requireIssuanceApprovalChain={tenantConfig.requireIssuanceApprovalChain === true}
+                onToggleRequireIssuanceApprovalChain={async (enabled) => {
+                  if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                    showToast('Active regional office context is required to update settings.', 'error');
+                    return false;
+                  }
+                  const targetTenantId = effectiveTenantId;
+                  const [res, err] = await safeAsync(
+                    updateTenantConfig({
+                      ...tenantConfig,
+                      tenantId: targetTenantId,
+                      requireIssuanceApprovalChain: enabled,
+                    })
+                  );
+                  if (err || !res) {
+                    showToast(err || 'Failed to update issuance approval workflow setting.', 'error');
+                    return false;
+                  }
+                  showToast(
+                    enabled
+                      ? 'Post-payment issuance approval chain enabled.'
+                      : 'Post-payment issuance approval chain disabled.',
+                    'success'
+                  );
+                  void refetchTenantConfig();
+                  return true;
+                }}
+                returnToEvaluatorAfterRdApproval={tenantConfig.returnToEvaluatorAfterRdApproval ?? true}
+                onToggleReturnToEvaluatorAfterRdApproval={async (enabled) => {
+                  if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
+                    showToast('Active regional office context is required to update settings.', 'error');
+                    return false;
+                  }
+                  const targetTenantId = effectiveTenantId;
+                  const [res, err] = await safeAsync(
+                    updateTenantConfig({
+                      ...tenantConfig,
+                      tenantId: targetTenantId,
+                      returnToEvaluatorAfterRdApproval: enabled,
+                    })
+                  );
+                  if (err || !res) {
+                    showToast(err || 'Failed to update post-RD handoff setting.', 'error');
+                    return false;
+                  }
+                  showToast(
+                    enabled
+                      ? 'RD approvals will return to the Evaluator for printing and release.'
+                      : 'RD may now either return to Evaluator or release directly.',
                     'success'
                   );
                   void refetchTenantConfig();
@@ -545,8 +626,9 @@ export function AdminSettingsScreen(): React.ReactElement {
                   showToast(`Internal officer email alerts ${enabled ? 'enabled' : 'disabled'}.`, 'success');
                   void refetchTenantConfig();
                 }}
+                soaApprovalSignatoryMode={tenantConfig.soaApprovalSignatoryMode}
                 reportSignatories={tenantConfig.reportSignatories}
-                onSaveReportSignatories={async (signatories) => {
+                onSaveReportSignatories={async (signatories, soaApprovalSignatoryMode) => {
                   if (effectiveTenantId === undefined || effectiveTenantId.length === 0) {
                     showToast('Active regional office context is required to save report signatories.', 'error');
                     return;
@@ -556,6 +638,7 @@ export function AdminSettingsScreen(): React.ReactElement {
                     updateTenantConfig({
                       ...tenantConfig,
                       tenantId: targetTenantId,
+                      soaApprovalSignatoryMode,
                       reportSignatories: signatories,
                     })
                   );
@@ -563,7 +646,7 @@ export function AdminSettingsScreen(): React.ReactElement {
                     showToast(err || 'Failed to save report signatories.', 'error');
                     return;
                   }
-                  showToast('Statutory report signatories saved successfully!', 'success');
+                  showToast('Report signatories and SOA signatory setting saved.', 'success');
                   void refetchTenantConfig();
                 }}
                 onEditConfig={handleEditConfig}

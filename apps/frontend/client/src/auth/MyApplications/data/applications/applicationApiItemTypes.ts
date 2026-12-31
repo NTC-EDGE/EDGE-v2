@@ -11,8 +11,11 @@ export interface ApiApplicantDetailsDto {
   barangay?: string;
   barangayName?: string;
   cityMunicipality?: string;
+  cityMunicipalityName?: string;
   province?: string;
+  provinceName?: string;
   region?: string;
+  regionName?: string;
   zipCode?: string;
   contactNumber?: string;
   mobileNumber?: string;

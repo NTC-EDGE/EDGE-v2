@@ -28,8 +28,8 @@ public class IssueApplicationCommandValidator : AbstractValidator<IssueApplicati
         RuleFor(x => x.DocumentType)
             .NotEmpty()
             .WithMessage("Document Type is required.")
-            .MaximumLength(50)
-            .WithMessage("Document Type must not exceed 50 characters.");
+            .MaximumLength(150)
+            .WithMessage("Document Type must not exceed 150 characters.");
 
         RuleFor(x => x.ExpiryDate)
             .GreaterThan(x => x.IssueDate)

@@ -101,6 +101,9 @@ public class VerifyPaymentCommandHandler : IRequestHandler<VerifyPaymentCommand,
                 PerformedByUserId = validUserId,
                 StaffName = userContext.StaffName,
                 StaffRole = userContext.StaffRole,
+                Remarks = string.IsNullOrWhiteSpace(request.Remarks) ? null : request.Remarks.Trim(),
+                IsInternalOnly = !string.IsNullOrWhiteSpace(request.Remarks),
+                TargetStage = allAppOpsPaid ? "Issuing Officer" : "Cashier",
                 Timestamp = DateTime.UtcNow
             }, cancellationToken);
         }
@@ -116,12 +119,13 @@ public class VerifyPaymentCommandHandler : IRequestHandler<VerifyPaymentCommand,
             StaffName = userContext.StaffName,
             StaffRole = userContext.StaffRole,
             OfficialReceiptNumber = request.OfficialReceiptNumber,
+            Remarks = string.IsNullOrWhiteSpace(request.Remarks) ? null : request.Remarks.Trim(),
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        if (_emailNotificationService != null && op.ApplicationId != Guid.Empty)
+        if (_emailNotificationService != null && op.ApplicationId != Guid.Empty && op.Application?.Status == ApplicationStatus.ForIssuance)
         {
             await _emailNotificationService.SendPaymentConfirmedForIssuanceAsync(
                 op.ApplicationId,

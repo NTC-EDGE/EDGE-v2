@@ -35,6 +35,10 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
     private readonly IClerkUserService? _clerkUserService;
     private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
     private readonly IUacsAccountRepository? _uacsAccountRepository;
+    private readonly IOrBookletRepository? _orBookletRepository;
+    private readonly IOfficerProcessingReportRepository? _officerProcessingReportRepository;
+    private readonly IExpiringAuthorizationsReportRepository? _expiringAuthorizationsReportRepository;
+    private readonly ISoaOpReportRepository? _soaOpReportRepository;
 
     public GenerateStatutoryReportPdfQueryHandler(
         IApplicationFullRepository applicationRepository,
@@ -51,7 +55,11 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         IStatutoryReportPdfGenerator pdfGenerator,
         IClerkUserService? clerkUserService = null,
         ITenantDataVisibilityService? tenantDataVisibilityService = null,
-        IUacsAccountRepository? uacsAccountRepository = null)
+        IUacsAccountRepository? uacsAccountRepository = null,
+        IOrBookletRepository? orBookletRepository = null,
+        IOfficerProcessingReportRepository? officerProcessingReportRepository = null,
+        IExpiringAuthorizationsReportRepository? expiringAuthorizationsReportRepository = null,
+        ISoaOpReportRepository? soaOpReportRepository = null)
     {
         _applicationRepository = applicationRepository;
         _tenantRepository = tenantRepository;
@@ -68,6 +76,10 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
         _clerkUserService = clerkUserService;
         _tenantDataVisibilityService = tenantDataVisibilityService;
         _uacsAccountRepository = uacsAccountRepository;
+        _orBookletRepository = orBookletRepository;
+        _officerProcessingReportRepository = officerProcessingReportRepository;
+        _expiringAuthorizationsReportRepository = expiringAuthorizationsReportRepository;
+        _soaOpReportRepository = soaOpReportRepository;
     }
 
     public async Task<ApiResponse<StatutoryReportPdfResult>> Handle(
@@ -414,6 +426,29 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             .OrderByDescending(r => r.IssuedAt)
             .ToList();
 
+        bool needsRcdAccountability =
+            normalizedCode == "NTC-COA-APP26-M" ||
+            normalizedCode == "NTC-COA-APP26-D" ||
+            normalizedCode == "NTC-BTR-COA-01";
+
+        var cancelledReceipts = needsRcdAccountability
+            ? allReceipts
+                .Where(r => r.Status == ReceiptStatus.Cancelled)
+                .OrderBy(r => r.OfficialReceiptNumber, StringComparer.OrdinalIgnoreCase)
+                .ToList()
+            : new List<OfficialReceipt>();
+
+        var orBooklets = needsRcdAccountability && _orBookletRepository != null && !skipAllGlobalOperationalData
+            ? await _orBookletRepository.GetByTenantAsync(txQueryTenantId, status: null, cancellationToken: cancellationToken)
+            : new List<OrBooklet>();
+
+        if (restrictedTenantIds.Count > 0 && orBooklets.Count > 0)
+        {
+            orBooklets = orBooklets
+                .Where(b => !restrictedTenantIds.Contains(b.TenantId))
+                .ToList();
+        }
+
         var bankDeposits = needsBankDeposits && !skipAllGlobalOperationalData
             ? await _depositRepository.GetByTenantAsync(
                 txQueryTenantId,
@@ -698,10 +733,14 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             ReportConstants.BirDst01,
             ReportConstants.BtrInc01,
             ReportConstants.AppSumEval,
+            ReportConstants.StaffProcessing,
             ReportConstants.AppSumSvc,
             ReportConstants.AppSumEnt,
             ReportConstants.AppVol01,
             ReportConstants.ExamMst01,
+            ReportConstants.ExpiringAuthorizations,
+            ReportConstants.SoaRegister,
+            ReportConstants.OpRegister,
             ReportConstants.BarNo1,
             ReportConstants.BTrCoa01,
             ReportConstants.ArtaRa11032,
@@ -863,6 +902,136 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             }
         }
 
+        StaffProcessingReportDto? staffProcessingReport = null;
+        if (normalizedCode == ReportConstants.StaffProcessing.Code &&
+            _officerProcessingReportRepository != null &&
+            targetTenantId.HasValue && targetTenantId.Value != Guid.Empty &&
+            !skipAllGlobalOperationalData)
+        {
+            List<string>? parsedStaffOffices = null;
+            if (!string.IsNullOrWhiteSpace(request.FieldOffices))
+            {
+                parsedStaffOffices = request.FieldOffices
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(o => !o.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (parsedStaffOffices.Count == 0) parsedStaffOffices = null;
+            }
+
+            Guid? parsedOfficerUid = Guid.TryParse(trimmedSecondary, out var uid) ? uid : null;
+            var officerNameArg = parsedOfficerUid.HasValue ||
+                                 string.IsNullOrWhiteSpace(trimmedSecondary) ||
+                                 trimmedSecondary.Equals("all", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : trimmedSecondary;
+
+            var startUtc = DateTime.SpecifyKind(filterStart.Date, DateTimeKind.Utc);
+            var endUtc = DateTime.SpecifyKind(filterEnd.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc);
+
+            staffProcessingReport = await _officerProcessingReportRepository.GetStaffProcessingReportAsync(
+                targetTenantId.Value,
+                startUtc,
+                endUtc,
+                parsedStaffOffices,
+                request.RoleFilter,
+                parsedOfficerUid,
+                officerNameArg,
+                includeDetails: string.Equals(effectiveFormat, ReportConstants.FormatNtcSheet, StringComparison.OrdinalIgnoreCase),
+                cancellationToken);
+        }
+
+        ExpiringAuthorizationsReportDto? expiringAuthorizationsReport = null;
+        if (normalizedCode == ReportConstants.ExpiringAuthorizations.Code &&
+            _expiringAuthorizationsReportRepository != null &&
+            targetTenantId.HasValue && targetTenantId.Value != Guid.Empty &&
+            !skipAllGlobalOperationalData)
+        {
+            List<string>? parsedExpOffices = null;
+            if (!string.IsNullOrWhiteSpace(request.FieldOffices))
+            {
+                parsedExpOffices = request.FieldOffices
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(o => !o.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (parsedExpOffices.Count == 0) parsedExpOffices = null;
+            }
+
+            var effectiveExpiryStatus = string.IsNullOrWhiteSpace(request.ExpiryStatus) ? "all" : request.ExpiryStatus.Trim();
+            var startUtc = request.StartDate.HasValue
+                ? DateTime.SpecifyKind(request.StartDate.Value.Date, DateTimeKind.Utc)
+                : (DateTime?)null;
+            var endUtc = request.EndDate.HasValue
+                ? DateTime.SpecifyKind(request.EndDate.Value.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc)
+                : (DateTime?)null;
+
+            var serviceArg = string.IsNullOrWhiteSpace(trimmedSecondary) || trimmedSecondary.Equals("all", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : trimmedSecondary;
+
+            expiringAuthorizationsReport = await _expiringAuthorizationsReportRepository.GetExpiringAuthorizationsReportAsync(
+                tenantId: targetTenantId.Value,
+                expiryStatus: effectiveExpiryStatus,
+                startDateUtc: startUtc,
+                endDateUtc: endUtc,
+                fieldOffices: parsedExpOffices,
+                documentType: request.DocumentType,
+                serviceName: serviceArg,
+                renewalStatus: string.IsNullOrWhiteSpace(request.RenewalStatus) ? "unrenewed" : request.RenewalStatus.Trim(),
+                cancellationToken: cancellationToken);
+        }
+
+        SoaReportDto? soaReport = null;
+        OpReportDto? opReport = null;
+        if ((normalizedCode == ReportConstants.SoaRegister.Code || normalizedCode == ReportConstants.OpRegister.Code) &&
+            _soaOpReportRepository != null &&
+            targetTenantId.HasValue && targetTenantId.Value != Guid.Empty &&
+            !skipAllGlobalOperationalData)
+        {
+            List<string>? parsedBillingOffices = null;
+            if (!string.IsNullOrWhiteSpace(request.FieldOffices))
+            {
+                parsedBillingOffices = request.FieldOffices
+                    .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    .Where(o => !o.Equals("ALL", StringComparison.OrdinalIgnoreCase))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .ToList();
+                if (parsedBillingOffices.Count == 0) parsedBillingOffices = null;
+            }
+
+            var billingStartUtc = DateTime.SpecifyKind(filterStart.Date, DateTimeKind.Utc);
+            var billingEndUtc = DateTime.SpecifyKind(filterEnd.Date.AddDays(1).AddTicks(-1), DateTimeKind.Utc);
+            var serviceArg = string.IsNullOrWhiteSpace(trimmedSecondary) || trimmedSecondary.Equals("all", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : trimmedSecondary;
+
+            if (normalizedCode == ReportConstants.SoaRegister.Code)
+            {
+                soaReport = await _soaOpReportRepository.GetSoaReportAsync(
+                    tenantId: targetTenantId.Value,
+                    startDateUtc: billingStartUtc,
+                    endDateUtc: billingEndUtc,
+                    fieldOffices: parsedBillingOffices,
+                    soaStatus: request.BillingStatus,
+                    filingIntent: request.FilingIntent,
+                    serviceName: serviceArg,
+                    cancellationToken: cancellationToken);
+            }
+            else
+            {
+                opReport = await _soaOpReportRepository.GetOpReportAsync(
+                    tenantId: targetTenantId.Value,
+                    startDateUtc: billingStartUtc,
+                    endDateUtc: billingEndUtc,
+                    fieldOffices: parsedBillingOffices,
+                    opStatus: request.BillingStatus,
+                    paymentMethod: request.PaymentMethod,
+                    serviceName: serviceArg,
+                    cancellationToken: cancellationToken);
+            }
+        }
+
         var documentData = new StatutoryReportDocumentData
         {
             Code = matchedTemplate.Code,
@@ -885,18 +1054,31 @@ public sealed class GenerateStatutoryReportPdfQueryHandler
             Signatories = reportSignatories,
             SecondaryFilter = trimmedSecondary,
             ServiceTypeFilter = trimmedServiceType,
+            RoleFilter = string.IsNullOrWhiteSpace(request.RoleFilter) ? null : request.RoleFilter.Trim(),
             FieldOfficeFilter = fieldOfficeFilterLabel,
             Applications = filteredApps,
             Transactions = filteredTx,
             PaidTransactions = paidTx.OrderByDescending(t => t.Date).ToList(),
             OfficialReceipts = validReceipts,
+            CancelledOfficialReceipts = cancelledReceipts,
+            OrBooklets = orBooklets,
             YtdPaidTransactions = ytdPaidTx.OrderByDescending(t => t.Date).ToList(),
             YtdOfficialReceipts = ytdValidReceipts,
             BankDeposits = bankDeposits,
             FeedbackCount = artaCsmData?.TotalRespondents ?? filteredFeedback.Count,
             AverageCsat = avgCsat,
             ArtaCsmData = artaCsmData,
-            UacsCatalog = uacsCatalog
+            UacsCatalog = uacsCatalog,
+            StaffProcessingReport = staffProcessingReport,
+            ExpiringAuthorizationsReport = expiringAuthorizationsReport,
+            ExpiryStatusFilter = string.IsNullOrWhiteSpace(request.ExpiryStatus) ? null : request.ExpiryStatus.Trim(),
+            DocumentTypeFilter = string.IsNullOrWhiteSpace(request.DocumentType) ? null : request.DocumentType.Trim(),
+            RenewalStatusFilter = string.IsNullOrWhiteSpace(request.RenewalStatus) ? null : request.RenewalStatus.Trim(),
+            SoaReport = soaReport,
+            OpReport = opReport,
+            BillingStatusFilter = string.IsNullOrWhiteSpace(request.BillingStatus) ? null : request.BillingStatus.Trim(),
+            FilingIntentFilter = string.IsNullOrWhiteSpace(request.FilingIntent) ? null : request.FilingIntent.Trim(),
+            PaymentMethodFilter = string.IsNullOrWhiteSpace(request.PaymentMethod) ? null : request.PaymentMethod.Trim()
         };
 
         byte[] pdfBytes = _pdfGenerator.GeneratePdf(documentData);

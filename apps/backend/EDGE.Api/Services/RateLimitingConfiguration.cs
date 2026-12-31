@@ -14,6 +14,7 @@ using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using EDGE.Api.Middleware;
 using EDGE.Application.Common.Models;
 
 namespace EDGE.Api.Services;
@@ -39,14 +40,41 @@ public static class RateLimitingConfiguration
         var configuration = builder.Configuration;
         var services = builder.Services;
 
-        // 1. Configure Reverse-Proxy Forwarded Headers (Cloudflare, NGINX, AWS ALB, etc.)
+        // 0. Bind Edge Request Guard configuration (scanner blocking, optional origin-verify secret, IP denylist, strike auto-ban)
+        services.Configure<EdgeRequestGuardOptions>(configuration.GetSection(EdgeRequestGuardOptions.SectionName));
+
+        // 1. Configure Reverse-Proxy Forwarded Headers (Cloudflare, NGINX, Docker bridge, AWS ALB)
+        // Only trust private/loopback reverse-proxy networks and explicitly configured Security:TrustedProxies
+        // so public direct-to-origin callers cannot spoof X-Forwarded-For / CF-Connecting-IP headers.
+        var configuredTrustedProxies = configuration.GetSection("Security:TrustedProxies").Get<string[]>() ?? Array.Empty<string>();
         services.Configure<ForwardedHeadersOptions>(options =>
         {
             options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
             options.ForwardLimit = 2;
-            // Clear default loopback-only restrictions so container/cloud proxies forward real client IPs
             options.KnownIPNetworks.Clear();
             options.KnownProxies.Clear();
+
+            // Standard RFC1918 & loopback reverse-proxy networks (Docker bridge, Cloudflare Tunnel, local NGINX)
+            options.KnownIPNetworks.Add(new System.Net.IPNetwork(IPAddress.Parse("10.0.0.0"), 8));
+            options.KnownIPNetworks.Add(new System.Net.IPNetwork(IPAddress.Parse("172.16.0.0"), 12));
+            options.KnownIPNetworks.Add(new System.Net.IPNetwork(IPAddress.Parse("192.168.0.0"), 16));
+            options.KnownIPNetworks.Add(new System.Net.IPNetwork(IPAddress.Parse("127.0.0.0"), 8));
+            options.KnownIPNetworks.Add(new System.Net.IPNetwork(IPAddress.IPv6Loopback, 128));
+            options.KnownIPNetworks.Add(new System.Net.IPNetwork(IPAddress.Parse("fc00::"), 7));
+
+            foreach (var entry in configuredTrustedProxies)
+            {
+                if (string.IsNullOrWhiteSpace(entry)) continue;
+                var trimmed = entry.Trim();
+                if (System.Net.IPNetwork.TryParse(trimmed, out var network))
+                {
+                    options.KnownIPNetworks.Add(network);
+                }
+                else if (IPAddress.TryParse(trimmed, out var ip))
+                {
+                    options.KnownProxies.Add(ip);
+                }
+            }
         });
 
         // 2. Configure Kestrel & Multipart Form Request Limits (Anti-Slowloris & Payload Exhaustion)
@@ -276,26 +304,103 @@ public static class RateLimitingConfiguration
     }
 
     /// <summary>
-    /// Extracts the originating client IP address from Cloudflare/Proxy headers or the socket connection.
+    /// Extracts the originating client IP address from Cloudflare/Proxy headers ONLY when the immediate
+    /// socket peer is a trusted reverse proxy (loopback, RFC1918 private network, or configured Security:TrustedProxies),
+    /// preventing direct-to-origin callers from spoofing IP headers to bypass rate limiting or IP blocks.
     /// </summary>
-    private static string ResolveClientIp(HttpContext httpContext)
+    public static string ResolveClientIp(HttpContext httpContext)
     {
-        var cfIp = httpContext.Request.Headers["CF-Connecting-IP"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(cfIp) && IPAddress.TryParse(cfIp.Trim(), out var parsedCfIp))
-        {
-            return parsedCfIp.ToString();
-        }
+        var remoteIp = httpContext.Connection.RemoteIpAddress;
+        var configuration = httpContext.RequestServices?.GetService<IConfiguration>();
+        var trustProxyHeaders = CanTrustProxyHeaders(remoteIp, configuration);
 
-        var forwardedFor = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
-        if (!string.IsNullOrWhiteSpace(forwardedFor))
+        if (trustProxyHeaders)
         {
-            var firstIp = forwardedFor.Split(',', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
-            if (!string.IsNullOrWhiteSpace(firstIp) && IPAddress.TryParse(firstIp, out var parsedForwardedIp))
+            var cfIp = httpContext.Request.Headers["CF-Connecting-IP"].FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(cfIp) && IPAddress.TryParse(cfIp.Trim(), out var parsedCfIp))
             {
-                return parsedForwardedIp.ToString();
+                return NormalizeIp(parsedCfIp);
+            }
+
+            var forwardedFor = httpContext.Request.Headers["X-Forwarded-For"].FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(forwardedFor))
+            {
+                var firstIp = forwardedFor.Split(',', StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim();
+                if (!string.IsNullOrWhiteSpace(firstIp) && IPAddress.TryParse(firstIp, out var parsedForwardedIp))
+                {
+                    return NormalizeIp(parsedForwardedIp);
+                }
             }
         }
 
-        return httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return remoteIp != null ? NormalizeIp(remoteIp) : "unknown";
+    }
+
+    public static bool CanTrustProxyHeaders(IPAddress? remoteIp, IConfiguration? configuration = null)
+    {
+        if (configuration?.GetValue("Security:TrustCloudflareHeaders", false) == true)
+        {
+            return true;
+        }
+
+        if (remoteIp == null)
+        {
+            return false;
+        }
+
+        var normalized = remoteIp.IsIPv4MappedToIPv6 ? remoteIp.MapToIPv4() : remoteIp;
+        if (IPAddress.IsLoopback(normalized) || IsPrivateNetworkAddress(normalized))
+        {
+            return true;
+        }
+
+        var configuredTrustedProxies = configuration?.GetSection("Security:TrustedProxies").Get<string[]>();
+        if (configuredTrustedProxies is { Length: > 0 })
+        {
+            foreach (var entry in configuredTrustedProxies)
+            {
+                if (string.IsNullOrWhiteSpace(entry)) continue;
+                var trimmed = entry.Trim();
+                if (System.Net.IPNetwork.TryParse(trimmed, out var network) && network.Contains(normalized))
+                {
+                    return true;
+                }
+                if (IPAddress.TryParse(trimmed, out var ip))
+                {
+                    var normalizedConfigured = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+                    if (normalizedConfigured.Equals(normalized))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsPrivateNetworkAddress(IPAddress ip)
+    {
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            var bytes = ip.GetAddressBytes();
+            return bytes[0] == 10
+                || (bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31)
+                || (bytes[0] == 192 && bytes[1] == 168);
+        }
+
+        if (ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6)
+        {
+            var bytes = ip.GetAddressBytes();
+            return (bytes[0] & 0xFE) == 0xFC; // fc00::/7 Unique Local Address
+        }
+
+        return false;
+    }
+
+    private static string NormalizeIp(IPAddress ip)
+    {
+        var normalized = ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip;
+        return normalized.ToString();
     }
 }

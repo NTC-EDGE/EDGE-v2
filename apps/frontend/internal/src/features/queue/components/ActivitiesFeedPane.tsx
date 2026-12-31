@@ -52,7 +52,7 @@ type SortOrder = "newest" | "oldest";
 type FilterStatus =
   | Extract<
       ApplicationStatus,
-      "Approved" | "Returned" | "Completed" | "ForIssuance" | "PendingPayment"
+      "Approved" | "Returned" | "ReturnedForEvaluation" | "ReturnedForOp" | "Completed" | "ForIssuance" | "PendingPayment"
     >
   | "ForAssessment";
 
@@ -72,14 +72,16 @@ const FILTER_MODES: {
 const FILTER_STATUSES: {
   label: string;
   value: FilterStatus;
-  icon: "check-circle" | "x-circle" | "calendar" | "award" | "credit-card" | "file-text";
+  icon: "check-circle" | "x-circle" | "calendar" | "award" | "credit-card" | "file-text" | "rotate-ccw";
 }[] = [
-  { label: "For Assessment",      value: "ForAssessment",  icon: "file-text" },
-  { label: "For Payment", value: "PendingPayment", icon: "credit-card" },
-  { label: "Approved",            value: "Approved",       icon: "check-circle" },
-  { label: "Returned",            value: "Returned",       icon: "x-circle" },
-  { label: "Completed",           value: "Completed",      icon: "calendar" },
-  { label: "For Issuance",        value: "ForIssuance",    icon: "award" },
+  { label: "For Assessment",          value: "ForAssessment",         icon: "file-text" },
+  { label: "For Payment",             value: "PendingPayment",        icon: "credit-card" },
+  { label: "Approved",                value: "Approved",              icon: "check-circle" },
+  { label: "Returned to Client",      value: "Returned",              icon: "x-circle" },
+  { label: "Returned for Evaluation", value: "ReturnedForEvaluation", icon: "rotate-ccw" },
+  { label: "Returned for OP",         value: "ReturnedForOp",         icon: "rotate-ccw" },
+  { label: "Completed",               value: "Completed",             icon: "calendar" },
+  { label: "For Issuance",            value: "ForIssuance",           icon: "award" },
 ];
 
 const FILTER_CATEGORIES: {
@@ -100,6 +102,7 @@ const TAB_LABELS: { key: QueueTab; label: string }[] = [
   { key: "pending",  label: "Pending" },
   { key: "history",  label: "Processed" },
   { key: "issuance", label: "For Issuance" },
+  { key: "archived", label: "Archive" },
 ];
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -218,10 +221,11 @@ export function ActivitiesFeedPane({
       isRoleEndorsementOnlyForEvaluation({
         currentRole,
         userRoles: user?.roles,
+        userRoleKeys: user?.roleKeys,
         configuredRoles: tenantConfig.endorsementOnlyEvaluationRoles,
         isAdmin,
       }),
-    [currentRole, user?.roles, tenantConfig.endorsementOnlyEvaluationRoles, isAdmin]
+    [currentRole, user?.roles, user?.roleKeys, tenantConfig.endorsementOnlyEvaluationRoles, isAdmin]
   );
 
   const workflowCapabilities = useMemo(
@@ -466,19 +470,40 @@ export function ActivitiesFeedPane({
   const filteredGroups = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const filtered = applications.filter((app) => {
-      if (app.status === "Draft" || app.isArchived) return false;
-      if (activeQueueTab === "issuance") {
-        if (app.status !== "ForIssuance" && app.queueTab !== "issuance") return false;
-      } else if (activeQueueTab !== "activity" && app.queueTab !== activeQueueTab) {
-        return false;
+      if (app.status === "Draft") return false;
+      if (activeQueueTab === "archived") {
+        if (!app.isArchived && app.status !== "Returned") return false;
+      } else {
+        if (app.isArchived) return false;
+        if (activeQueueTab === "issuance") {
+          if (app.status !== "ForIssuance" && app.queueTab !== "issuance") return false;
+        } else if (activeQueueTab === "pending") {
+          if (app.status === "Returned") return false;
+          if (app.queueTab !== "pending") return false;
+        } else if (activeQueueTab !== "activity" && app.queueTab !== activeQueueTab) {
+          return false;
+        }
       }
 
-      // Legal & Evaluator role separation for statutory complaints vs commercial applications
-      // Note: Restricted endorsement-only roles (e.g. Regional Director, Chief of EOD, Legal) retain
-      // full read-only visibility across All, Pending, For Release, and Processed tabs; action buttons
-      // are silently hidden via canSelfTakeEvaluation when the officer is not permitted to take action.
+      // Legal & Evaluator role separation for statutory complaints vs commercial applications (Row 98)
+      const complaintRouting = tenantConfig.requestAndComplaintRouting ?? "DirectToLegal";
+      if (
+        complaintRouting === "DirectToLegal" &&
+        currentRole === "Evaluator" &&
+        !isEndorsementOnlyRole &&
+        (activeQueueTab === "pending" || activeQueueTab === "activity") &&
+        app.category === "Complaints and Request"
+      ) {
+        const isExplicitlyEndorsedToMe =
+          typeof app.endorsedTo === "string" &&
+          app.endorsedTo.trim().length > 0 &&
+          app.endorsedTo.toLowerCase().includes("evaluator");
+        if (!isExplicitlyEndorsedToMe) {
+          return false;
+        }
+      }
+
       if (activeQueueTab === "pending" && !isEndorsementOnlyRole) {
-        const complaintRouting = tenantConfig.requestAndComplaintRouting ?? "DirectToLegal";
         if (complaintRouting === "DirectToLegal") {
           if (currentRole === "Legal") {
             // Legal Officer pending queue focuses exclusively on Complaints & Requests

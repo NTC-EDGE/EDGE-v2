@@ -41,9 +41,10 @@ public static class OrderOfPaymentAcroFormFiller
             var form = PdfAcroForm.GetAcroForm(pdfDoc, true);
             if (form != null)
             {
+                var fontCache = new AcroFormFontCache();
                 // Top Copy (AcroForm fields)
-                SetField(form, "SerialNo", model.SerialNo);
-                SetField(form, "Date", model.Date);
+                SetField(form, "SerialNo", model.SerialNo, fontCache);
+                SetField(form, "Date", model.Date, fontCache);
                 // Regional Office - normalize so "Regional Office No. VII" or "VII" formats cleanly, or stays blank
                 var regionFieldVal = string.IsNullOrWhiteSpace(model.RegionalOffice)
                     ? null
@@ -52,18 +53,18 @@ public static class OrderOfPaymentAcroFormFiller
                                               .Replace("Regional Office", "", StringComparison.OrdinalIgnoreCase)
                                               .Trim()
                         : model.RegionalOffice.Trim());
-                SetField(form, "Region", regionFieldVal);
-                SetField(form, "ApplicantName", model.PayorName);
-                SetField(form, "ApplicantAddress", model.PayorAddress);
-                SetField(form, "SOANumber", model.StatementOfAccountNo);
-                SetField(form, "Dated", model.StatementOfAccountDate);
-                SetField(form, "Purpose", model.Purpose);
-                SetField(form, "AmountInWords", model.AmountInWords);
+                SetField(form, "Region", regionFieldVal, fontCache);
+                SetField(form, "ApplicantName", model.PayorName, fontCache);
+                SetField(form, "ApplicantAddress", model.PayorAddress, fontCache);
+                SetField(form, "SOANumber", model.StatementOfAccountNo, fontCache);
+                SetField(form, "Dated", model.StatementOfAccountDate, fontCache);
+                SetField(form, "Purpose", model.Purpose, fontCache);
+                SetField(form, "AmountInWords", model.AmountInWords, fontCache);
 
                 string amountStr = model.Amount.HasValue && model.Amount.Value > 0
                     ? model.Amount.Value.ToString("N2")
                     : (model.TotalAmount.HasValue && model.TotalAmount.Value > 0 ? model.TotalAmount.Value.ToString("N2") : string.Empty);
-                SetField(form, "Amount", amountStr);
+                SetField(form, "Amount", amountStr, fontCache);
 
                 // Bank details - populate only if bank accounts are provided; otherwise remain blank
                 var primaryBank = model.BankAccounts?.FirstOrDefault(b => !string.IsNullOrWhiteSpace(b.BankName));
@@ -73,23 +74,23 @@ public static class OrderOfPaymentAcroFormFiller
                         ? primaryBank.Amount.Value.ToString("N2")
                         : amountStr;
 
-                    SetField(form, "Bank", primaryBank.BankName);
-                    SetField(form, "BankNumber", primaryBank.No);
-                    SetField(form, "AmountBank", bankAmt);
+                    SetField(form, "Bank", primaryBank.BankName, fontCache);
+                    SetField(form, "BankNumber", primaryBank.No, fontCache);
+                    SetField(form, "AmountBank", bankAmt, fontCache);
                 }
 
                 if (model.TotalAmount.HasValue && model.TotalAmount.Value > 0)
                 {
-                    SetField(form, "TotalAmount", model.TotalAmount.Value.ToString("N2"));
+                    SetField(form, "TotalAmount", model.TotalAmount.Value.ToString("N2"), fontCache);
                 }
 
                 // Official Receipt stamp section if paid
                 if (!string.IsNullOrWhiteSpace(model.OrNo))
                 {
-                    SetField(form, "ORNumber", model.OrNo);
-                    SetField(form, "ORAmount", model.OrAmount);
-                    SetField(form, "ORDate", model.OrDate);
-                    SetField(form, "ORBy", model.OrBy);
+                    SetField(form, "ORNumber", model.OrNo, fontCache);
+                    SetField(form, "ORAmount", model.OrAmount, fontCache);
+                    SetField(form, "ORDate", model.OrDate, fontCache);
+                    SetField(form, "ORBy", model.OrBy, fontCache);
                 }
 
                 // Capture signature button placeholder rectangles and remove them before flattening
@@ -97,11 +98,29 @@ public static class OrderOfPaymentAcroFormFiller
                 var upperSigRect = SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, "AccountantSignature");
                 var lowerSigRect = SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, "Accountant2Signature");
 
+                // Capture printed Accountant name widget rects (upper & lower 2-up copies) so e-signature stamps strictly above them
+                Rectangle? upperNameRect = null;
+                Rectangle? lowerNameRect = null;
+                var accountantWidgets = form.GetField("Accountant")?.GetWidgets();
+                if (accountantWidgets != null)
+                {
+                    var rects = accountantWidgets
+                        .Select(w => w.GetRectangle()?.ToRectangle())
+                        .Where(r => r != null)
+                        .OrderByDescending(r => r!.GetY())
+                        .ToList();
+                    if (rects.Count > 0) upperNameRect = rects[0];
+                    if (rects.Count > 1) lowerNameRect = rects[1];
+                }
+
                 SignatoryImageHelper.ClearFieldBackground(form, "Accountant");
                 SignatoryImageHelper.ClearFieldBackground(form, "AccountantPosition");
 
-                SetField(form, "Accountant", model.CollectingOfficer ?? "Special Collecting Officer");
-                SetField(form, "AccountantPosition", model.CollectingOfficerPosition ?? "Special Collecting Officer");
+                SetField(form, "Accountant", model.CollectingOfficer ?? "Special Collecting Officer", fontCache);
+                SetField(form, "AccountantPosition", model.CollectingOfficerPosition ?? "Special Collecting Officer", fontCache);
+
+                // Strip any remaining unpopulated push-button placeholder widgets before flattening
+                SignatoryImageHelper.RemoveAllPushButtonPlaceholders(form);
 
                 // Flatten all AcroForm fields (automatically fills and bakes BOTH Upper and Lower 2-up copies)
                 form.FlattenFields();
@@ -120,20 +139,18 @@ public static class OrderOfPaymentAcroFormFiller
                     var page = pdfDoc.GetPage(1);
                     if (upperSigRect != null)
                     {
-                        var targetUpper = new Rectangle(
-                            upperSigRect.GetX(),
-                            upperSigRect.GetY() + 9.5f,
-                            upperSigRect.GetWidth(),
-                            Math.Max(10f, upperSigRect.GetHeight() - 9.5f));
+                        var targetUpper = SignatoryImageHelper.ComputeSignatureRectAboveName(
+                            upperSigRect,
+                            upperNameRect,
+                            fallbackBottomLift: 9.5f);
                         SignatoryImageHelper.StampSignatureCentered(pdfDoc, page, targetUpper, officerSigBytes);
                     }
                     if (lowerSigRect != null)
                     {
-                        var targetLower = new Rectangle(
-                            lowerSigRect.GetX(),
-                            lowerSigRect.GetY() + 9.5f,
-                            lowerSigRect.GetWidth(),
-                            Math.Max(10f, lowerSigRect.GetHeight() - 9.5f));
+                        var targetLower = SignatoryImageHelper.ComputeSignatureRectAboveName(
+                            lowerSigRect,
+                            lowerNameRect,
+                            fallbackBottomLift: 9.5f);
                         SignatoryImageHelper.StampSignatureCentered(pdfDoc, page, targetLower, officerSigBytes);
                     }
                 }
@@ -240,20 +257,8 @@ public static class OrderOfPaymentAcroFormFiller
         return null;
     }
 
-    private static void SetField(PdfAcroForm form, string fieldName, string? value)
+    private static void SetField(PdfAcroForm form, string fieldName, string? value, AcroFormFontCache fontCache)
     {
-        if (string.IsNullOrWhiteSpace(value)) return;
-        var field = form.GetField(fieldName);
-        if (field != null)
-        {
-            try
-            {
-                field.SetValue(value);
-            }
-            catch
-            {
-                // Ignore individual field errors so the rest of the OP still renders
-            }
-        }
+        AcroFormTextFitHelper.SetFieldFitted(form, fieldName, value, fontCache);
     }
 }

@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import { SoaNote } from "@edge/api";
 import { Button } from "@/components/ui/button";
+import { RichNotePreview, stripRichNoteFormatting } from "@/components/ui/rich-note-editor";
 import {
   Dialog,
   DialogContent,
@@ -44,7 +45,7 @@ export function SoaNoteDetailsDialog({
   if (!note) return null;
 
   const handleCopy = () => {
-    navigator.clipboard.writeText(note.notes);
+    navigator.clipboard.writeText(stripRichNoteFormatting(note.notes));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -159,9 +160,10 @@ export function SoaNoteDetailsDialog({
             </div>
 
             <div className="p-4 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 relative">
-              <p className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed font-sans select-text">
-                {note.notes}
-              </p>
+              <RichNotePreview
+                value={note.notes}
+                className="text-xs text-slate-800 dark:text-slate-200 whitespace-pre-wrap leading-relaxed font-sans select-text"
+              />
             </div>
           </div>
 

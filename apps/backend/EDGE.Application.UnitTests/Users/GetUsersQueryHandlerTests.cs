@@ -47,7 +47,7 @@ public class GetUsersQueryHandlerTests
         };
 
         _userRepositoryMock
-            .Setup(r => r.GetPaginatedUsersAsync(1, 20, "Juan", tenantId, null, true, It.IsAny<CancellationToken>()))
+            .Setup(r => r.GetPaginatedUsersAsync(1, 20, "Juan", tenantId, null, true, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync((testUsers, 1));
 
         var query = new GetUsersQuery(1, 20, "Juan", tenantId, null, true);
@@ -67,7 +67,7 @@ public class GetUsersQueryHandlerTests
     public async Task Handle_ShouldClampPageSizeAndPageNumberDefaults()
     {
         _userRepositoryMock
-            .Setup(r => r.GetPaginatedUsersAsync(1, 50, null, null, null, null, It.IsAny<CancellationToken>()))
+            .Setup(r => r.GetPaginatedUsersAsync(1, 50, null, null, null, null, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync((new List<User>(), 0));
 
         var query = new GetUsersQuery(0, -5, null, null, null, null);

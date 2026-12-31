@@ -255,6 +255,7 @@ export interface CreateTenantCommand {
   code: string;
   description?: string | null;
   regionId: string;
+  isActive?: boolean;
 }
 
 export interface UpdateTenantCommand {
@@ -291,6 +292,7 @@ export interface TenantMember {
   previousOccupantUserId?: string | null;
   previousOccupantName?: string | null;
   previousOccupantEmail?: string | null;
+  hasTransactions?: boolean;
   isDeleted?: boolean;
   createdAt?: string;
   createdBy?: string | null;
@@ -475,11 +477,12 @@ export interface GlobalSupportUser {
   mfaMethod?: string | null;
   lastLoginAt?: string | null;
   failedLoginAttempts: number;
-  authProvider: "Clerk" | "Local" | "AzureAD" | "GovSSO";
+  authProvider: "Managed Identity" | "Clerk" | "Local" | "AzureAD" | "GovSSO";
   assignedRoles: string[];
   createdAt: string;
   openTicketsCount: number;
   totalTicketsCount: number;
+  hasTransactions?: boolean;
 }
 
 export interface TenantClientDto {
@@ -513,6 +516,16 @@ export interface TenantTransactionDto {
   date: string;
 }
 
+export interface TenantClientAuthorizationDto {
+  id: string;
+  documentNumber: string;
+  documentType: string;
+  serviceName: string;
+  status: string;
+  issueDate: string;
+  expiryDate?: string | null;
+}
+
 export interface TenantClientDetailsDto {
   id: string;
   userId?: string | null;
@@ -537,6 +550,7 @@ export interface TenantClientDetailsDto {
   totalApplications: number;
   registeredDate: string;
   transactions: TenantClientTransactionDto[];
+  issuedAuthorizations?: TenantClientAuthorizationDto[] | null;
 }
 
 export interface UserSession {
@@ -915,6 +929,197 @@ export interface ServiceVariantFeeGroup {
   fees: ServiceVariantFee[];
   statutoryFormula?: string | null;
   applyLateRenewalSurcharge?: boolean | null;
+  conditionalRuleCount?: number;
+}
+
+export interface ServiceVariantComputationRuleDto {
+  id: string;
+  serviceVariantId: string;
+  formId?: string | null;
+  ruleName: string;
+  description?: string | null;
+  priority: number;
+  ruleMode: string;
+  conditionsJson: string;
+  formulaExpression: string;
+  feeRatesJson: string;
+  applyLateRenewalSurcharge: boolean;
+  applySpectrumUserFee: boolean;
+  isActive: boolean;
+  isSystemSeeded: boolean;
+  createdAt: string;
+  lastModifiedAt?: string | null;
+}
+
+export interface ConnectedFieldOptionDto {
+  id?: string | null;
+  label: string;
+  value: string;
+}
+
+export interface ConnectedRepeaterColumnDto {
+  key: string;
+  label: string;
+  type: string;
+  options: ConnectedFieldOptionDto[];
+}
+
+export interface ConnectedFormFieldSummaryDto {
+  fieldId: string;
+  label: string;
+  fieldType: string;
+  sectionTitle: string;
+  options: string[];
+  optionItems?: ConnectedFieldOptionDto[] | null;
+  repeaterColumns?: ConnectedRepeaterColumnDto[] | null;
+}
+
+export interface VariantElementOptionDto {
+  id: string;
+  code: string;
+  name: string;
+}
+
+export interface FormRuleSyncIssueDto {
+  severity: 'Error' | 'Warning' | 'Info' | string;
+  code: 'MissingField' | 'MissingOption' | 'OutdatedFormVersion' | 'UnmappedOption' | string;
+  ruleId?: string | null;
+  ruleName?: string | null;
+  fieldId?: string | null;
+  fieldLabel?: string | null;
+  columnKey?: string | null;
+  referencedValue?: string | null;
+  message: string;
+}
+
+export interface FormRuleSyncStatusDto {
+  status: 'InSync' | 'AutoSynced' | 'Warning' | 'Error' | string;
+  connectedFormId?: string | null;
+  connectedFormName?: string | null;
+  connectedFormVersion?: string | null;
+  formUpdatedAt?: string | null;
+  relinkedRulesCount: number;
+  cascadedOptionRenamesCount: number;
+  issues: FormRuleSyncIssueDto[];
+}
+
+export interface VariantComputationRulesResponseDto {
+  serviceVariantId: string;
+  serviceId?: string | null;
+  serviceName?: string | null;
+  variantName?: string | null;
+  applicationType?: string | null;
+  connectedFormId?: string | null;
+  connectedFormName?: string | null;
+  connectedFormVersion?: string | null;
+  connectedFormFields: ConnectedFormFieldSummaryDto[];
+  rules: ServiceVariantComputationRuleDto[];
+  connectedFormSchema?: FormDto | null;
+  variantElements?: VariantElementOptionDto[] | null;
+  syncStatus?: FormRuleSyncStatusDto | null;
+  rulesTotalCount?: number;
+  rulesPageNumber?: number;
+  rulesPageSize?: number;
+  rulesTotalPages?: number;
+}
+
+export interface FormFieldFeeRuleLinkDto {
+  fieldId?: string | null;
+  signalKey?: string | null;
+  ruleId: string;
+  ruleName: string;
+  serviceVariantId: string;
+  variantName?: string | null;
+  referencedValues: string[];
+  columnKey?: string | null;
+}
+
+export interface ComputationRuleVariantGroupDto {
+  serviceVariantId: string;
+  serviceId?: string | null;
+  serviceName?: string | null;
+  serviceCode?: string | null;
+  variantName: string;
+  applicationType: string;
+  activeRuleCount: number;
+  primaryFormula?: string | null;
+  hasLateRenewalSurcharge: boolean;
+  hasSpectrumUserFee: boolean;
+}
+
+export interface UpsertComputationRulePayload {
+  formId?: string | null;
+  ruleName: string;
+  description?: string | null;
+  priority: number;
+  ruleMode: 'Primary' | 'Addon';
+  conditionsJson: string;
+  formulaExpression: string;
+  feeRatesJson: string;
+  applyLateRenewalSurcharge: boolean;
+  applySpectrumUserFee: boolean;
+  isActive: boolean;
+}
+
+export interface SimulateVariantComputationPayload {
+  element?: string | null;
+  stationClassCode?: string | null;
+  powerWatts?: number | null;
+  powerTier?: string | null;
+  operationMode?: string | null;
+  transmissionMode?: string | null;
+  amateurClass?: string | null;
+  modificationScope?: string | null;
+  validityYears?: number | null;
+  noOfUnits?: number | null;
+  noOfChannels?: number | null;
+  noOfCopies?: number | null;
+  bandwidthKHz?: number | null;
+  spectrumAreaTier?: string | null;
+  frequencyBand?: string | null;
+  overrideAnnualSufRate?: number | null;
+  expirationDate?: string | null;
+  includeAmateurRocCoCollection?: boolean;
+  fieldValuesById?: Record<string, string>;
+  fieldValuesByKey?: Record<string, string>;
+  applicantType?: 'individual' | 'company' | null;
+  includeModification?: boolean;
+  includeDuplicate?: boolean;
+}
+
+export interface SimulatedFeeLineItemDto {
+  particular: string;
+  itemCode: string;
+  description?: string | null;
+  validityYears: number;
+  noOfUnits: number;
+  feeRate: number;
+  amount: number;
+  isSurcharge?: boolean;
+  isTax?: boolean;
+  calculationNote?: string | null;
+  particularColumnIndex?: number;
+  particularGroupHeader?: string | null;
+}
+
+export interface SimulatedFeeCalculationResultDto {
+  activity: string;
+  applicationType: string;
+  element?: string | null;
+  formulaApplied: string;
+  subTotal: number;
+  surchargeAmount: number;
+  taxAmount: number;
+  totalAmount: number;
+  lineItems: SimulatedFeeLineItemDto[];
+  extractedParameters?: Record<string, string> | null;
+  advisories?: string[] | null;
+  combinationSummary?: string | null;
+  matchedRuleName?: string | null;
+  matchedRuleId?: string | null;
+  ignoredHiddenFieldLabels?: string[] | null;
+  multiParticularCount?: number;
+  totalSoaSheets?: number;
 }
 
 export interface ServiceVariantElementFeeGroup {
@@ -953,7 +1158,11 @@ export interface ServiceVariantElementFormula {
 
 export interface ServiceNote {
   id: string;
+  title?: string | null;
   notes: string;
+  isDefault?: boolean;
+  tenantId?: string | null;
+  tenantName?: string | null;
   serviceId: string;
   serviceVariantId?: string | null;
   serviceName?: string | null;
@@ -970,6 +1179,8 @@ export interface SoaNote {
   id: string;
   tenantId?: string | null;
   tenantName?: string | null;
+  serviceId?: string | null;
+  serviceName?: string | null;
   code?: string | null;
   title?: string | null;
   notes: string;
@@ -1019,6 +1230,17 @@ export interface ApplicationRequirementDto {
   isApproved: boolean;
 }
 
+export interface ApplicantRequirementAttachmentDto {
+  submittedRequirementId: string;
+  storedFileId?: string | null;
+  fileName?: string | null;
+  contentType?: string | null;
+  fileSizeBytes?: number | null;
+  url?: string | null;
+  isApproved: boolean;
+  uploadedAt?: string | null;
+}
+
 export interface ApplicantRequirementItemDto {
   requirementId: string;
   serviceVariantRequirementId?: string | null;
@@ -1033,6 +1255,7 @@ export interface ApplicantRequirementItemDto {
   url?: string | null;
   isApproved: boolean;
   uploadedAt?: string | null;
+  attachments?: ApplicantRequirementAttachmentDto[];
 }
 
 export interface StoredFileDto {
@@ -1205,6 +1428,8 @@ export type ApplicationStatusDto =
   | 'Submitted'
   | 'Evaluating'
   | 'Returned'
+  | 'ReturnedForEvaluation'
+  | 'ReturnedForOp'
   | 'Approved'
   | 'Completed'
   | 'ForAccountant'
@@ -1313,7 +1538,22 @@ export interface ApplicationHistoryDto {
   staffName: string;
   staffRole: string;
   remarks?: string;
+  isInternalOnly?: boolean;
+  targetStage?: string | null;
   timestamp: string;
+}
+
+export interface OfficerHandoffRemarkDto {
+  historyId: string;
+  action: string;
+  fromStatus?: string | null;
+  toStatus: string;
+  staffName: string;
+  staffRole: string;
+  remarks: string;
+  targetStage?: string | null;
+  timestamp: string;
+  isReturn: boolean;
 }
 
 export interface CorrectionAuditTrailDto {
@@ -1482,6 +1722,11 @@ export interface ApplicationDto {
   applicationNumber?: string;
   referenceNumber?: string;
   remarks?: string;
+  serviceNoteId?: string | null;
+  serviceNotes?: string | null;
+  defaultServiceNotes?: string | null;
+  isServiceNotesLocked?: boolean;
+  latestOfficerHandoff?: OfficerHandoffRemarkDto | null;
   status: ApplicationStatusDto;
   queueTab?: string;
   submissionMode: string;
@@ -1528,6 +1773,16 @@ export interface ApplicationDto {
   ordersOfPayment: OrderOfPaymentDto[];
   histories: ApplicationHistoryDto[];
   correctionAuditTrails: CorrectionAuditTrailDto[];
+  issuanceApprovalStage?: IssuanceApprovalStage;
+  issuanceEndorsedToUserId?: string;
+  issuanceEndorsedToName?: string;
+  issuanceEndorsedToRole?: string;
+  issuancePreparedByName?: string;
+  issuanceChiefApprovedByName?: string;
+  issuanceChiefApprovedAt?: string;
+  issuanceRdApprovedByName?: string;
+  issuanceRdApprovedAt?: string;
+  issuanceReturnRemarks?: string;
   issuedDocumentDetails?: IssuedDocumentDetailDto[];
   evaluatingOfficer?: string;
   evaluatingOfficerId?: string;
@@ -1540,9 +1795,38 @@ export interface ApplicationDto {
   assignedOfficerName?: string;
   assignedOfficerRole?: string;
   renewedFromApplicationId?: string;
+  priorLicenseSummary?: PriorLicenseSummaryDto;
   hasActiveRenewal?: boolean;
   activeRenewalApplicationId?: string;
   activeRenewalReferenceNumber?: string;
+  modificationVariantId?: string | null;
+  canApplyForModification?: boolean;
+}
+
+export type IssuanceApprovalStage =
+  | 'Draft'
+  | 'PendingChiefApproval'
+  | 'PendingRdApproval'
+  | 'ApprovedForRelease'
+  | 'Released';
+
+export type IssuanceTransitionAction =
+  | 'EndorseToChief'
+  | 'EndorseToRd'
+  | 'ApproveForRelease'
+  | 'ReturnForRevision';
+
+export interface PriorLicenseSummaryDto {
+  applicationId: string;
+  referenceNumber?: string;
+  issuingRegionName?: string;
+  licenseNumber?: string;
+  documentType?: string;
+  serviceName?: string;
+  callSign?: string;
+  issueDate?: string;
+  expiryDate?: string;
+  status?: string;
 }
 
 export interface IssuedDocumentDetailDto {
@@ -1565,7 +1849,24 @@ export interface IssuedDocumentDetailDto {
   officialReceiptNumber?: string;
   qrVerificationCode?: string;
   documentFileUrl?: string;
+  serviceNoteId?: string | null;
+  serviceNotes?: string | null;
+  isServiceNotesLocked?: boolean;
   remarks?: string;
+  approvalStage?: IssuanceApprovalStage;
+  preparedByUserId?: string;
+  preparedByStaffName?: string;
+  preparedAt?: string;
+  endorsedToUserId?: string;
+  endorsedToName?: string;
+  endorsedToRole?: string;
+  chiefApprovedByUserId?: string;
+  chiefApprovedByName?: string;
+  chiefApprovedAt?: string;
+  rdApprovedByUserId?: string;
+  rdApprovedByName?: string;
+  rdApprovedAt?: string;
+  issuanceReturnRemarks?: string;
 }
 
 export interface IssueApplicationRequest {
@@ -1578,6 +1879,42 @@ export interface IssueApplicationRequest {
   frequencyBand?: string;
   issueDate: string;
   expiryDate?: string;
+  serviceNoteId?: string | null;
+  serviceNotes?: string | null;
+  handoffRemarks?: string;
+  remarks?: string;
+}
+
+export interface UpdateApplicationServiceNotesRequest {
+  serviceNotes: string;
+  serviceNoteId?: string | null;
+  issuedDocumentDetailId?: string | null;
+  isAmendment?: boolean;
+  amendmentReason?: string;
+  staffName?: string;
+  staffRole?: string;
+}
+
+export interface UpdateApplicationServiceNotesResult {
+  applicationId: string;
+  serviceNoteId?: string | null;
+  serviceNotes: string;
+  isServiceNotesLocked: boolean;
+  wasAmended: boolean;
+}
+
+export interface SaveIssuanceDraftRequest extends IssueApplicationRequest {
+  endorseToChief?: boolean;
+  targetUserId?: string;
+  targetOfficerName?: string;
+  endorsementRemarks?: string;
+}
+
+export interface TransitionIssuanceApprovalRequest {
+  action: IssuanceTransitionAction;
+  targetUserId?: string;
+  targetOfficerName?: string;
+  returnTarget?: 'Evaluator' | 'Chief';
   remarks?: string;
 }
 
@@ -1594,6 +1931,15 @@ export interface GeneratedDocumentNumbersDto {
   previousExpiryDate?: string;
   recommendedExpiryDate?: string;
   previousLicenseNumber?: string;
+  canonicalDocumentType?: string;
+  primaryNumberLabel?: string;
+  requiresSecondaryNumber?: boolean;
+  secondaryNumberLabel?: string;
+  requiresExpiryDate?: boolean;
+  supportsCallSign?: boolean;
+  supportsStationClass?: boolean;
+  supportsFrequencyBand?: boolean;
+  isExamAdmission?: boolean;
 }
 
 export interface ApplicantSummaryDto {
@@ -1672,6 +2018,10 @@ export interface ApplicationSummaryDto {
   ordersOfPayment?: OrderOfPaymentDto[];
   histories?: ApplicationHistoryDto[];
   correctionAuditTrails?: CorrectionAuditTrailDto[];
+  issuanceApprovalStage?: IssuanceApprovalStage;
+  issuanceEndorsedToUserId?: string;
+  issuanceEndorsedToName?: string;
+  issuanceEndorsedToRole?: string;
   issuedDocumentDetails?: IssuedDocumentDetailDto[];
   evaluatingOfficer?: string;
   evaluatingOfficerId?: string;
@@ -1684,9 +2034,12 @@ export interface ApplicationSummaryDto {
   assignedOfficerName?: string;
   assignedOfficerRole?: string;
   renewedFromApplicationId?: string;
+  priorLicenseSummary?: PriorLicenseSummaryDto;
   hasActiveRenewal?: boolean;
   activeRenewalApplicationId?: string;
   activeRenewalReferenceNumber?: string;
+  modificationVariantId?: string | null;
+  canApplyForModification?: boolean;
 }
 
 // ─── Paged Applications & Statistics ────────────────────
@@ -1721,6 +2074,7 @@ export interface ApplicationActivityDto {
   applicantName: string;
   applicantType: string;
   submissionMode: string;
+  applicantCount?: number;
   serviceName: string;
   serviceCategory?: string;
   serviceVariantName?: string;
@@ -1751,6 +2105,9 @@ export interface ApplicationActivityDto {
   isPinned: boolean;
   isArchived: boolean;
   officialReceiptNumber?: string;
+  issuanceApprovalStage?: IssuanceApprovalStage;
+  issuanceEndorsedToName?: string;
+  issuanceEndorsedToRole?: string;
 }
 
 export interface PagedApplicationActivitiesDto {
@@ -1852,6 +2209,7 @@ export interface CreateSoaRequest {
 export interface VerifyPaymentRequest {
   officialReceiptNumber: string;
   amountReceived: number;
+  remarks?: string;
 }
 
 export interface SubmitPaymentRequest {
@@ -1884,6 +2242,7 @@ export interface FormFieldDto {
   orderIndex: number;
   validationRules?: string | null;
   visibilityCondition?: string | null;
+  options?: ConnectedFieldOptionDto[] | null;
 }
 
 export interface FormSectionDto {
@@ -1898,7 +2257,10 @@ export interface FormSectionDto {
 
 export interface FormDto {
   formId: string;
+  key?: string | null;
+  name?: string | null;
   serviceId: string;
+  serviceVariantId?: string | null;
   version: string;
   sections: FormSectionDto[];
 }
@@ -1934,4 +2296,60 @@ export interface ApplicationFormSubmissionDto {
   applicantId?: string | null;
   version: string;
   sections: ApplicationFormSectionDto[];
+}
+
+// ─── User Notifications & Real-Time Alerts ──────────────────────────
+
+export type NotificationSoundEvent =
+  | 'incoming_application'
+  | 'endorsed_application'
+  | 'returned_application'
+  | 'chat_message'
+  | 'general'
+  | 'none';
+
+export type NotificationTypeName =
+  | 'ChatMessage'
+  | 'GroupMention'
+  | 'MeetingInvite'
+  | 'MeetingStarted'
+  | 'SystemAnnouncement'
+  | 'ApplicationRenewalReminder'
+  | 'ApplicationStatusUpdate'
+  | 'ApplicationIncoming'
+  | 'ApplicationEndorsed'
+  | 'ApplicationReturned'
+  | 'SupportTicketUpdate'
+  | 'ClientFeedbackReceived'
+  | string;
+
+export interface UserNotificationDto {
+  id: string;
+  userId: string;
+  tenantId?: string | null;
+  type: number;
+  typeName: NotificationTypeName;
+  soundEvent: NotificationSoundEvent | string;
+  title: string;
+  body: string;
+  actionUrl?: string | null;
+  isRead: boolean;
+  readAt?: string | null;
+  referenceId?: string | null;
+  createdAt: string;
+}
+
+export interface RealtimeNotificationPayload {
+  id: string;
+  type: number;
+  typeName: NotificationTypeName;
+  title: string;
+  body: string;
+  actionUrl?: string | null;
+  referenceId?: string | null;
+  tenantId?: string | null;
+  targetRole?: string | null;
+  soundEvent: NotificationSoundEvent | string;
+  isRead: boolean;
+  createdAt: string;
 }

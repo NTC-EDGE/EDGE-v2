@@ -8,5 +8,6 @@ public record CreateSoaNoteCommand(
     string Notes,
     string? Code = null,
     string? Title = null,
-    Guid? TenantId = null
+    Guid? TenantId = null,
+    Guid? ServiceId = null
 ) : IRequest<SoaNoteDto>;

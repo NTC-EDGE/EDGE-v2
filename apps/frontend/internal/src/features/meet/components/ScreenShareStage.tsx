@@ -55,8 +55,14 @@ export const ScreenShareStage: React.FC<ScreenShareStageProps> = ({
           playsInline
           muted={isSelfPresenter}
           style={{
+            position: 'absolute',
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: 0,
             width: '100%',
             height: '100%',
+            display: 'block',
             objectFit: fitMode,
             backgroundColor: '#090D16',
             borderRadius: 14,
@@ -152,6 +158,9 @@ const styles = StyleSheet.create({
     flex: 1,
     height: '100%',
     width: '100%',
+    minWidth: 0,
+    minHeight: 0,
+    alignSelf: 'stretch',
     backgroundColor: '#060A13',
     borderRadius: 14,
     borderWidth: 1,

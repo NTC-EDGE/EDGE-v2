@@ -20,6 +20,7 @@ export interface ClientFeedbackStatusBannerProps {
   applicantName?: string;
   applicantEmail?: string;
   defaultClientType?: NtcCsmClientType;
+  hideWhileLoading?: boolean;
   onStatusChange?: (status: ApplicationFeedbackStatusDto | null) => void;
   openModalTrigger?: number;
 }
@@ -33,6 +34,7 @@ export function ClientFeedbackStatusBanner({
   applicantName,
   applicantEmail,
   defaultClientType = 'Citizen',
+  hideWhileLoading = false,
   onStatusChange,
   openModalTrigger,
 }: ClientFeedbackStatusBannerProps) {
@@ -74,10 +76,14 @@ export function ClientFeedbackStatusBanner({
   }
 
   if (isLoading && status === null) {
+    if (hideWhileLoading) {
+      return null;
+    }
     return (
       <View
         style={[
           styles.banner,
+          styles.loadingBanner,
           {
             backgroundColor: isDark ? '#1E293B' : '#F8FAFC',
             borderColor: isDark ? '#334155' : '#E2E8F0',
@@ -234,6 +240,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     justifyContent: 'space-between',
     gap: 10,
+  },
+  loadingBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
   },
   leftRow: {
     flexDirection: 'row',

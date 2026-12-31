@@ -49,7 +49,6 @@ export function ClientPaymentSubmissionModal({
     referenceNumber,
     setReferenceNumber,
     payorName,
-    setPayorName,
     remarks,
     setRemarks,
     isSubmitting,
@@ -155,10 +154,10 @@ export function ClientPaymentSubmissionModal({
                   {selectedMode === 'Combination'
                     ? '2. COMBINATION & ALLOCATION SETUP'
                     : selectedMode === 'Check'
-                    ? '2. CHECK PAYMENT & PROOF DETAILS'
-                    : selectedMode === 'Online'
-                    ? '2. ONLINE PAYMENT & RECEIPT DETAILS'
-                    : '2. WALK-IN CASH PAYMENT GUIDE'}
+                      ? '2. CHECK PAYMENT & PROOF DETAILS'
+                      : selectedMode === 'Online'
+                        ? '2. ONLINE PAYMENT & RECEIPT DETAILS'
+                        : '2. WALK-IN CASH PAYMENT GUIDE'}
                 </Text>
               </View>
 
@@ -214,13 +213,15 @@ export function ClientPaymentSubmissionModal({
               </View>
               <View style={styles.formSection}>
                 <View style={styles.inputGroup}>
-                  <Text style={styles.inputLabel}>Payee / Payor Full Name</Text>
+                  <View style={styles.lockedLabelRow}>
+                    <Text style={styles.inputLabel}>Payee / Payor Name</Text>
+                  </View>
                   <TextInput
-                    style={styles.textInput}
-                    value={payorName}
-                    onChangeText={setPayorName}
-                    placeholder="e.g. Juan Dela Cruz / Acme Corp"
-                    placeholderTextColor="#94A3B8"
+                    style={[styles.textInput, styles.textInputDisabled]}
+                    value={payorName || '—'}
+                    editable={false}
+                    selectTextOnFocus={false}
+                    accessibilityState={{ disabled: true }}
                   />
                 </View>
 
@@ -256,10 +257,10 @@ export function ClientPaymentSubmissionModal({
         file={
           previewDoc !== null
             ? {
-                name: previewDoc.name,
-                uri: previewDoc.uri,
-                type: previewDoc.type,
-              }
+              name: previewDoc.name,
+              uri: previewDoc.uri,
+              type: previewDoc.type,
+            }
             : null
         }
         label="Payment Proof Preview"

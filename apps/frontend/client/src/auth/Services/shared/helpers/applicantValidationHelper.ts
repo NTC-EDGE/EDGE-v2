@@ -42,10 +42,16 @@ export function isRequirementMandatory(req: ServiceRequirementItem | string): bo
 
 function isValidUploadEntry(val: unknown): boolean {
   if (val === null || val === undefined) return false;
+  if (Array.isArray(val)) {
+    return val.some((entry) => isValidUploadEntry(entry));
+  }
   if (typeof val === "string") {
     const s = val.trim();
     const lower = s.toLowerCase();
     return s.length > 0 && lower !== "none" && lower !== "null" && lower !== "undefined";
+  }
+  if (typeof val === "object" && "storedFileId" in val && typeof val.storedFileId === "string" && val.storedFileId.trim().length > 0) {
+    return true;
   }
   if (typeof val === "object" && "file" in val && Boolean(val.file)) {
     return true;
@@ -64,7 +70,7 @@ function isValidUploadEntry(val: unknown): boolean {
 export function isRequirementUploaded(
   req: ServiceRequirementItem | string,
   idx: number,
-  uploads: Record<string, { name?: string; uri?: string } | string | undefined> | undefined
+  uploads: Record<string, unknown> | undefined
 ): boolean {
   if (!uploads) return false;
   const isReqObj = typeof req === "object" && req !== null;

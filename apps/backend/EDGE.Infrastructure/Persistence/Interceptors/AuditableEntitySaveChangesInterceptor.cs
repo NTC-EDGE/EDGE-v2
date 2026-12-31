@@ -9,6 +9,7 @@ using EDGE.Domain.Common;
 using EDGE.Domain.Entities;
 using EDGE.Application.AuditLogs;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Application.SystemConfigs;
 
 namespace EDGE.Infrastructure.Persistence.Interceptors;
 
@@ -225,13 +226,19 @@ public class AuditableEntitySaveChangesInterceptor : SaveChangesInterceptor
                                 continue;
                             }
 
+                            var redactValue = entry.Entity is SystemConfig sysConfig &&
+                                string.Equals(propertyName, nameof(SystemConfig.Value), StringComparison.Ordinal) &&
+                                SystemConfigSecrets.IsSensitiveKey(sysConfig.Key);
+
                             switch (originalState)
                             {
                                 case EntityState.Added:
                                     auditEntry.Action = "Insert";
                                     try
                                     {
-                                        auditEntry.NewValues[propertyName] = property.CurrentValue;
+                                        auditEntry.NewValues[propertyName] = redactValue && !string.IsNullOrEmpty(property.CurrentValue?.ToString())
+                                            ? SystemConfigSecrets.AuditRedactedValue
+                                            : property.CurrentValue;
                                     }
                                     catch (Exception ex)
                                     {
@@ -243,7 +250,9 @@ public class AuditableEntitySaveChangesInterceptor : SaveChangesInterceptor
                                     auditEntry.Action = "Delete";
                                     try
                                     {
-                                        auditEntry.OldValues[propertyName] = property.OriginalValue;
+                                        auditEntry.OldValues[propertyName] = redactValue && !string.IsNullOrEmpty(property.OriginalValue?.ToString())
+                                            ? SystemConfigSecrets.AuditRedactedValue
+                                            : property.OriginalValue;
                                     }
                                     catch (Exception ex)
                                     {
@@ -267,7 +276,9 @@ public class AuditableEntitySaveChangesInterceptor : SaveChangesInterceptor
                                         auditEntry.Action = "Update";
                                         try
                                         {
-                                            auditEntry.OldValues[propertyName] = property.OriginalValue;
+                                            auditEntry.OldValues[propertyName] = redactValue && !string.IsNullOrEmpty(property.OriginalValue?.ToString())
+                                                ? SystemConfigSecrets.AuditRedactedValue
+                                                : property.OriginalValue;
                                         }
                                         catch (Exception ex)
                                         {
@@ -276,7 +287,9 @@ public class AuditableEntitySaveChangesInterceptor : SaveChangesInterceptor
 
                                         try
                                         {
-                                            auditEntry.NewValues[propertyName] = property.CurrentValue;
+                                            auditEntry.NewValues[propertyName] = redactValue && !string.IsNullOrEmpty(property.CurrentValue?.ToString())
+                                                ? SystemConfigSecrets.AuditRedactedValue
+                                                : property.CurrentValue;
                                         }
                                         catch (Exception ex)
                                         {

@@ -63,7 +63,7 @@ export function useApplicationDetailsData(initialApp: Application) {
   }, []);
 
   useEffect(() => {
-    setApp(initialApp);
+    setApp((prev) => (prev.id === initialApp.id ? prev : initialApp));
     if (initialApp.id) {
       let isMounted = true;
       const loadFullDetails = async () => {
@@ -97,67 +97,105 @@ export function useApplicationDetailsData(initialApp: Application) {
               }
 
               const fetchedReqs: RawRequirement[] = [];
-              for (const aid of applicantIdSet) {
-                try {
-                  const reqRes = await api.get<unknown>(`/api/v2/applications/${initialApp.id}/applicants/${aid}/requirements`);
-                  if (reqRes !== null && typeof reqRes === 'object') {
-                    const rData = isRecord(reqRes) && reqRes.succeeded === true && reqRes.data !== undefined
-                      ? reqRes.data
-                      : reqRes;
-                    if (Array.isArray(rData)) {
-                      const currentApplicantReqs: RawRequirement[] = [];
-                      rData.forEach((item: unknown) => {
-                        if (isRecord(item)) {
-                          const io = item;
-                          const reqItem: RawRequirement = {
-                            id: typeof io.submittedRequirementId === 'string' && io.submittedRequirementId.trim() !== ''
-                              ? io.submittedRequirementId
-                              : typeof io.id === 'string'
-                                ? io.id
-                                : typeof io.requirementId === 'string'
-                                  ? io.requirementId
-                                  : undefined,
-                            requirementId: typeof io.requirementId === 'string' ? io.requirementId : undefined,
-                            requirementName: typeof io.requirementName === 'string' && io.requirementName.trim() !== '' ? io.requirementName : undefined,
-                            serviceVariantRequirementId: typeof io.serviceVariantRequirementId === 'string' ? io.serviceVariantRequirementId : undefined,
-                            name: typeof io.requirementName === 'string' && io.requirementName.trim() !== ''
+              const applicantIds = Array.from(applicantIdSet);
+              const reqResults = await Promise.all(
+                applicantIds.map(async (aid) => {
+                  try {
+                    const reqRes = await api.get<unknown>(`/api/v2/applications/${initialApp.id}/applicants/${aid}/requirements`);
+                    return { aid, reqRes };
+                  } catch (rErr) {
+                    console.warn(`[useApplicationDetailsData] Could not fetch live requirements for applicant "${aid}" (appId: "${initialApp.id}"):`, rErr);
+                    return { aid, reqRes: null };
+                  }
+                })
+              );
+
+              for (const { aid, reqRes } of reqResults) {
+                if (reqRes !== null && typeof reqRes === 'object') {
+                  const rData = isRecord(reqRes) && reqRes.succeeded === true && reqRes.data !== undefined
+                    ? reqRes.data
+                    : reqRes;
+                  if (Array.isArray(rData)) {
+                    const currentApplicantReqs: RawRequirement[] = [];
+                    rData.forEach((item: unknown) => {
+                      if (isRecord(item)) {
+                        const io = item;
+                        const parsedAttachments: NonNullable<RawRequirement['attachments']> = [];
+                        if (Array.isArray(io.attachments)) {
+                          io.attachments.forEach((rawAtt: unknown) => {
+                            if (!isRecord(rawAtt)) return;
+                            const subId =
+                              typeof rawAtt.submittedRequirementId === 'string' && rawAtt.submittedRequirementId.trim() !== ''
+                                ? rawAtt.submittedRequirementId.trim()
+                                : '';
+                            const attStoredId = typeof rawAtt.storedFileId === 'string' ? rawAtt.storedFileId : undefined;
+                            const attUrl = typeof rawAtt.url === 'string' ? rawAtt.url : undefined;
+                            if (!subId && !attStoredId && !attUrl) return;
+                            parsedAttachments.push({
+                              submittedRequirementId: subId || attStoredId || '',
+                              storedFileId: attStoredId,
+                              fileName: typeof rawAtt.fileName === 'string' ? rawAtt.fileName : undefined,
+                              contentType: typeof rawAtt.contentType === 'string' ? rawAtt.contentType : undefined,
+                              fileSizeBytes: typeof rawAtt.fileSizeBytes === 'number' ? rawAtt.fileSizeBytes : undefined,
+                              url: attUrl,
+                              isApproved: typeof rawAtt.isApproved === 'boolean' ? rawAtt.isApproved : undefined,
+                              uploadedAt: typeof rawAtt.uploadedAt === 'string' ? rawAtt.uploadedAt : undefined,
+                            });
+                          });
+                        }
+
+                        const submittedRequirementId =
+                          typeof io.submittedRequirementId === 'string' && io.submittedRequirementId.trim() !== ''
+                            ? io.submittedRequirementId
+                            : parsedAttachments[0]?.submittedRequirementId;
+
+                        const reqItem: RawRequirement = {
+                          id: submittedRequirementId
+                            ?? (typeof io.id === 'string'
+                              ? io.id
+                              : typeof io.requirementId === 'string'
+                                ? io.requirementId
+                                : undefined),
+                          submittedRequirementId,
+                          requirementId: typeof io.requirementId === 'string' ? io.requirementId : undefined,
+                          requirementName: typeof io.requirementName === 'string' && io.requirementName.trim() !== '' ? io.requirementName : undefined,
+                          serviceVariantRequirementId: typeof io.serviceVariantRequirementId === 'string' ? io.serviceVariantRequirementId : undefined,
+                          name: typeof io.requirementName === 'string' && io.requirementName.trim() !== ''
+                            ? io.requirementName
+                            : typeof io.name === 'string'
+                              ? io.name
+                              : typeof io.fileName === 'string'
+                                ? io.fileName
+                                : undefined,
+                          fileName: typeof io.fileName === 'string' && io.fileName.trim() !== ''
+                            ? io.fileName
+                            : typeof io.requirementName === 'string'
                               ? io.requirementName
                               : typeof io.name === 'string'
                                 ? io.name
-                                : typeof io.fileName === 'string'
-                                  ? io.fileName
-                                  : undefined,
-                            fileName: typeof io.fileName === 'string' && io.fileName.trim() !== ''
-                              ? io.fileName
-                              : typeof io.requirementName === 'string'
-                                ? io.requirementName
-                                : typeof io.name === 'string'
-                                  ? io.name
-                                  : undefined,
-                            storedFileId: typeof io.storedFileId === 'string' ? io.storedFileId : undefined,
-                            url: typeof io.url === 'string' ? io.url : undefined,
-                            fileSizeBytes: typeof io.fileSizeBytes === 'number' ? io.fileSizeBytes : undefined,
-                            contentType: typeof io.contentType === 'string' ? io.contentType : undefined,
-                            category: typeof io.category === 'string' ? io.category : 'ATTACHMENT',
-                            isApproved: typeof io.isApproved === 'boolean' ? io.isApproved : undefined,
-                            uploadedAt: typeof io.uploadedAt === 'string' ? io.uploadedAt : undefined,
-                            applicantId: aid,
-                          };
-                          currentApplicantReqs.push(reqItem);
-                          fetchedReqs.push(reqItem);
-                        }
-                      });
-
-                      // Attach fresh applicant-specific requirements to this applicant in mapped.applicants
-                      const matchedApp = mapped.applicants?.find((a) => a.id === aid);
-                      if (matchedApp) {
-                        matchedApp.requirements = currentApplicantReqs;
-                        matchedApp.documents = currentApplicantReqs;
+                                : undefined,
+                          storedFileId: typeof io.storedFileId === 'string' ? io.storedFileId : parsedAttachments[0]?.storedFileId,
+                          url: typeof io.url === 'string' ? io.url : parsedAttachments[0]?.url,
+                          fileSizeBytes: typeof io.fileSizeBytes === 'number' ? io.fileSizeBytes : parsedAttachments[0]?.fileSizeBytes,
+                          contentType: typeof io.contentType === 'string' ? io.contentType : parsedAttachments[0]?.contentType,
+                          category: typeof io.category === 'string' ? io.category : 'ATTACHMENT',
+                          isApproved: typeof io.isApproved === 'boolean' ? io.isApproved : undefined,
+                          uploadedAt: typeof io.uploadedAt === 'string' ? io.uploadedAt : parsedAttachments[0]?.uploadedAt,
+                          applicantId: aid,
+                          attachments: parsedAttachments.length > 0 ? parsedAttachments : undefined,
+                        };
+                        currentApplicantReqs.push(reqItem);
+                        fetchedReqs.push(reqItem);
                       }
+                    });
+
+                    // Attach fresh applicant-specific requirements to this applicant in mapped.applicants
+                    const matchedApp = mapped.applicants?.find((a) => a.id === aid);
+                    if (matchedApp) {
+                      matchedApp.requirements = currentApplicantReqs;
+                      matchedApp.documents = currentApplicantReqs;
                     }
                   }
-                } catch (rErr) {
-                  console.warn(`[useApplicationDetailsData] Could not fetch live requirements for applicant "${aid}" (appId: "${initialApp.id}"):`, rErr);
                 }
               }
 
@@ -201,6 +239,26 @@ export function useApplicationDetailsData(initialApp: Application) {
                     if (!matched.requirementName && existingDoc.requirementName) matched.requirementName = existingDoc.requirementName;
                     if (!matched.fileSizeBytes && existingDoc.fileSizeBytes) matched.fileSizeBytes = existingDoc.fileSizeBytes;
                     if (!matched.contentType && existingDoc.contentType) matched.contentType = existingDoc.contentType;
+
+                    const existingAttachments = Array.isArray(matched.attachments) ? [...matched.attachments] : [];
+                    const dupAttachment = existingAttachments.some(
+                      (att) =>
+                        (existingDoc.id && att.submittedRequirementId === existingDoc.id) ||
+                        (existingDoc.storedFileId && att.storedFileId === existingDoc.storedFileId)
+                    );
+                    if (!dupAttachment && (existingDoc.storedFileId || existingDoc.url)) {
+                      existingAttachments.push({
+                        submittedRequirementId: existingDoc.submittedRequirementId || existingDoc.id || existingDoc.storedFileId || '',
+                        storedFileId: existingDoc.storedFileId,
+                        fileName: existingDoc.fileName || existingDoc.name,
+                        contentType: existingDoc.contentType,
+                        fileSizeBytes: existingDoc.fileSizeBytes,
+                        url: existingDoc.url,
+                        isApproved: existingDoc.isApproved,
+                        uploadedAt: existingDoc.uploadedAt,
+                      });
+                      matched.attachments = existingAttachments;
+                    }
                   } else {
                     mergedReqs.push(existingDoc);
                   }
@@ -273,7 +331,21 @@ export function useApplicationDetailsData(initialApp: Application) {
       findField((l) => l.includes('barangay')) ||
       '';
 
+    const detailsCityName =
+      details !== null && typeof details === 'object' && 'cityMunicipalityName' in details && typeof details.cityMunicipalityName === 'string' && details.cityMunicipalityName !== 'N/A'
+        ? details.cityMunicipalityName
+        : null;
+    const detailsProvinceName =
+      details !== null && typeof details === 'object' && 'provinceName' in details && typeof details.provinceName === 'string' && details.provinceName !== 'N/A'
+        ? details.provinceName
+        : null;
+    const detailsRegionName =
+      details !== null && typeof details === 'object' && 'regionName' in details && typeof details.regionName === 'string' && details.regionName !== 'N/A'
+        ? details.regionName
+        : null;
+
     const resolvedCity =
+      detailsCityName ||
       (details?.cityMunicipality && details.cityMunicipality !== 'N/A' ? details.cityMunicipality : null) ||
       (details?.city && details.city !== 'N/A' ? details.city : null) ||
       (app.cityMunicipality && app.cityMunicipality !== 'N/A' ? app.cityMunicipality : null) ||
@@ -281,12 +353,14 @@ export function useApplicationDetailsData(initialApp: Application) {
       '';
 
     const resolvedProvince =
+      detailsProvinceName ||
       (details?.province && details.province !== 'N/A' ? details.province : null) ||
       (app.province && app.province !== 'N/A' ? app.province : null) ||
       findField((l) => l.includes('province')) ||
       '';
 
     const resolvedRegion =
+      detailsRegionName ||
       (details?.region && details.region !== 'N/A' ? details.region : null) ||
       (app.region && app.region !== 'N/A' ? app.region : null) ||
       findField((l) => l.includes('region')) ||

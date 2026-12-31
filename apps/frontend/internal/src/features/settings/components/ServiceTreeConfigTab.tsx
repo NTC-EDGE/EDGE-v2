@@ -30,6 +30,7 @@ import {
   safeAsync,
   updateTenantServiceVisibility,
   useAdminServices,
+  useServiceCategories,
   useTenantServiceVisibility,
 } from '@edge/api';
 import {
@@ -87,16 +88,6 @@ interface BackendServiceElement {
 }
 
 type VariantWorkspaceTab = 'requirements' | 'notes' | 'elements';
-
-const SERVICE_CATEGORIES: readonly string[] = [
-  'All',
-  'Licenses',
-  'Permits',
-  'Certificates',
-  'Exams',
-  'Accreditations',
-  'Requests & Complaints',
-];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -289,7 +280,34 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
   const isWideLayout = width >= 960;
   const isCompact = width < 640;
 
-  const { services: apiServices, isLoading: isServicesLoading } = useAdminServices();
+  // Selection & Filters (driven by backend /api/v2/service-categories & /api/v2/services)
+  const [serviceSearchQuery, setServiceSearchQuery] = useState('');
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<VariantWorkspaceTab>('requirements');
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearchTerm(serviceSearchQuery.trim());
+    }, 250);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [serviceSearchQuery]);
+
+  const { categories: apiCategories, isLoading: isCategoriesLoading } = useServiceCategories();
+  const {
+    services: apiServices,
+    totalCount: totalServicesCount,
+    isLoading: isServicesLoading,
+    isValidating: isServicesValidating,
+  } = useAdminServices({
+    serviceCategoryId: selectedCategoryId,
+    searchTerm: debouncedSearchTerm,
+    pageSize: 200,
+  });
   const {
     visibility: persistedVisibility,
     isLoading: isVisibilityLoading,
@@ -316,7 +334,7 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
     setDraftVisibility(savedVisibility);
   }, [tenantId, savedSignature, savedVisibility]);
 
-  // Catalog mapping from real backend services
+  // Catalog mapping from backend-filtered services
   const services = useMemo<CatalogServiceRow[]>(() => {
     if (!Array.isArray(apiServices)) {
       return [];
@@ -329,24 +347,19 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
           ? s.code.trim()
           : `SRV-${s.id.slice(0, 6).toUpperCase()}`,
       category:
-        (typeof s.serviceCategoryType === 'string' && s.serviceCategoryType.trim().length > 0
-          ? s.serviceCategoryType.trim()
-          : typeof s.serviceCategoryCode === 'string' && s.serviceCategoryCode.trim().length > 0
-            ? s.serviceCategoryCode.trim()
-            : 'General Service'),
+        typeof s.serviceCategoryName === 'string' && s.serviceCategoryName.trim().length > 0
+          ? s.serviceCategoryName.trim()
+          : typeof s.serviceCategoryType === 'string' && s.serviceCategoryType.trim().length > 0
+            ? s.serviceCategoryType.trim()
+            : typeof s.serviceCategoryCode === 'string' && s.serviceCategoryCode.trim().length > 0
+              ? s.serviceCategoryCode.trim()
+              : 'General Service',
       description:
         typeof s.description === 'string' && s.description.trim().length > 0
           ? s.description.trim()
           : 'Configured NTC regulatory service.',
     }));
   }, [apiServices]);
-
-  // Selection & Filters
-  const [serviceSearchQuery, setServiceSearchQuery] = useState('');
-  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>('All');
-  const [selectedServiceId, setSelectedServiceId] = useState<string | null>(null);
-  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
-  const [workspaceTab, setWorkspaceTab] = useState<VariantWorkspaceTab>('requirements');
 
   // Detail states fetched from backend for the active service & variant
   const [variants, setVariants] = useState<BackendServiceVariant[]>([]);
@@ -361,7 +374,8 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
   const [elements, setElements] = useState<BackendServiceElement[]>([]);
   const [isLoadingElements, setIsLoadingElements] = useState(false);
 
-  // Human-readable label registry for confirmation modal summaries
+  // Human-readable label registry for confirmation modal summaries (persists across category filter switches)
+  const [serviceLabels, setServiceLabels] = useState<Record<string, string>>({});
   const [variantLabels, setVariantLabels] = useState<Record<string, string>>({});
   const [requirementLabels, setRequirementLabels] = useState<Record<string, string>>({});
   const [noteLabels, setNoteLabels] = useState<Record<string, string>>({});
@@ -370,36 +384,42 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
 
-  // Auto-select first service once catalog loads
+  // Persist service labels across backend category/search filter switches
   useEffect(() => {
-    if (selectedServiceId === null && services.length > 0) {
+    if (services.length === 0) return;
+    setServiceLabels((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const s of services) {
+        const label = `${s.name} (${s.code})`;
+        if (next[s.id] !== label) {
+          next[s.id] = label;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [services]);
+
+  // Auto-select first service once backend-filtered catalog loads or switches category
+  useEffect(() => {
+    if (services.length === 0) {
+      if (!isServicesLoading && !isServicesValidating && selectedServiceId !== null) {
+        setSelectedServiceId(null);
+      }
+      return;
+    }
+    const stillVisible =
+      selectedServiceId !== null && services.some((s) => s.id === selectedServiceId);
+    if (!stillVisible) {
       const first = services[0];
       if (first !== undefined) {
         setSelectedServiceId(first.id);
       }
     }
-  }, [services, selectedServiceId]);
+  }, [services, selectedServiceId, isServicesLoading, isServicesValidating]);
 
-  const filteredServices = useMemo(() => {
-    const q = serviceSearchQuery.trim().toLowerCase();
-    return services.filter((s) => {
-      if (selectedCategoryFilter !== 'All') {
-        const catLower = s.category.toLowerCase();
-        const filterLower = selectedCategoryFilter.toLowerCase();
-        if (!catLower.includes(filterLower)) {
-          return false;
-        }
-      }
-      if (q.length > 0) {
-        return (
-          s.name.toLowerCase().includes(q) ||
-          s.code.toLowerCase().includes(q) ||
-          s.category.toLowerCase().includes(q)
-        );
-      }
-      return true;
-    });
-  }, [services, serviceSearchQuery, selectedCategoryFilter]);
+  const filteredServices = services;
 
   const activeService = useMemo(
     () => services.find((s) => s.id === selectedServiceId) ?? null,
@@ -574,7 +594,7 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
   );
 
   const labelLookup = useMemo<VisibilityLabelLookup>(() => {
-    const serviceMap: Record<string, string> = {};
+    const serviceMap: Record<string, string> = { ...serviceLabels };
     for (const s of services) {
       serviceMap[s.id] = `${s.name} (${s.code})`;
     }
@@ -584,7 +604,7 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
       requirements: requirementLabels,
       notes: noteLabels,
     };
-  }, [services, variantLabels, requirementLabels, noteLabels]);
+  }, [services, serviceLabels, variantLabels, requirementLabels, noteLabels]);
 
   const diffSummaryLines = useMemo(
     () => buildVisibilityDiffSummaryLines(diff, labelLookup),
@@ -827,9 +847,14 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
           ]}
         >
           <View style={[styles.paneHeader, { borderBottomColor: colors.border }]}>
-            <Text style={[styles.paneTitle, { color: colors.text }]}>
-              Services Catalog ({filteredServices.length})
-            </Text>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <Text style={[styles.paneTitle, { color: colors.text }]}>
+                Services Catalog ({totalServicesCount})
+              </Text>
+              {isServicesValidating && !isServicesLoading && (
+                <ActivityIndicator size="small" color={primaryColor} />
+              )}
+            </View>
             <Text style={[styles.paneCaption, { color: colors.textMuted }]}>
               Toggle switch to show or hide a service on the Client Portal for this office.
             </Text>
@@ -860,12 +885,35 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
               showsHorizontalScrollIndicator={false}
               contentContainerStyle={styles.categoryPillsRow}
             >
-              {SERVICE_CATEGORIES.map((category) => {
-                const isSelected = selectedCategoryFilter === category;
+              <Pressable
+                onPress={() => setSelectedCategoryId(null)}
+                style={[
+                  styles.categoryPill,
+                  {
+                    backgroundColor: selectedCategoryId === null ? COLORS.brand.primary : subtleBg,
+                    borderColor: selectedCategoryId === null ? COLORS.brand.primary : colors.border,
+                  },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.categoryPillText,
+                    { color: selectedCategoryId === null ? COLORS.neutral.white : colors.text },
+                  ]}
+                >
+                  All
+                </Text>
+              </Pressable>
+              {apiCategories.map((category) => {
+                const isSelected = selectedCategoryId === category.id;
+                const countSuffix =
+                  typeof category.totalServices === 'number'
+                    ? ` (${category.totalServices})`
+                    : '';
                 return (
                   <Pressable
-                    key={category}
-                    onPress={() => setSelectedCategoryFilter(category)}
+                    key={category.id}
+                    onPress={() => setSelectedCategoryId(category.id)}
                     style={[
                       styles.categoryPill,
                       {
@@ -880,11 +928,15 @@ export function ServiceTreeConfigTab({ tenantId, tenantName }: ServiceTreeConfig
                         { color: isSelected ? COLORS.neutral.white : colors.text },
                       ]}
                     >
-                      {category}
+                      {category.name}
+                      {countSuffix}
                     </Text>
                   </Pressable>
                 );
               })}
+              {isCategoriesLoading && apiCategories.length === 0 && (
+                <ActivityIndicator size="small" color={primaryColor} />
+              )}
             </ScrollView>
           </View>
 

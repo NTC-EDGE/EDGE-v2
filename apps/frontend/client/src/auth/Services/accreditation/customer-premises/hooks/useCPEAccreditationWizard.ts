@@ -13,6 +13,7 @@ import {
   parseClientServiceVisibility,
 } from "../../../shared/helpers/serviceVisibilityHelper";
 import { getRequirementsList } from "../components/wizard/CPEStep6DocumentUpload";
+import { UploadedFileItem, normalizeUploadSlot } from "../../../../../shared/utils/uploadSlotHelpers";
 
 interface UseCPEAccreditationWizardProps {
   selectedRegionId: string;
@@ -163,15 +164,7 @@ export function useCPEAccreditationWizard({
 
   React.useEffect(() => {
     if (rawTenants.length === 0) return;
-    if (tenants.length > 0) {
-      const isCurrentVisible = tenants.some((t) => t.id === selectedRegionId);
-      if (!selectedRegionId || !isCurrentVisible) {
-        const firstTenant = tenants[0];
-        if (firstTenant !== undefined) {
-          setSelectedRegionId(firstTenant.id);
-        }
-      }
-    } else if (selectedRegionId) {
+    if (selectedRegionId && !tenants.some((t) => t.id === selectedRegionId)) {
       setSelectedRegionId("");
     }
   }, [rawTenants.length, tenants, selectedRegionId]);
@@ -240,9 +233,7 @@ export function useCPEAccreditationWizard({
           rawOffices = res.items;
         }
         setOffices(rawOffices);
-        if (rawOffices.length > 0) {
-          setSelectedOfficeId(rawOffices[0].id);
-        } else {
+        if (selectedOfficeId && !rawOffices.some((o) => o.id === selectedOfficeId)) {
           setSelectedOfficeId("");
         }
       } catch (err) {
@@ -356,11 +347,7 @@ export function useCPEAccreditationWizard({
         reqList.forEach((req, idx) => {
           const key = idx.toString();
           const upVal = appToVal.uploads?.[key];
-          const isUploaded = Boolean(
-            upVal &&
-            ((typeof upVal === "string" && upVal.trim().length > 0) ||
-             (typeof upVal === "object" && (upVal.name || upVal.uri)))
-          );
+          const isUploaded = normalizeUploadSlot(upVal).length > 0;
           if (!isUploaded) {
             missingIdxs.push(idx);
           }
@@ -504,18 +491,12 @@ export function useCPEAccreditationWizard({
         expiryMonth: activeApplicant.expiryMonth,
         expiryDate: parseInt(activeApplicant.expiryDate),
         expiryYear: parseInt(activeApplicant.expiryYear),
-        attachments: Object.keys(activeApplicant.uploads).map((key) => {
-          const uploadObj = activeApplicant.uploads[key];
-          const fileName = typeof uploadObj === "string"
-            ? uploadObj
-            : uploadObj !== null && uploadObj !== undefined
-            ? uploadObj.name
-            : "";
-          return {
+        attachments: Object.keys(activeApplicant.uploads).flatMap((key) =>
+          normalizeUploadSlot(activeApplicant.uploads[key]).map((item) => ({
             requirementIndex: parseInt(key),
-            fileName,
-          };
-        }),
+            fileName: item.name,
+          }))
+        ),
       };
 
       await api.post(`/api/v2/tenants/${selectedRegionId}/applications`, payload);
@@ -797,7 +778,7 @@ export function useCPEAccreditationWizard({
     setTouched((prev) => ({ ...prev, [field]: true }));
   };
 
-  const handleDocumentPick = (fileKey: string, file: { name: string; uri: string }) => {
+  const handleDocumentPick = (fileKey: string, file: UploadedFileItem | UploadedFileItem[]) => {
     const nextUploads = { ...activeApplicant.uploads };
     nextUploads[fileKey] = file;
     updateActiveApplicant({ uploads: nextUploads });

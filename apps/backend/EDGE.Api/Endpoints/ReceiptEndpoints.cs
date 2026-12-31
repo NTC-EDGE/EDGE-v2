@@ -3,11 +3,13 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using FluentValidation;
 using MediatR;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Authorization;
 using EDGE.Domain.Entities;
@@ -21,9 +23,13 @@ using EDGE.Application.Receipts.Commands.Booklets.TransferOrBooklet;
 using EDGE.Application.Receipts.Commands.Receipts.IssueOfficialReceipt;
 using EDGE.Application.Receipts.Commands.Receipts.EditOfficialReceipt;
 using EDGE.Application.Receipts.Commands.Receipts.CancelOfficialReceipt;
+using EDGE.Application.Common.Models;
 using EDGE.Application.Receipts.Commands.Deposits.CreateBankDeposit;
+using EDGE.Application.Receipts.Commands.Deposits.CreateSeparatedBankDeposit;
 using EDGE.Application.Receipts.Commands.BankAccounts.CreateAgencyBankAccount;
 using EDGE.Application.Receipts.Commands.BankAccounts.UpdateAgencyBankAccount;
+using EDGE.Application.Receipts.Commands.BankAccounts.SetAgencyBankAccountStatus;
+using EDGE.Application.Receipts.Commands.BankAccounts.DeleteAgencyBankAccount;
 using EDGE.Application.Receipts.Queries.Booklets.GetOrBooklets;
 using EDGE.Application.Receipts.Queries.Booklets.GetNextAvailableOrNumber;
 using EDGE.Application.Receipts.Queries.Receipts.GetOfficialReceipts;
@@ -115,13 +121,15 @@ public static class ReceiptEndpoints
             .WithDescription("Cancels an official receipt with reason and reverts payment status.");
 
         group.MapGet("/{id:guid}/print", PrintOfficialReceiptById)
-            .AllowAnonymous()
+            .RequireAuthorization()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("PrintOfficialReceiptById")
             .WithSummary("Print Official Receipt by ID")
             .WithDescription("Generates and downloads official printable PDF Official Receipt (Accountable Form No. 51).");
 
         app.MapGet("/applications/{id:guid}/or/print", PrintApplicationOfficialReceipt)
-            .AllowAnonymous()
+            .RequireAuthorization()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithTags("Receipts")
             .WithName("PrintApplicationOfficialReceipt")
             .WithSummary("Print Application Official Receipt")
@@ -143,6 +151,16 @@ public static class ReceiptEndpoints
             .WithSummary("Update Agency Bank Account")
             .WithDescription("Updates an existing agency bank account.");
 
+        group.MapPatch("/bank-accounts/{id:guid}/status", SetAgencyBankAccountStatus)
+            .WithName("SetAgencyBankAccountStatus")
+            .WithSummary("Set Agency Bank Account Status")
+            .WithDescription("Activates or deactivates an existing agency bank account.");
+
+        group.MapDelete("/bank-accounts/{id:guid}", DeleteAgencyBankAccount)
+            .WithName("DeleteAgencyBankAccount")
+            .WithSummary("Delete Agency Bank Account")
+            .WithDescription("Deletes an agency bank account that has no recorded deposit transactions.");
+
         // Deposits
         group.MapGet("/deposits", GetBankDeposits)
             .WithName("GetBankDeposits")
@@ -158,6 +176,11 @@ public static class ReceiptEndpoints
             .WithName("CreateBankDeposit")
             .WithSummary("Create Bank Deposit")
             .WithDescription("Creates a new bank deposit batch and marks linked receipts deposited.");
+
+        group.MapPost("/deposits/separated", CreateSeparatedBankDeposit)
+            .WithName("CreateSeparatedBankDeposit")
+            .WithSummary("Create Separated Bank Deposits (NTC MO 007-07-2026)")
+            .WithDescription("Atomically creates separate Other Collections and Documentary Stamp Tax (DST) bank deposits pursuant to NTC MO No. 007-07-2026.");
 
         // Reports
         group.MapGet("/reports/rcd", GetCashierRcdReport)
@@ -277,11 +300,13 @@ public static class ReceiptEndpoints
     [HasPermission(Permissions.ReceiptsRead)]
     public static async Task<IResult> GetUndepositedReceipts(
         [FromQuery] string? tenantId,
+        [FromQuery] DateTime? fromDate,
+        [FromQuery] DateTime? toDate,
         IMediator mediator,
         ITenantContextService? tenantContextService = null)
     {
         var resolvedTenantId = ParseTenantId(tenantId, tenantContextService);
-        var result = await mediator.Send(new GetUndepositedReceiptsQuery(resolvedTenantId));
+        var result = await mediator.Send(new GetUndepositedReceiptsQuery(resolvedTenantId, fromDate, toDate));
         return Results.Ok(result);
     }
 
@@ -362,13 +387,33 @@ public static class ReceiptEndpoints
             app = await appRepository.GetByIdWithDetailsAsync(receipt.OrderOfPayment.ApplicationId, true, cancellationToken);
         }
 
+        var accessBlock = await BillingAccessGuard.CheckReceiptPrintAccessAsync(
+            httpContext,
+            app,
+            receipt,
+            cancellationToken);
+        if (accessBlock != null)
+        {
+            return accessBlock;
+        }
+
+        var (regionalSignatories, configuredSignatories, issuingOfficerTitle) = await ResolveReceiptSignatoryContextAsync(
+            receipt: receipt,
+            app: app,
+            appRepository: appRepository,
+            httpContext: httpContext,
+            cancellationToken: cancellationToken);
+
         var printModel = OfficialReceiptPrintMapper.MapToPrintModel(
             receipt: receipt,
             op: receipt.OrderOfPayment,
             app: app,
             template: template,
             overridePayor: payorName,
-            overrideDate: issueDate);
+            overrideDate: issueDate,
+            regionalSignatories: regionalSignatories,
+            configuredSignatories: configuredSignatories,
+            issuingOfficerTitle: issuingOfficerTitle);
         var pdfBytes = printingService.PrintOfficialReceipt(printModel);
         var fileName = SanitizePdfFileName($"OR_{receipt.OfficialReceiptNumber ?? id.ToString()}.pdf");
 
@@ -398,6 +443,16 @@ public static class ReceiptEndpoints
         if (app == null)
         {
             return Results.NotFound(new { message = $"Application with ID '{id}' was not found." });
+        }
+
+        var accessBlock = await BillingAccessGuard.CheckReceiptPrintAccessAsync(
+            httpContext,
+            app,
+            receipt: null,
+            cancellationToken: cancellationToken);
+        if (accessBlock != null)
+        {
+            return accessBlock;
         }
 
         var appOps = app.OrdersOfPayment ?? new List<OrderOfPayment>();
@@ -441,8 +496,8 @@ public static class ReceiptEndpoints
 
             if (receipt == null)
             {
-                var receipts = await receiptRepository.GetByTenantAsync(app.TenantId, cancellationToken: cancellationToken);
-                receipt = receipts.OrderByDescending(r => r.IssuedAt).FirstOrDefault(r => r.ApplicationId == id || (paidOp != null && r.OrderOfPaymentId == paidOp.Id));
+                var appReceipts = await receiptRepository.GetByApplicationIdAsync(id, cancellationToken);
+                receipt = appReceipts.OrderByDescending(r => r.IssuedAt).FirstOrDefault();
             }
         }
 
@@ -457,6 +512,13 @@ public static class ReceiptEndpoints
         var effectiveOp = paidOp
             ?? appOps.OrderByDescending(o => o.CreatedAt).FirstOrDefault();
 
+        var (regionalSignatories, configuredSignatories, issuingOfficerTitle) = await ResolveReceiptSignatoryContextAsync(
+            receipt: receipt,
+            app: app,
+            appRepository: appRepository,
+            httpContext: httpContext,
+            cancellationToken: cancellationToken);
+
         var printModel = OfficialReceiptPrintMapper.MapToPrintModel(
             receipt: receipt,
             op: effectiveOp,
@@ -465,7 +527,10 @@ public static class ReceiptEndpoints
             template: template,
             overridePayor: payorName,
             overrideOrNumber: orNumber,
-            overrideDate: issueDate);
+            overrideDate: issueDate,
+            regionalSignatories: regionalSignatories,
+            configuredSignatories: configuredSignatories,
+            issuingOfficerTitle: issuingOfficerTitle);
         var pdfBytes = printingService.PrintOfficialReceipt(printModel);
         var orNo = receipt?.OfficialReceiptNumber ?? effectiveOp?.OfficialReceiptNumber ?? orNumber ?? app.ReferenceNumber ?? id.ToString();
         var fileName = SanitizePdfFileName($"OR_{orNo}.pdf");
@@ -477,6 +542,88 @@ public static class ReceiptEndpoints
 
         httpContext.Response.Headers.ContentDisposition = $"inline; filename=\"{fileName}\"";
         return Results.File(pdfBytes, "application/pdf", enableRangeProcessing: true);
+    }
+
+    private static async Task<(
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? RegionalSignatories,
+        ReportSignatoriesDto? ConfiguredSignatories,
+        string? IssuingOfficerTitle)> ResolveReceiptSignatoryContextAsync(
+        OfficialReceipt? receipt,
+        Domain.Entities.Application? app,
+        IApplicationFullRepository appRepository,
+        HttpContext? httpContext,
+        CancellationToken cancellationToken)
+    {
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories = null;
+        ReportSignatoriesDto? configuredSignatories = null;
+        string? issuingOfficerTitle = null;
+
+        var tenantId = receipt?.TenantId is { } rTid && rTid != Guid.Empty
+            ? rTid
+            : (app?.TenantId ?? Guid.Empty);
+        var regionId = app?.RegionId;
+
+        try
+        {
+            if (tenantId != Guid.Empty || (regionId.HasValue && regionId.Value != Guid.Empty))
+            {
+                regionalSignatories = await appRepository.GetRegionalSignatoriesAsync(
+                    tenantId != Guid.Empty ? tenantId : null,
+                    regionId,
+                    cancellationToken);
+            }
+        }
+        catch
+        {
+            // Keep resilient if optional regional signatory lookup fails
+        }
+
+        try
+        {
+            var services = httpContext?.RequestServices;
+            if (services != null)
+            {
+                if (tenantId != Guid.Empty)
+                {
+                    var configService = services.GetService<IRegionalConfigurationService>();
+                    if (configService != null)
+                    {
+                        var config = await configService.GetConfigurationAsync(tenantId, cancellationToken);
+                        configuredSignatories = config?.ReportSignatories;
+                    }
+                }
+
+                var issuerUserId = receipt?.IssuedByUserId;
+                if (issuerUserId.HasValue && issuerUserId.Value != Guid.Empty)
+                {
+                    var memberRepo = services.GetService<ITenantMemberRepository>();
+                    if (memberRepo != null)
+                    {
+                        var memberships = await memberRepo.GetMembersByUserAsync(issuerUserId.Value, cancellationToken);
+                        var activeMember = memberships
+                            .Where(m => !m.IsDeleted && !m.IsVacant)
+                            .OrderByDescending(m => tenantId != Guid.Empty && m.TenantId == tenantId)
+                            .FirstOrDefault();
+                        if (activeMember != null)
+                        {
+                            issuingOfficerTitle = !string.IsNullOrWhiteSpace(activeMember.Designation)
+                                ? activeMember.Designation.Trim()
+                                : (!string.IsNullOrWhiteSpace(activeMember.Position)
+                                    ? activeMember.Position.Trim()
+                                    : (!string.IsNullOrWhiteSpace(activeMember.JobTitle)
+                                        ? activeMember.JobTitle.Trim()
+                                        : null));
+                        }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Keep resilient if optional signatory enrichment fails
+        }
+
+        return (regionalSignatories, configuredSignatories, issuingOfficerTitle);
     }
 
     private static string SanitizePdfFileName(string rawName) =>
@@ -494,12 +641,27 @@ public static class ReceiptEndpoints
         return Results.Ok(result);
     }
 
+    public record SetAgencyBankAccountStatusRequest(bool IsActive);
+
     [HasPermission(Permissions.BankAccountsManage)]
     public static async Task<IResult> CreateAgencyBankAccount(
         [FromBody] CreateAgencyBankAccountCommand command,
-        IMediator mediator)
+        IValidator<CreateAgencyBankAccountCommand> validator,
+        IMediator mediator,
+        ITenantContextService? tenantContextService = null)
     {
-        var result = await mediator.Send(command);
+        var resolvedTenantId = command.TenantId != Guid.Empty
+            ? command.TenantId
+            : ParseTenantId(null, tenantContextService);
+        var resolvedCommand = command with { TenantId = resolvedTenantId };
+
+        var validation = await validator.ValidateAsync(resolvedCommand);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(resolvedCommand);
         if (!result.Succeeded) return Results.BadRequest(result);
         return Results.Ok(result);
     }
@@ -508,14 +670,73 @@ public static class ReceiptEndpoints
     public static async Task<IResult> UpdateAgencyBankAccount(
         Guid id,
         [FromBody] UpdateAgencyBankAccountCommand command,
+        IValidator<UpdateAgencyBankAccountCommand> validator,
         IMediator mediator)
     {
-        if (id != command.Id)
+        var resolvedCommand = id != command.Id ? command with { Id = id } : command;
+
+        var validation = await validator.ValidateAsync(resolvedCommand);
+        if (!validation.IsValid)
         {
-            command = command with { Id = id };
+            return Results.ValidationProblem(validation.ToDictionary());
         }
-        var result = await mediator.Send(command);
+
+        var result = await mediator.Send(resolvedCommand);
         if (!result.Succeeded) return Results.BadRequest(result);
+        return Results.Ok(result);
+    }
+
+    [HasPermission(Permissions.BankAccountsManage)]
+    public static async Task<IResult> SetAgencyBankAccountStatus(
+        Guid id,
+        [FromBody] SetAgencyBankAccountStatusRequest request,
+        IValidator<SetAgencyBankAccountStatusCommand> validator,
+        IMediator mediator,
+        ITenantContextService? tenantContextService = null)
+    {
+        var resolvedTenantId = ParseTenantId(null, tenantContextService);
+        var command = new SetAgencyBankAccountStatusCommand(id, resolvedTenantId, request.IsActive);
+
+        var validation = await validator.ValidateAsync(command);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(command);
+        if (!result.Succeeded)
+        {
+            if (result.ErrorCode == ApiErrorCode.NotFound) return Results.NotFound(result);
+            if (result.ErrorCode == ApiErrorCode.Forbidden) return Results.Json(result, statusCode: StatusCodes.Status403Forbidden);
+            return Results.BadRequest(result);
+        }
+        return Results.Ok(result);
+    }
+
+    [HasPermission(Permissions.BankAccountsManage)]
+    public static async Task<IResult> DeleteAgencyBankAccount(
+        Guid id,
+        IValidator<DeleteAgencyBankAccountCommand> validator,
+        IMediator mediator,
+        ITenantContextService? tenantContextService = null)
+    {
+        var resolvedTenantId = ParseTenantId(null, tenantContextService);
+        var command = new DeleteAgencyBankAccountCommand(id, resolvedTenantId);
+
+        var validation = await validator.ValidateAsync(command);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(command);
+        if (!result.Succeeded)
+        {
+            if (result.ErrorCode == ApiErrorCode.NotFound) return Results.NotFound(result);
+            if (result.ErrorCode == ApiErrorCode.Conflict) return Results.Conflict(result);
+            if (result.ErrorCode == ApiErrorCode.Forbidden) return Results.Json(result, statusCode: StatusCodes.Status403Forbidden);
+            return Results.BadRequest(result);
+        }
         return Results.Ok(result);
     }
 
@@ -548,9 +769,45 @@ public static class ReceiptEndpoints
     [HasPermission(Permissions.ReceiptsDeposit)]
     public static async Task<IResult> CreateBankDeposit(
         [FromBody] CreateBankDepositCommand command,
-        IMediator mediator)
+        IValidator<CreateBankDepositCommand> validator,
+        IMediator mediator,
+        ITenantContextService? tenantContextService = null)
     {
-        var result = await mediator.Send(command);
+        var resolvedTenantId = command.TenantId != Guid.Empty
+            ? command.TenantId
+            : ParseTenantId(null, tenantContextService);
+        var resolvedCommand = command with { TenantId = resolvedTenantId };
+
+        var validation = await validator.ValidateAsync(resolvedCommand);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(resolvedCommand);
+        if (!result.Succeeded) return Results.BadRequest(result);
+        return Results.Ok(result);
+    }
+
+    [HasPermission(Permissions.ReceiptsDeposit)]
+    public static async Task<IResult> CreateSeparatedBankDeposit(
+        [FromBody] CreateSeparatedBankDepositCommand command,
+        IValidator<CreateSeparatedBankDepositCommand> validator,
+        IMediator mediator,
+        ITenantContextService? tenantContextService = null)
+    {
+        var resolvedTenantId = command.TenantId != Guid.Empty
+            ? command.TenantId
+            : ParseTenantId(null, tenantContextService);
+        var resolvedCommand = command with { TenantId = resolvedTenantId };
+
+        var validation = await validator.ValidateAsync(resolvedCommand);
+        if (!validation.IsValid)
+        {
+            return Results.ValidationProblem(validation.ToDictionary());
+        }
+
+        var result = await mediator.Send(resolvedCommand);
         if (!result.Succeeded) return Results.BadRequest(result);
         return Results.Ok(result);
     }

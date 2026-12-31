@@ -340,10 +340,14 @@ describe('SOA and OP Report Generator', () => {
         ...mockApplication,
         intent: 'AssessmentOnly',
         isAssessmentOnly: true,
+        soaNumber: '61-2026-12-0001',
       };
       const html = generateSoaPrintableHtml(assessmentApp);
       expect(html).toContain('[✓]</strong> For Assessment Only');
       expect(html).toContain('[ ]</strong> Official Application');
+      expect(html).not.toContain('61-2026-12-0001');
+      expect(html).not.toContain(`SOA-${mockApplication.referenceNumber}`);
+      expect(html).toContain('<span class="meta-val"></span>');
     });
 
     it('should check Ren, Mod, and Dup simultaneously on combined applications', () => {

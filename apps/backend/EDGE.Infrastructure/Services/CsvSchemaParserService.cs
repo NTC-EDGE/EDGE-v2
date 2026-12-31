@@ -147,6 +147,38 @@ public class CsvSchemaParserService : ICsvSchemaParserService
                         continue;
                     }
 
+                    // Expand Bulk Spreadsheet sub-columns into compact spreadsheet envelope
+                    if (TabularFieldPayloadHelper.IsSpreadsheetFieldType(f.FieldType))
+                    {
+                        var colsDef = TabularFieldPayloadHelper.ExtractColumnDefinitionsFromValidationRules(f.ValidationRules);
+                        if (colsDef.Count > 0)
+                        {
+                            var cellValues = colsDef.Select(c => GetValue(rowData, c.Label, c.Key)).ToList();
+                            if (cellValues.Any(v => !string.IsNullOrWhiteSpace(v)))
+                            {
+                                var envelope = new
+                                {
+                                    __format = "spreadsheet",
+                                    version = 1,
+                                    columns = colsDef.Select(c => new { key = c.Key, label = c.Label }).ToList(),
+                                    rows = new List<List<string>> { cellValues }
+                                };
+                                formFieldValues.Add(new FormFieldValueSubmissionDto
+                                {
+                                    FieldId = f.Id,
+                                    FieldLabel = f.Label,
+                                    Value = System.Text.Json.JsonSerializer.Serialize(envelope)
+                                });
+                            }
+                            else if (sf.IsRequired)
+                            {
+                                isValid = false;
+                                remarks.Add($"Required field '{f.Label}' is missing.");
+                            }
+                            continue;
+                        }
+                    }
+
                     // Extract value from rowData matching Label or Aliases
                     var val = GetValue(rowData, f.Label, MapHeaderAlias(f.Label));
                     

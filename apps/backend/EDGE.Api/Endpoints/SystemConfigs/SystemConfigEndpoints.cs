@@ -14,6 +14,7 @@ using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Authorization;
 using EDGE.Infrastructure.Authorization;
 using EDGE.Application.SystemConfigs.Commands.ResetReportLogo;
+using EDGE.Application.SystemConfigs.Commands.SendTestEmail;
 using EDGE.Application.SystemConfigs.Commands.UpdateSystemConfig;
 using EDGE.Application.SystemConfigs.Commands.UploadReportLogo;
 using EDGE.Application.SystemConfigs.Queries.GetSystemConfigs;
@@ -69,6 +70,8 @@ public static class SystemConfigEndpoints
 
         configs.MapPost("/report-logos/{slot}", UploadReportLogo)
             .DisableAntiforgery()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.FileUpload)
+            .Accepts<IFormFile>("multipart/form-data")
             .WithName("UploadReportLogo")
             .WithSummary("Upload custom report logo")
             .WithDescription("Uploads and activates a custom PNG, JPEG, or WebP seal image for a report logo slot.")
@@ -82,6 +85,15 @@ public static class SystemConfigEndpoints
             .WithSummary("Reset report logo to built-in default")
             .WithDescription("Removes the custom uploaded image for a report logo slot and restores the built-in default seal.")
             .Produces<ReportLogoMetadataDto>(StatusCodes.Status200OK)
+            .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status401Unauthorized)
+            .Produces(StatusCodes.Status403Forbidden);
+
+        configs.MapPost("/email/test", SendTestEmail)
+            .WithName("SendTestEmail")
+            .WithSummary("Send SMTP test email")
+            .WithDescription("Tests outbound SMTP configuration by dispatching a diagnostic test email and returning connection details.")
+            .Produces<EmailDispatchResult>(StatusCodes.Status200OK)
             .Produces<HttpValidationProblemDetails>(StatusCodes.Status400BadRequest)
             .Produces(StatusCodes.Status401Unauthorized)
             .Produces(StatusCodes.Status403Forbidden);
@@ -128,6 +140,23 @@ public static class SystemConfigEndpoints
     }
 
     [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> SendTestEmail(
+        SendTestEmailCommand command,
+        IValidator<SendTestEmailCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command, cancellationToken);
+        return Results.Ok(result);
+    }
+
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> GetReportLogosConfiguration(
         IReportLogoProvider logoProvider,
         CancellationToken cancellationToken)
@@ -138,7 +167,7 @@ public static class SystemConfigEndpoints
 
     [AllowAnonymous]
     public static async Task<IResult> GetReportLogoImage(
-        string slot,
+        [FromRoute] string slot,
         HttpContext httpContext,
         IReportLogoProvider logoProvider,
         CancellationToken cancellationToken)
@@ -174,8 +203,8 @@ public static class SystemConfigEndpoints
 
     [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> UploadReportLogo(
-        string slot,
-        IFormFile? file,
+        [FromRoute] string slot,
+        [FromForm] IFormFile? file,
         IValidator<UploadReportLogoCommand> validator,
         IMediator mediator,
         CancellationToken cancellationToken)
@@ -232,7 +261,7 @@ public static class SystemConfigEndpoints
 
     [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> ResetReportLogo(
-        string slot,
+        [FromRoute] string slot,
         IValidator<ResetReportLogoCommand> validator,
         IMediator mediator,
         CancellationToken cancellationToken)

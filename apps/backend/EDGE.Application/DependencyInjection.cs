@@ -33,6 +33,7 @@ public static class DependencyInjection
         services.AddSingleton<EDGE.Application.Fees.Calculations.IFeeCalculationStrategy, EDGE.Application.Fees.Calculations.Strategies.DefaultFeeCalculationStrategy>();
         services.AddSingleton<EDGE.Application.Fees.Calculations.IFeeCalculationEngine, EDGE.Application.Fees.Calculations.FeeCalculationEngine>();
         services.AddScoped<EDGE.Application.Fees.Calculations.IApplicationFeeComputationService, EDGE.Application.Fees.Calculations.ApplicationFeeComputationService>();
+        services.AddScoped<EDGE.Application.Fees.ComputationRules.IComputationRuleFormSyncService, EDGE.Application.Fees.ComputationRules.ComputationRuleFormSyncService>();
 
         return services;
     }

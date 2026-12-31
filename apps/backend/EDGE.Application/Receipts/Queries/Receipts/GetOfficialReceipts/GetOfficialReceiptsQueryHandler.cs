@@ -104,7 +104,8 @@ public class GetOfficialReceiptsQueryHandler : IRequestHandler<GetOfficialReceip
             r.CancelledByUser != null ? $"{r.CancelledByUser.FirstName} {r.CancelledByUser.LastName}".Trim() : null,
             r.CancellationReason,
             r.Remarks,
-            r.LineItems.Select(l => new OfficialReceiptLineItemDto(l.Id, l.FeeCode, l.Description, l.Amount)).ToList()
+            r.LineItems.Select(l => new OfficialReceiptLineItemDto(l.Id, l.FeeCode, l.Description, l.Amount)).ToList(),
+            r.DstDepositId
         )).ToList();
 
         return ApiResponse<List<OfficialReceiptDto>>.Success(dtos);

@@ -82,7 +82,7 @@ public class AdminCreateUserCommandValidatorTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("   ")]
-    public void Validate_ShouldFail_WhenManualProvisioningHasNoPassword(string? password)
+    public void Validate_ShouldPass_WhenManualProvisioningLeavesPasswordBlankForAutoGeneration(string? password)
     {
         var command = new AdminCreateUserCommand(
             Email: "test@example.com",
@@ -95,8 +95,7 @@ public class AdminCreateUserCommandValidatorTests
 
         var result = _validator.Validate(command);
 
-        result.IsValid.Should().BeFalse();
-        result.Errors.Should().Contain(e => e.PropertyName == "Password");
+        result.IsValid.Should().BeTrue();
     }
 
     [Fact]

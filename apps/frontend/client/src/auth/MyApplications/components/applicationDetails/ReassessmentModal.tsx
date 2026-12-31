@@ -12,6 +12,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Icon, COLORS, TYPOGRAPHY } from '@edge/ui';
+import { parseApiError } from '@edge/api';
 
 interface ReassessmentModalProps {
   visible: boolean;
@@ -42,11 +43,8 @@ export function ReassessmentModal({
       setRemarks('');
       onClose();
     } catch (err: unknown) {
-      const message =
-        err instanceof Error && err.message.length > 0
-          ? err.message
-          : 'Failed to submit re-assessment request.';
-      setError(message);
+      console.error('[ReassessmentModal] Submission error:', err);
+      setError(parseApiError(err, 'Failed to submit re-assessment request.'));
     }
   };
 

@@ -90,6 +90,13 @@ public class FormSectionDto
                     legacyMeta["sectionVariantTitles"] = JsonNode.Parse(secTitles.GetRawText());
                 }
 
+                if (doc.RootElement.TryGetProperty("sectionRepeatConfig", out var secRepeat) &&
+                    secRepeat.ValueKind == JsonValueKind.Object)
+                {
+                    legacyMeta ??= new JsonObject();
+                    legacyMeta["repeatConfig"] = JsonNode.Parse(secRepeat.GetRawText());
+                }
+
                 if (legacyMeta != null) break;
             }
             catch

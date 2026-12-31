@@ -22,4 +22,18 @@ public record IssuedDocumentDto
     public string? QrVerificationCode { get; init; }
     public string? DocumentFileUrl { get; init; }
     public string? Remarks { get; init; }
+    public string ApprovalStage { get; init; } = "Released";
+    public Guid? PreparedByUserId { get; init; }
+    public string? PreparedByStaffName { get; init; }
+    public DateTime? PreparedAt { get; init; }
+    public Guid? EndorsedToUserId { get; init; }
+    public string? EndorsedToName { get; init; }
+    public string? EndorsedToRole { get; init; }
+    public Guid? ChiefApprovedByUserId { get; init; }
+    public string? ChiefApprovedByName { get; init; }
+    public DateTime? ChiefApprovedAt { get; init; }
+    public Guid? RdApprovedByUserId { get; init; }
+    public string? RdApprovedByName { get; init; }
+    public DateTime? RdApprovedAt { get; init; }
+    public string? IssuanceReturnRemarks { get; init; }
 }

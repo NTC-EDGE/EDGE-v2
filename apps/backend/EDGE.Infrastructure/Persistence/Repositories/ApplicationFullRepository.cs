@@ -168,7 +168,13 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 .ThenInclude(aa => aa.Applicant)
                     .ThenInclude(app => app!.SecondaryServiceVariant)
             .Include(a => a.FormSubmissions)
-                .ThenInclude(fs => fs.FieldValues)
+                .ThenInclude(fs => fs.FieldValues.Where(fv =>
+                    fv.Field != null &&
+                    fv.Field.FieldType != "spreadsheet" &&
+                    fv.Field.FieldType != "repeater" &&
+                    (fv.Field.Label.ToLower().Contains("element") ||
+                     fv.Field.Label.ToLower().Contains("class option") ||
+                     fv.Field.Label.ToLower().Contains("type of certificate"))))
                     .ThenInclude(fv => fv.Field)
             .Where(a => a.UserId.HasValue && userIds.Contains(a.UserId.Value) && a.Status == ApplicationStatus.Draft)
             .OrderByDescending(a => a.LastModifiedAt ?? a.CreatedAt)
@@ -524,9 +530,23 @@ public class ApplicationFullRepository : IApplicationFullRepository
             })
             .ToListAsync(cancellationToken);
 
+        var referencedElemGuids527 = EDGE.Application.Applications.Common.ElementDisplayResolver.ExtractReferencedGuids(
+            results.Select(r => r.Element).Concat(results.SelectMany(r => r.Applicants.Select(a => a.Element))));
+        var summaryVariantElements = referencedElemGuids527.Count > 0
+            ? await _context.Set<ServiceVariantElement>()
+                .AsNoTracking()
+                .Where(e => referencedElemGuids527.Contains(e.Id))
+                .ToListAsync(cancellationToken)
+            : new List<ServiceVariantElement>();
+
         foreach (var item in results)
         {
-            item.Element ??= item.Applicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Element))?.Element;
+            foreach (var applicant in item.Applicants)
+            {
+                applicant.Element = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(applicant.Element, summaryVariantElements);
+            }
+            item.Element = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(item.Element, summaryVariantElements)
+                ?? item.Applicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Element))?.Element;
             PopulateSummaryOfficers(item);
         }
 
@@ -550,9 +570,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
         string? role = null,
         CancellationToken cancellationToken = default)
     {
+        var isArchivedTab = string.Equals(queueTab?.Trim(), "archived", StringComparison.OrdinalIgnoreCase);
+
         var baseQuery = _context.Applications
             .AsNoTracking()
-            .Where(a => a.Status != ApplicationStatus.Draft && !a.IsArchived);
+            .Where(a => a.Status != ApplicationStatus.Draft && (isArchivedTab || !a.IsArchived));
 
         if (tenantId.HasValue && tenantId.Value != Guid.Empty)
         {
@@ -658,7 +680,9 @@ public class ApplicationFullRepository : IApplicationFullRepository
             if (grp.Status == ApplicationStatus.Evaluating ||
                 grp.Status == ApplicationStatus.Submitted ||
                 grp.Status == ApplicationStatus.ForAccountant ||
-                grp.Status == ApplicationStatus.PendingPayment)
+                grp.Status == ApplicationStatus.PendingPayment ||
+                ((userId.HasValue || !string.IsNullOrWhiteSpace(userEmail)) &&
+                 (grp.Status == ApplicationStatus.ReturnedForEvaluation || grp.Status == ApplicationStatus.ReturnedForOp)))
             {
                 evaluatingCount += grp.Count;
             }
@@ -670,7 +694,9 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 completedCount += grp.Count;
             }
-            else if (grp.Status == ApplicationStatus.Returned)
+            else if (grp.Status == ApplicationStatus.Returned ||
+                     (!(userId.HasValue || !string.IsNullOrWhiteSpace(userEmail)) &&
+                      (grp.Status == ApplicationStatus.ReturnedForEvaluation || grp.Status == ApplicationStatus.ReturnedForOp)))
             {
                 returnedCount += grp.Count;
             }
@@ -768,7 +794,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
         {
             var tab = queueTab.Trim().ToLowerInvariant();
 
-            if (tab == "issuance")
+            if (tab == "archived")
+            {
+                filteredQuery = filteredQuery.Where(a => a.IsArchived || a.Status == ApplicationStatus.Returned);
+            }
+            else if (tab == "issuance")
             {
                 filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForIssuance);
             }
@@ -777,25 +807,25 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 if (tab == "pending")
                 {
                     filteredQuery = filteredQuery.Where(a =>
-                        (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned)) ||
-                        (multiAcc && a.Status == ApplicationStatus.ForAccountant) ||
+                        (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation)) ||
+                        (multiAcc && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp)) ||
                         (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
                     );
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
                         !(
-                            (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned)) ||
-                            (multiAcc && a.Status == ApplicationStatus.ForAccountant) ||
+                            (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation)) ||
+                            (multiAcc && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp)) ||
                             (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
                         ) && (
                             a.Status == ApplicationStatus.ForIssuance ||
                             a.Status == ApplicationStatus.Approved ||
                             a.Status == ApplicationStatus.Completed ||
-                            (multiEval && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.PendingPayment)) ||
-                            (multiAcc && (a.StatementsOfAccount.Any() || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.Returned)) ||
-                            (multiCash && (a.OrdersOfPayment.Any(op => op.Status == OpStatus.Paid || op.Status == OpStatus.Returned) || a.Status == ApplicationStatus.Returned))
+                            (multiEval && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp || a.Status == ApplicationStatus.PendingPayment)) ||
+                            (multiAcc && (a.StatementsOfAccount.Any() || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.ReturnedForEvaluation)) ||
+                            (multiCash && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Paid || op.Status == OpStatus.Returned))
                         )
                     );
                 }
@@ -804,12 +834,13 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant);
+                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
-                        a.Status != ApplicationStatus.ForAccountant && (
+                        a.Status != ApplicationStatus.ForAccountant &&
+                        a.Status != ApplicationStatus.ReturnedForOp && (
                             a.StatementsOfAccount.Any() ||
                             a.Histories.Any(h => h.StaffRole == "Accountant" || (h.Action != null && h.Action.Contains("Accountant")) || (h.Remarks != null && h.Remarks.Contains("Accountant"))) ||
                             (a.Remarks != null && a.Remarks.Contains("Accountant")) ||
@@ -817,7 +848,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                             a.Status == ApplicationStatus.ForIssuance ||
                             a.Status == ApplicationStatus.Approved ||
                             a.Status == ApplicationStatus.Completed ||
-                            a.Status == ApplicationStatus.Returned
+                            a.Status == ApplicationStatus.ReturnedForEvaluation
                         )
                     );
                 }
@@ -828,7 +859,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing));
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
                         a.Status != ApplicationStatus.PendingPayment && (
@@ -837,8 +868,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                             (a.Remarks != null && a.Remarks.Contains("Cashier")) ||
                             a.Status == ApplicationStatus.ForIssuance ||
                             a.Status == ApplicationStatus.Completed ||
-                            a.Status == ApplicationStatus.Approved ||
-                            a.Status == ApplicationStatus.Returned
+                            a.Status == ApplicationStatus.Approved
                         )
                     );
                 }
@@ -847,11 +877,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned);
+                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
-                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.ForIssuance || a.Status == ApplicationStatus.Approved || a.Status == ApplicationStatus.Completed);
+                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.ForIssuance || a.Status == ApplicationStatus.Approved || a.Status == ApplicationStatus.Completed);
                 }
             }
             else if (ApplicationStatusHelper.IsSupervisorOrDirectorRole(role))
@@ -860,7 +890,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForIssuance || a.Status == ApplicationStatus.Approved);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Completed);
                 }
@@ -869,10 +899,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned) &&
+                    filteredQuery = filteredQuery.Where(a => (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation) &&
                         (a.Remarks != null && (a.Remarks.Contains("Legal") || a.Remarks.Contains("Complaint") || a.Remarks.Contains("Request"))));
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Completed || a.Status == ApplicationStatus.Approved);
                 }
@@ -881,9 +911,15 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned || a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.PendingPayment);
+                    filteredQuery = filteredQuery.Where(a =>
+                        a.Status == ApplicationStatus.Submitted ||
+                        a.Status == ApplicationStatus.Evaluating ||
+                        a.Status == ApplicationStatus.ReturnedForEvaluation ||
+                        a.Status == ApplicationStatus.ForAccountant ||
+                        a.Status == ApplicationStatus.ReturnedForOp ||
+                        a.Status == ApplicationStatus.PendingPayment);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Approved || a.Status == ApplicationStatus.Completed);
                 }
@@ -895,7 +931,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
             var s = scope.Trim().ToLowerInvariant();
             if (s == "queue")
             {
-                filteredQuery = filteredQuery.Where(a => a.Status != ApplicationStatus.Draft && !a.IsArchived);
+                filteredQuery = filteredQuery.Where(a => a.Status != ApplicationStatus.Draft && (isArchivedTab || !a.IsArchived));
             }
             else if (s == "office")
             {
@@ -1158,7 +1194,21 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 IssuedByStaffName = d.IssuedByStaffName,
                 IsAlternateIssuer = d.IsAlternateIssuer,
                 OfficialReceiptNumber = d.OfficialReceiptNumber,
-                Remarks = d.Remarks
+                Remarks = d.Remarks,
+                ApprovalStage = d.ApprovalStage.ToString(),
+                PreparedByUserId = d.PreparedByUserId,
+                PreparedByStaffName = d.PreparedByStaffName,
+                PreparedAt = d.PreparedAt,
+                EndorsedToUserId = d.EndorsedToUserId,
+                EndorsedToName = d.EndorsedToName,
+                EndorsedToRole = d.EndorsedToRole,
+                ChiefApprovedByUserId = d.ChiefApprovedByUserId,
+                ChiefApprovedByName = d.ChiefApprovedByName,
+                ChiefApprovedAt = d.ChiefApprovedAt,
+                RdApprovedByUserId = d.RdApprovedByUserId,
+                RdApprovedByName = d.RdApprovedByName,
+                RdApprovedAt = d.RdApprovedAt,
+                IssuanceReturnRemarks = d.IssuanceReturnRemarks
             })
             .ToListAsync(cancellationToken);
 
@@ -1235,12 +1285,22 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 ? (decimal?)activeSoas.Sum(s => s.TotalAmount)
                 : appSoas.OrderByDescending(s => s.CreatedAt).Select(s => (decimal?)s.TotalAmount).FirstOrDefault();
 
+            var referencedPagedGuids = EDGE.Application.Applications.Common.ElementDisplayResolver.ExtractReferencedGuids(
+                appApplicants.Select(aa => aa.SubmissionId.HasValue && elementBySubmissionId.TryGetValue(aa.SubmissionId.Value, out var se) ? se : null)
+                    .Append(elementByAppId.TryGetValue(app.Id, out var ae) ? ae : null));
+            var pagedVariantElements = referencedPagedGuids.Count > 0
+                ? await _context.Set<ServiceVariantElement>()
+                    .AsNoTracking()
+                    .Where(e => referencedPagedGuids.Contains(e.Id))
+                    .ToListAsync(cancellationToken)
+                : null;
+
             var mappedApplicants = appApplicants.Select(aa =>
             {
                 string? appElem = null;
                 if (aa.SubmissionId.HasValue && elementBySubmissionId.TryGetValue(aa.SubmissionId.Value, out var subElem))
                 {
-                    appElem = subElem;
+                    appElem = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(subElem, pagedVariantElements);
                 }
 
                 string applicantStatus = aa.ApplicantStatus.HasValue
@@ -1272,8 +1332,9 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 };
             }).ToList();
 
-            elementByAppId.TryGetValue(app.Id, out var resolvedAppElement);
-            resolvedAppElement ??= mappedApplicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Element))?.Element;
+            elementByAppId.TryGetValue(app.Id, out var rawResolvedAppElement);
+            var resolvedAppElement = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(rawResolvedAppElement, pagedVariantElements)
+                ?? mappedApplicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.Element))?.Element;
 
             var dto = new EDGE.Application.Applications.Dtos.ApplicationSummaryDto
             {
@@ -1311,6 +1372,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 HasActiveRenewal = appRenewals.Count > 0,
                 ActiveRenewalApplicationId = firstRenewal?.Id,
                 ActiveRenewalReferenceNumber = firstRenewal?.ReferenceNumber,
+                IssuanceApprovalStage = appIssuedDocs.FirstOrDefault()?.ApprovalStage,
+                IssuanceEndorsedToUserId = appIssuedDocs.FirstOrDefault()?.EndorsedToUserId,
+                IssuanceEndorsedToName = appIssuedDocs.FirstOrDefault()?.EndorsedToName,
+                IssuanceEndorsedToRole = appIssuedDocs.FirstOrDefault()?.EndorsedToRole,
                 IssuedDocumentDetails = appIssuedDocs,
                 OfficialReceiptNumber = appOps.Any(o => o.Status == Domain.Enums.OpStatus.Billed || o.Status == Domain.Enums.OpStatus.Processing)
                     ? null
@@ -1388,7 +1453,8 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 hasOp: appOps.Count > 0,
                 remarks: dto.Remarks,
                 hasAccountantHistory: hasAccountantHistory,
-                hasCashierHistory: hasCashierHistory);
+                hasCashierHistory: hasCashierHistory,
+                isArchived: app.IsArchived);
 
             items.Add(dto);
         }
@@ -1420,9 +1486,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
         string? role = null,
         CancellationToken cancellationToken = default)
     {
+        var isArchivedTab = string.Equals(queueTab?.Trim(), "archived", StringComparison.OrdinalIgnoreCase);
+
         var baseQuery = _context.Applications
             .AsNoTracking()
-            .Where(a => a.Status != ApplicationStatus.Draft && !a.IsArchived);
+            .Where(a => a.Status != ApplicationStatus.Draft && (isArchivedTab || !a.IsArchived));
 
         if (tenantId.HasValue && tenantId.Value != Guid.Empty)
         {
@@ -1496,7 +1564,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
         {
             var tab = queueTab.Trim().ToLowerInvariant();
 
-            if (tab == "issuance")
+            if (tab == "archived")
+            {
+                filteredQuery = filteredQuery.Where(a => a.IsArchived || a.Status == ApplicationStatus.Returned);
+            }
+            else if (tab == "issuance")
             {
                 filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForIssuance);
             }
@@ -1505,25 +1577,25 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 if (tab == "pending")
                 {
                     filteredQuery = filteredQuery.Where(a =>
-                        (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned)) ||
-                        (multiAcc && a.Status == ApplicationStatus.ForAccountant) ||
+                        (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation)) ||
+                        (multiAcc && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp)) ||
                         (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
                     );
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
                         !(
-                            (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned)) ||
-                            (multiAcc && a.Status == ApplicationStatus.ForAccountant) ||
+                            (multiEval && (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation)) ||
+                            (multiAcc && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp)) ||
                             (multiCash && a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing))
                         ) && (
                             a.Status == ApplicationStatus.ForIssuance ||
                             a.Status == ApplicationStatus.Approved ||
                             a.Status == ApplicationStatus.Completed ||
-                            (multiEval && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.PendingPayment)) ||
-                            (multiAcc && (a.StatementsOfAccount.Any() || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.Returned)) ||
-                            (multiCash && (a.OrdersOfPayment.Any(op => op.Status == OpStatus.Paid || op.Status == OpStatus.Returned) || a.Status == ApplicationStatus.Returned))
+                            (multiEval && (a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp || a.Status == ApplicationStatus.PendingPayment)) ||
+                            (multiAcc && (a.StatementsOfAccount.Any() || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.ReturnedForEvaluation)) ||
+                            (multiCash && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Paid || op.Status == OpStatus.Returned))
                         )
                     );
                 }
@@ -1532,12 +1604,13 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant);
+                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
-                        a.Status != ApplicationStatus.ForAccountant && (
+                        a.Status != ApplicationStatus.ForAccountant &&
+                        a.Status != ApplicationStatus.ReturnedForOp && (
                             a.StatementsOfAccount.Any() ||
                             a.Histories.Any(h => h.StaffRole == "Accountant" || (h.Action != null && h.Action.Contains("Accountant")) || (h.Remarks != null && h.Remarks.Contains("Accountant"))) ||
                             (a.Remarks != null && a.Remarks.Contains("Accountant")) ||
@@ -1545,7 +1618,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                             a.Status == ApplicationStatus.ForIssuance ||
                             a.Status == ApplicationStatus.Approved ||
                             a.Status == ApplicationStatus.Completed ||
-                            a.Status == ApplicationStatus.Returned
+                            a.Status == ApplicationStatus.ReturnedForEvaluation
                         )
                     );
                 }
@@ -1556,7 +1629,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.PendingPayment && a.OrdersOfPayment.Any(op => op.Status == OpStatus.Billed || op.Status == OpStatus.Processing));
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a =>
                         a.Status != ApplicationStatus.PendingPayment && (
@@ -1565,8 +1638,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                             (a.Remarks != null && a.Remarks.Contains("Cashier")) ||
                             a.Status == ApplicationStatus.ForIssuance ||
                             a.Status == ApplicationStatus.Completed ||
-                            a.Status == ApplicationStatus.Approved ||
-                            a.Status == ApplicationStatus.Returned
+                            a.Status == ApplicationStatus.Approved
                         )
                     );
                 }
@@ -1575,11 +1647,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned);
+                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
-                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.ForIssuance || a.Status == ApplicationStatus.Approved || a.Status == ApplicationStatus.Completed);
+                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.ReturnedForOp || a.Status == ApplicationStatus.PendingPayment || a.Status == ApplicationStatus.ForIssuance || a.Status == ApplicationStatus.Approved || a.Status == ApplicationStatus.Completed);
                 }
             }
             else if (ApplicationStatusHelper.IsSupervisorOrDirectorRole(role))
@@ -1588,7 +1660,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.ForIssuance || a.Status == ApplicationStatus.Approved);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Completed);
                 }
@@ -1597,10 +1669,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned) &&
+                    filteredQuery = filteredQuery.Where(a => (a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.ReturnedForEvaluation) &&
                         (a.Remarks != null && (a.Remarks.Contains("Legal") || a.Remarks.Contains("Complaint") || a.Remarks.Contains("Request"))));
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Completed || a.Status == ApplicationStatus.Approved);
                 }
@@ -1609,9 +1681,15 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 if (tab == "pending")
                 {
-                    filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Submitted || a.Status == ApplicationStatus.Evaluating || a.Status == ApplicationStatus.Returned || a.Status == ApplicationStatus.ForAccountant || a.Status == ApplicationStatus.PendingPayment);
+                    filteredQuery = filteredQuery.Where(a =>
+                        a.Status == ApplicationStatus.Submitted ||
+                        a.Status == ApplicationStatus.Evaluating ||
+                        a.Status == ApplicationStatus.ReturnedForEvaluation ||
+                        a.Status == ApplicationStatus.ForAccountant ||
+                        a.Status == ApplicationStatus.ReturnedForOp ||
+                        a.Status == ApplicationStatus.PendingPayment);
                 }
-                else if (tab == "history" || tab == "archived")
+                else if (tab == "history")
                 {
                     filteredQuery = filteredQuery.Where(a => a.Status == ApplicationStatus.Approved || a.Status == ApplicationStatus.Completed);
                 }
@@ -1623,7 +1701,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
             var s = scope.Trim().ToLowerInvariant();
             if (s == "queue")
             {
-                filteredQuery = filteredQuery.Where(a => a.Status != ApplicationStatus.Draft && !a.IsArchived);
+                filteredQuery = filteredQuery.Where(a => a.Status != ApplicationStatus.Draft && (isArchivedTab || !a.IsArchived));
             }
             else if (s == "office")
             {
@@ -1672,7 +1750,20 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 UserLastName = app.User != null ? app.User.LastName : null,
                 UserCompanyName = (app.User != null && app.User.CompanyDetail != null) ? app.User.CompanyDetail.Name : null,
                 UserAccountType = app.User != null ? (Domain.Enums.ApplicantType?)app.User.AccountType : null,
-                PrimaryApplicant = app.ApplicationApplicants.Select(aa => new
+                ApplicantCount = app.ApplicationApplicants.Count,
+                AnyApplicantCompanyName = app.ApplicationApplicants
+                    .OrderBy(aa => aa.SequenceOrder)
+                    .Where(aa => aa.Applicant != null && aa.Applicant.CompanyDetail != null && !string.IsNullOrEmpty(aa.Applicant.CompanyDetail.Name))
+                    .Select(aa => aa.Applicant!.CompanyDetail!.Name)
+                    .FirstOrDefault(),
+                AnyApplicantPersonalCompanyName = app.ApplicationApplicants
+                    .OrderBy(aa => aa.SequenceOrder)
+                    .Where(aa => aa.Applicant != null && aa.Applicant.ApplicantDetail != null && aa.Applicant.ApplicantDetail.CompanyDetail != null && !string.IsNullOrEmpty(aa.Applicant.ApplicantDetail.CompanyDetail.Name))
+                    .Select(aa => aa.Applicant!.ApplicantDetail!.CompanyDetail!.Name)
+                    .FirstOrDefault(),
+                PrimaryApplicant = app.ApplicationApplicants
+                    .OrderBy(aa => aa.SequenceOrder)
+                    .Select(aa => new
                 {
                     ApplicantType = aa.Applicant != null ? (Domain.Enums.ApplicantType?)aa.Applicant.ApplicantType : null,
                     FirstName = (aa.Applicant != null && aa.Applicant.ApplicantDetail != null) ? aa.Applicant.ApplicantDetail.FirstName : null,
@@ -1716,6 +1807,16 @@ public class ApplicationFullRepository : IApplicationFullRepository
                      !h.Remarks.Contains("Forwarded") &&
                      !h.Remarks.Contains("Forward"))),
                 HasCashierHistory = app.Histories.Any(h => h.StaffRole == "Cashier" || (h.Action != null && h.Action.Contains("Cashier")) || (h.Remarks != null && h.Remarks.Contains("Cashier"))),
+                LatestIssuedDoc = app.IssuedDocumentDetails
+                    .Where(d => !d.IsDeleted)
+                    .OrderByDescending(d => d.LastModifiedAt ?? d.CreatedAt)
+                    .Select(d => new
+                    {
+                        ApprovalStage = d.ApprovalStage.ToString(),
+                        d.EndorsedToName,
+                        d.EndorsedToRole
+                    })
+                    .FirstOrDefault(),
                 RecentHistories = app.Histories
                     .OrderByDescending(h => h.Timestamp)
                     .Take(10)
@@ -1735,10 +1836,22 @@ public class ApplicationFullRepository : IApplicationFullRepository
 
         var items = rawList.Select(x =>
         {
+            var isBulkOrMulti = x.SubmissionMode == SubmissionMode.Bulk || x.ApplicantCount > 1;
+            var resolvedCompanyName = !string.IsNullOrWhiteSpace(x.UserCompanyName)
+                ? x.UserCompanyName.Trim()
+                : (!string.IsNullOrWhiteSpace(x.PrimaryApplicant?.CompanyName)
+                    ? x.PrimaryApplicant.CompanyName.Trim()
+                    : (!string.IsNullOrWhiteSpace(x.AnyApplicantCompanyName)
+                        ? x.AnyApplicantCompanyName.Trim()
+                        : (!string.IsNullOrWhiteSpace(x.AnyApplicantPersonalCompanyName)
+                            ? x.AnyApplicantPersonalCompanyName.Trim()
+                            : null)));
+
             string applicantName = "Applicant";
-            if (x.UserAccountType == Domain.Enums.ApplicantType.Company && !string.IsNullOrWhiteSpace(x.UserCompanyName))
+            if ((isBulkOrMulti || x.UserAccountType == Domain.Enums.ApplicantType.Company || x.PrimaryApplicant?.ApplicantType == Domain.Enums.ApplicantType.Company) &&
+                !string.IsNullOrWhiteSpace(resolvedCompanyName))
             {
-                applicantName = x.UserCompanyName.Trim();
+                applicantName = resolvedCompanyName;
             }
             else if (!string.IsNullOrWhiteSpace(x.PrimaryApplicant?.CompanyName))
             {
@@ -1752,17 +1865,20 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 applicantName = $"{x.UserFirstName} {x.UserLastName}".Trim();
             }
-            else if (!string.IsNullOrWhiteSpace(x.UserCompanyName))
+            else if (!string.IsNullOrWhiteSpace(resolvedCompanyName))
             {
-                applicantName = x.UserCompanyName.Trim();
+                applicantName = resolvedCompanyName;
             }
 
-            string applicantType = x.PrimaryApplicant?.ApplicantType?.ToString()
-                ?? x.UserAccountType?.ToString()
-                ?? "Individual";
+            string applicantType = !string.IsNullOrWhiteSpace(resolvedCompanyName) && isBulkOrMulti
+                ? Domain.Enums.ApplicantType.Company.ToString()
+                : (x.PrimaryApplicant?.ApplicantType?.ToString()
+                    ?? x.UserAccountType?.ToString()
+                    ?? "Individual");
 
             string serviceName = x.PrimaryApplicant?.ServiceName ?? "Application";
-            string? element = x.PrimaryApplicant?.Element ?? x.TopElement;
+            string? element = EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(x.PrimaryApplicant?.Element)
+                ?? EDGE.Application.Applications.Common.ElementDisplayResolver.Resolve(x.TopElement);
 
             var accountingHistoryEntry = x.RecentHistories
                 .Where(h => !string.IsNullOrWhiteSpace(h.StaffName) &&
@@ -1865,9 +1981,11 @@ public class ApplicationFullRepository : IApplicationFullRepository
             {
                 ApplicationStatus.Evaluating => evaluatingOfficer ?? assignedTo ?? "Unassigned",
                 ApplicationStatus.Returned => evaluatingOfficer ?? assignedTo ?? "Unassigned",
+                ApplicationStatus.ReturnedForEvaluation => evaluatingOfficer ?? assignedTo ?? "Unassigned",
                 ApplicationStatus.ForAccountant => accountingOfficer ?? assignedTo ?? "Unassigned",
+                ApplicationStatus.ReturnedForOp => accountingOfficer ?? assignedTo ?? "Unassigned",
                 ApplicationStatus.PendingPayment => cashierOfficer ?? assignedTo ?? "Unassigned",
-                ApplicationStatus.ForIssuance => issuingOfficer ?? assignedTo ?? "Unassigned",
+                ApplicationStatus.ForIssuance => (!string.IsNullOrWhiteSpace(x.LatestIssuedDoc?.EndorsedToName) ? x.LatestIssuedDoc.EndorsedToName : null) ?? issuingOfficer ?? assignedTo ?? "Unassigned",
                 ApplicationStatus.Completed or ApplicationStatus.Approved => issuingOfficer ?? evaluatingOfficer ?? assignedTo ?? "Authorized Officer",
                 _ => assignedTo ?? evaluatingOfficer ?? "Unassigned"
             };
@@ -1879,7 +1997,8 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 hasOp: x.HasOp,
                 remarks: x.Remarks,
                 hasAccountantHistory: x.HasAccountantHistory,
-                hasCashierHistory: x.HasCashierHistory);
+                hasCashierHistory: x.HasCashierHistory,
+                isArchived: x.IsArchived);
 
             return new EDGE.Application.Applications.Dtos.ApplicationActivityDto
             {
@@ -1889,6 +2008,7 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 ApplicantName = applicantName,
                 ApplicantType = applicantType,
                 SubmissionMode = x.SubmissionMode.ToString(),
+                ApplicantCount = x.ApplicantCount > 0 ? x.ApplicantCount : 1,
                 ServiceName = serviceName,
                 ServiceCategory = string.IsNullOrWhiteSpace(x.PrimaryApplicant?.ServiceCategory) ? null : x.PrimaryApplicant.ServiceCategory.Trim(),
                 ServiceVariantName = string.IsNullOrWhiteSpace(x.PrimaryApplicant?.ServiceVariantName) ? null : x.PrimaryApplicant.ServiceVariantName.Trim(),
@@ -1927,7 +2047,10 @@ public class ApplicationFullRepository : IApplicationFullRepository
                 UpdatedAt = x.UpdatedAt,
                 IsPinned = x.IsPinned,
                 IsArchived = x.IsArchived,
-                OfficialReceiptNumber = string.IsNullOrWhiteSpace(x.OfficialReceiptNumber) ? null : x.OfficialReceiptNumber.Trim()
+                OfficialReceiptNumber = string.IsNullOrWhiteSpace(x.OfficialReceiptNumber) ? null : x.OfficialReceiptNumber.Trim(),
+                IssuanceApprovalStage = x.LatestIssuedDoc?.ApprovalStage,
+                IssuanceEndorsedToName = x.LatestIssuedDoc?.EndorsedToName,
+                IssuanceEndorsedToRole = x.LatestIssuedDoc?.EndorsedToRole
             };
         }).ToList();
 
@@ -2250,6 +2373,12 @@ public class ApplicationFullRepository : IApplicationFullRepository
         {
             _context.ApplicationRequirements.Update(appRequirement);
         }
+        return Task.CompletedTask;
+    }
+
+    public Task DeleteApplicationRequirementAsync(ApplicationRequirement appRequirement, CancellationToken cancellationToken = default)
+    {
+        _context.ApplicationRequirements.Remove(appRequirement);
         return Task.CompletedTask;
     }
 
@@ -2735,6 +2864,45 @@ public class ApplicationFullRepository : IApplicationFullRepository
             dto.ExamProctorSignature = u.ESignature;
         }
 
+        // 6. Resolve NTC Commissioner (check active tenant members first, then Central Office fallback)
+        static bool IsCommissionerMember(Domain.Entities.TenantMember m)
+        {
+            static bool MatchesCommissionerText(string? text) =>
+                !string.IsNullOrWhiteSpace(text) &&
+                text.Contains("Commissioner", StringComparison.OrdinalIgnoreCase) &&
+                !text.Contains("Deputy", StringComparison.OrdinalIgnoreCase);
+
+            return (m.Role != null && (string.Equals(m.Role.Key, "commissioner", StringComparison.OrdinalIgnoreCase) ||
+                                       MatchesCommissionerText(m.Role.Name))) ||
+                   MatchesCommissionerText(m.Position) ||
+                   MatchesCommissionerText(m.Designation) ||
+                   MatchesCommissionerText(m.JobTitle);
+        }
+
+        var commissionerMember = members.FirstOrDefault(IsCommissionerMember);
+        if (commissionerMember == null && tenantId != EDGE.Domain.Constants.SeedConstants.DefaultTenantId)
+        {
+            var centralMembers = await _context.TenantMembers
+                .AsNoTracking()
+                .Include(tm => tm.Role)
+                .Include(tm => tm.User)
+                .Where(tm => !tm.IsDeleted && !tm.IsVacant && tm.UserId != null && tm.User != null && !tm.User.IsDeleted && tm.TenantId == EDGE.Domain.Constants.SeedConstants.DefaultTenantId)
+                .ToListAsync(cancellationToken);
+            commissionerMember = centralMembers.FirstOrDefault(IsCommissionerMember);
+        }
+
+        if (commissionerMember?.User != null)
+        {
+            var u = commissionerMember.User;
+            var middleInitial = !string.IsNullOrWhiteSpace(u.MiddleName) ? $" {u.MiddleName[0]}." : "";
+            var suffix = !string.IsNullOrWhiteSpace(u.Suffix) ? $" {u.Suffix}" : "";
+            dto.CommissionerName = $"{u.FirstName}{middleInitial} {u.LastName}{suffix}".Trim();
+            dto.CommissionerTitle = !string.IsNullOrWhiteSpace(commissionerMember.Designation)
+                ? commissionerMember.Designation
+                : (!string.IsNullOrWhiteSpace(commissionerMember.Position) ? commissionerMember.Position : (!string.IsNullOrWhiteSpace(commissionerMember.JobTitle) ? commissionerMember.JobTitle : null));
+            dto.CommissionerSignature = u.ESignature;
+        }
+
         return dto;
     }
 
@@ -2832,10 +3000,12 @@ public class ApplicationFullRepository : IApplicationFullRepository
             ? currentStatus switch
             {
                 ApplicationStatus.ForAccountant => item.AccountingOfficer,
+                ApplicationStatus.ReturnedForOp => item.AccountingOfficer,
                 ApplicationStatus.PendingPayment => item.CashierOfficer,
                 ApplicationStatus.ForIssuance => item.IssuingOfficer,
                 ApplicationStatus.Evaluating => item.EvaluatingOfficer,
                 ApplicationStatus.Returned => item.EvaluatingOfficer,
+                ApplicationStatus.ReturnedForEvaluation => item.EvaluatingOfficer,
                 ApplicationStatus.Completed => item.IssuingOfficer ?? item.EvaluatingOfficer,
                 ApplicationStatus.Approved => item.IssuingOfficer ?? item.EvaluatingOfficer,
                 _ => null

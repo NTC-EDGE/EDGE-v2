@@ -1,5 +1,7 @@
 using Microsoft.Extensions.Logging;
+using EDGE.Application.Common.Exceptions;
 using EDGE.Application.Common.Interfaces;
+using System.Net;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -30,7 +32,8 @@ public class ClerkUserService : IClerkUserService
 
     private sealed record ClerkApiErrorDetail([property: JsonPropertyName("message")] string Message,
                                                [property: JsonPropertyName("long_message")] string? LongMessage,
-                                               [property: JsonPropertyName("code")] string? Code);
+                                               [property: JsonPropertyName("code")] string? Code,
+                                               [property: JsonPropertyName("meta")] JsonElement? Meta = null);
 
     private sealed record ClerkApiErrorResponse([property: JsonPropertyName("errors")] List<ClerkApiErrorDetail>? Errors,
                                                 [property: JsonPropertyName("clerk_trace_id")] string? TraceId);
@@ -41,30 +44,62 @@ public class ClerkUserService : IClerkUserService
             ? payload.Username.Trim()
             : GenerateSafeFallbackUsername(payload.FirstName, payload.LastName, payload.EmailAddress);
 
-        var requestObject = new
+        HttpResponseMessage response = null!;
+        string responseBody = string.Empty;
+        const int maxUsernameRetries = 2;
+
+        for (var attempt = 0; attempt <= maxUsernameRetries; attempt++)
         {
-            email_address = new[] { payload.EmailAddress },
-            username = effectiveUsername,
-            password = payload.Password,
-            first_name = payload.FirstName,
-            last_name = payload.LastName,
-            public_metadata = payload.PublicMetadata,
-            private_metadata = payload.PrivateMetadata,
-            skip_password_checks = true
-        };
+            var requestObject = new
+            {
+                email_address = new[] { payload.EmailAddress },
+                username = effectiveUsername,
+                password = payload.Password,
+                first_name = payload.FirstName,
+                last_name = payload.LastName,
+                public_metadata = payload.PublicMetadata,
+                private_metadata = payload.PrivateMetadata,
+                skip_password_checks = true
+            };
 
-        string jsonPayload = JsonSerializer.Serialize(requestObject, RequestSerializerOptions);
-        var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+            string jsonPayload = JsonSerializer.Serialize(requestObject, RequestSerializerOptions);
+            using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
 
-        HttpResponseMessage response = await _httpClient.PostAsync("users", content);
-        string responseBody = await response.Content.ReadAsStringAsync();
+            try
+            {
+                response = await _httpClient.PostAsync("users", content);
+                responseBody = await response.Content.ReadAsStringAsync();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                _logger.LogError(ex, "Network/timeout error calling identity provider to create user {Email}.", payload.EmailAddress);
+                throw new IdentityProviderException(
+                    "Unable to reach the authentication service right now. Please try again in a moment.",
+                    $"Clerk create user transport error: {ex.Message}",
+                    "provider_unreachable",
+                    isTransient: true);
+            }
 
-        if (!response.IsSuccessStatusCode)
-        {
+            if (response.IsSuccessStatusCode)
+            {
+                break;
+            }
+
             string errorDetails = ExtractErrorDetails(responseBody, response.StatusCode);
 
-            // If Clerk rejected username (e.g. username is disabled on this Clerk instance), retry without username
-            if (IsClerkUnknownParameterError(errorDetails, responseBody))
+            // If Clerk rejected username due to a collision, regenerate a fresh random suffix and retry
+            if (attempt < maxUsernameRetries && IsClerkUsernameCollisionError(errorDetails, responseBody))
+            {
+                var nextUsername = GenerateSafeFallbackUsername(payload.FirstName, payload.LastName, payload.EmailAddress);
+                _logger.LogWarning(
+                    "Clerk username '{Username}' collided for {Email} (attempt {Attempt}). Retrying with '{NextUsername}'.",
+                    effectiveUsername, payload.EmailAddress, attempt + 1, nextUsername);
+                effectiveUsername = nextUsername;
+                continue;
+            }
+
+            // If Clerk rejected username specifically (e.g. username is disabled on this Clerk instance), retry without username
+            if (IsClerkUnknownUsernameParameterError(errorDetails, responseBody))
             {
                 var fallbackRequestObject = new
                 {
@@ -78,9 +113,21 @@ public class ClerkUserService : IClerkUserService
                 };
 
                 string fallbackJson = JsonSerializer.Serialize(fallbackRequestObject, RequestSerializerOptions);
-                var fallbackContent = new StringContent(fallbackJson, Encoding.UTF8, "application/json");
-                response = await _httpClient.PostAsync("users", fallbackContent);
-                responseBody = await response.Content.ReadAsStringAsync();
+                using var fallbackContent = new StringContent(fallbackJson, Encoding.UTF8, "application/json");
+                try
+                {
+                    response = await _httpClient.PostAsync("users", fallbackContent);
+                    responseBody = await response.Content.ReadAsStringAsync();
+                }
+                catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+                {
+                    _logger.LogError(ex, "Network/timeout error on identity provider fallback create user {Email}.", payload.EmailAddress);
+                    throw new IdentityProviderException(
+                        "Unable to reach the authentication service right now. Please try again in a moment.",
+                        $"Clerk create user fallback transport error: {ex.Message}",
+                        "provider_unreachable",
+                        isTransient: true);
+                }
 
                 if (!response.IsSuccessStatusCode)
                 {
@@ -88,38 +135,160 @@ public class ClerkUserService : IClerkUserService
                     _logger.LogError("Clerk create user retry failed for {Email}. Status: {Status} Error: {Error} RawBody: {Body}",
                         payload.EmailAddress, response.StatusCode, errorDetails, responseBody);
 
-                    throw new InvalidOperationException($"Clerk create user failed: {errorDetails}");
+                    throw BuildIdentityProviderException(
+                        "create user",
+                        responseBody,
+                        response.StatusCode,
+                        errorDetails,
+                        "Unable to create the user account right now. Please try again later.");
                 }
-            }
-            else
-            {
-                _logger.LogError("Clerk create user failed for {Email}. Status: {Status} Error: {Error} RawBody: {Body}",
-                    payload.EmailAddress, response.StatusCode, errorDetails, responseBody);
 
-                throw new InvalidOperationException($"Clerk create user failed: {errorDetails}");
+                break;
             }
+
+            _logger.LogError("Clerk create user failed for {Email}. Status: {Status} Error: {Error} RawBody: {Body}",
+                payload.EmailAddress, response.StatusCode, errorDetails, responseBody);
+
+            throw BuildIdentityProviderException(
+                "create user",
+                responseBody,
+                response.StatusCode,
+                errorDetails,
+                "Unable to create the user account right now. Please try again later.");
         }
 
         var userResponse = JsonSerializer.Deserialize<ClerkUserResponse>(responseBody, ResponseSerializerOptions);
         if (userResponse == null)
         {
-            throw new InvalidOperationException(
-                $"Failed to deserialize Clerk user response. Status: {(int)response.StatusCode} {response.StatusCode}.");
+            _logger.LogError("Failed to deserialize Clerk user response. Status: {Status} Body: {Body}",
+                response.StatusCode, responseBody);
+            throw new IdentityProviderException(
+                "Unable to create the user account right now. Please try again later.",
+                $"Failed to deserialize Clerk user response. Status: {(int)response.StatusCode} {response.StatusCode}.",
+                "deserialization_failed",
+                isTransient: true);
         }
 
         _logger.LogInformation("Clerk user creation successful for user Id: {UserId}", userResponse.Id);
         return userResponse;
     }
 
-    /// <summary>
-    /// Evaluates whether a Clerk API error indicates that an optional parameter (such as username)
-    /// was rejected because it is not configured, unknown, or not allowed on the target Clerk instance.
-    /// Inspects both standardized Clerk error codes (e.g. form_param_unknown) and descriptive substrings.
-    /// </summary>
-    private static bool IsClerkUnknownParameterError(string errorDetails, string responseBody)
+    public async Task<bool> DeleteUserAsync(string userId)
     {
+        if (string.IsNullOrWhiteSpace(userId))
+        {
+            return false;
+        }
+
+        try
+        {
+            var response = await _httpClient.DeleteAsync($"users/{Uri.EscapeDataString(userId.Trim())}");
+            if (response.IsSuccessStatusCode || response.StatusCode == HttpStatusCode.NotFound)
+            {
+                _logger.LogInformation("Clerk rollback/delete succeeded for user {UserId} (Status: {Status}).", userId, response.StatusCode);
+                return true;
+            }
+
+            var body = await response.Content.ReadAsStringAsync();
+            _logger.LogWarning("Clerk delete user failed for {UserId}. Status: {Status} Body: {Body}", userId, response.StatusCode, body);
+            return false;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Exception while deleting Clerk user {UserId} during rollback.", userId);
+            return false;
+        }
+    }
+
+    private bool IsClerkUsernameCollisionError(string errorDetails, string responseBody)
+    {
+        var parsed = TryParseError(responseBody);
+        if (parsed?.Errors != null)
+        {
+            foreach (var err in parsed.Errors)
+            {
+                var paramName = ExtractMetaParamName(err.Meta);
+                var code = err.Code ?? string.Empty;
+                var msg = $"{err.Message} {err.LongMessage}";
+                var isCollision = code.Contains("form_identifier_exists", StringComparison.OrdinalIgnoreCase) ||
+                                  code.Contains("form_identifier_not_unique", StringComparison.OrdinalIgnoreCase) ||
+                                  msg.Contains("already taken", StringComparison.OrdinalIgnoreCase) ||
+                                  msg.Contains("already exists", StringComparison.OrdinalIgnoreCase);
+
+                if (isCollision &&
+                    (string.Equals(paramName, "username", StringComparison.OrdinalIgnoreCase) ||
+                     msg.Contains("username", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        var combined = $"{errorDetails} {responseBody}";
+        return combined.Contains("username", StringComparison.OrdinalIgnoreCase) &&
+               (combined.Contains("already taken", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
+                combined.Contains("form_identifier_exists", StringComparison.OrdinalIgnoreCase));
+    }
+
+    private static string? ExtractMetaParamName(JsonElement? meta)
+    {
+        if (!meta.HasValue || meta.Value.ValueKind != JsonValueKind.Object)
+        {
+            return null;
+        }
+
+        if (meta.Value.TryGetProperty("param_name", out var paramProp) && paramProp.ValueKind == JsonValueKind.String)
+        {
+            return paramProp.GetString();
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Evaluates whether a Clerk API error specifically indicates that the optional <c>username</c>
+    /// parameter was rejected because usernames are disabled or not allowed on the target Clerk instance.
+    /// Does not trigger for unrelated parameter errors (e.g., invalid email or password).
+    /// </summary>
+    internal bool IsClerkUnknownUsernameParameterError(string errorDetails, string responseBody)
+    {
+        var parsed = TryParseError(responseBody);
+        if (parsed?.Errors != null)
+        {
+            foreach (var err in parsed.Errors)
+            {
+                var paramName = ExtractMetaParamName(err.Meta);
+                var code = err.Code ?? string.Empty;
+                var msg = $"{err.Message} {err.LongMessage}";
+                var isUnknownParam =
+                    code.Contains("form_param_unknown", StringComparison.OrdinalIgnoreCase) ||
+                    code.Contains("form_param_not_allowed", StringComparison.OrdinalIgnoreCase) ||
+                    code.Contains("param_unknown", StringComparison.OrdinalIgnoreCase) ||
+                    code.Contains("param_not_allowed", StringComparison.OrdinalIgnoreCase) ||
+                    msg.Contains("unrecognized", StringComparison.OrdinalIgnoreCase) ||
+                    msg.Contains("unknown parameter", StringComparison.OrdinalIgnoreCase) ||
+                    msg.Contains("unexpected parameter", StringComparison.OrdinalIgnoreCase) ||
+                    msg.Contains("not allowed", StringComparison.OrdinalIgnoreCase) ||
+                    msg.Contains("unknown attribute", StringComparison.OrdinalIgnoreCase);
+
+                if (isUnknownParam &&
+                    (string.Equals(paramName, "username", StringComparison.OrdinalIgnoreCase) ||
+                     msg.Contains("username", StringComparison.OrdinalIgnoreCase)))
+                {
+                    return true;
+                }
+            }
+        }
+
         var combined = $"{errorDetails} {responseBody}";
         if (string.IsNullOrWhiteSpace(combined))
+        {
+            return false;
+        }
+
+        var mentionsUsername = combined.Contains("username", StringComparison.OrdinalIgnoreCase);
+        if (!mentionsUsername)
         {
             return false;
         }
@@ -135,9 +304,7 @@ public class ClerkUserService : IClerkUserService
                                 combined.Contains("not allowed", StringComparison.OrdinalIgnoreCase) ||
                                 combined.Contains("unknown attribute", StringComparison.OrdinalIgnoreCase);
 
-        var mentionsUsername = combined.Contains("username", StringComparison.OrdinalIgnoreCase);
-
-        return hasCode || (mentionsUsername && hasMessagePattern);
+        return hasCode || hasMessagePattern;
     }
 
     /// <summary>
@@ -185,6 +352,10 @@ public class ClerkUserService : IClerkUserService
         {
             baseName = $"{baseName}user";
         }
+        else if (baseName.Length > 57)
+        {
+            baseName = baseName[..57];
+        }
 
         var randomSuffix = Guid.NewGuid().ToString("N")[..6];
         var username = $"{baseName}_{randomSuffix}";
@@ -193,10 +364,6 @@ public class ClerkUserService : IClerkUserService
         {
             username = $"user_{randomSuffix}";
         }
-        else if (username.Length > 64)
-        {
-            username = username[..64];
-        }
 
         return username;
     }
@@ -204,13 +371,27 @@ public class ClerkUserService : IClerkUserService
     public async Task<List<ClerkUserResponse>> GetUsersByEmailAsync(string email)
     {
         var escapedEmail = Uri.EscapeDataString(email.Trim());
-        HttpResponseMessage response = await _httpClient.GetAsync($"users?email_address={escapedEmail}");
-        string responseBody = await response.Content.ReadAsStringAsync();
-
-        if (!response.IsSuccessStatusCode)
+        HttpResponseMessage response;
+        string responseBody;
+        try
         {
-            response = await _httpClient.GetAsync($"users?query={escapedEmail}");
+            response = await _httpClient.GetAsync($"users?email_address={escapedEmail}");
             responseBody = await response.Content.ReadAsStringAsync();
+
+            if (!response.IsSuccessStatusCode)
+            {
+                response = await _httpClient.GetAsync($"users?query={escapedEmail}");
+                responseBody = await response.Content.ReadAsStringAsync();
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogError(ex, "Network/timeout error calling identity provider to look up email {Email}.", email);
+            throw new IdentityProviderException(
+                "Unable to reach the authentication service right now. Please try again in a moment.",
+                $"Clerk get users by email transport error: {ex.Message}",
+                "provider_unreachable",
+                isTransient: true);
         }
 
         if (!response.IsSuccessStatusCode)
@@ -219,7 +400,12 @@ public class ClerkUserService : IClerkUserService
             _logger.LogError("Clerk get users by email failed for {Email}. Status: {Status} Error: {Error} RawBody: {Body}",
                 email, response.StatusCode, errorDetails, responseBody);
 
-            throw new InvalidOperationException($"Clerk get users by email failed: {errorDetails}");
+            throw BuildIdentityProviderException(
+                "lookup user by email",
+                responseBody,
+                response.StatusCode,
+                errorDetails,
+                "Unable to verify account availability right now. Please try again later.");
         }
 
         _logger.LogInformation("Clerk get users by email successful. Email: {Email} Response: {Response}", email, responseBody);
@@ -259,12 +445,139 @@ public class ClerkUserService : IClerkUserService
                 _logger.LogError("Clerk get user by id failed. UserId: {UserId} Status: {Status} RawBody: {Body}", userId, response.StatusCode, responseBody);
             }
 
-            throw new InvalidOperationException($"Clerk get user by id failed: {(int)response.StatusCode} {response.StatusCode}");
+            throw new IdentityProviderException(
+                "Unable to retrieve account details right now. Please try again later.",
+                $"Clerk get user by id failed: {(int)response.StatusCode} {response.StatusCode}",
+                "lookup_failed",
+                isTransient: (int)response.StatusCode >= 500 || response.StatusCode == HttpStatusCode.TooManyRequests);
         }
 
         _logger.LogInformation("Clerk get user by id successful. UserId: {UserId} Response: {Response}", userId, responseBody);
         var userResponse = JsonSerializer.Deserialize<ClerkUserResponse>(responseBody, ResponseSerializerOptions);
         return userResponse;
+    }
+
+    internal IdentityProviderException BuildIdentityProviderException(
+        string operation,
+        string responseBody,
+        HttpStatusCode statusCode,
+        string errorDetails,
+        string defaultUserMessage)
+    {
+        var parsed = TryParseError(responseBody);
+        var firstError = parsed?.Errors?.FirstOrDefault();
+        var firstCode = firstError?.Code ?? string.Empty;
+        var firstParam = ExtractMetaParamName(firstError?.Meta) ?? string.Empty;
+        var combined = $"{firstCode} {errorDetails}";
+        var isTransient = (int)statusCode >= 500 || statusCode == HttpStatusCode.TooManyRequests;
+
+        if (statusCode == HttpStatusCode.Unauthorized)
+        {
+            _logger.LogCritical(
+                "Identity provider returned 401 Unauthorized during '{Operation}'. Verify authentication service secret key configuration.",
+                operation);
+            return new IdentityProviderException(
+                "Authentication service is not properly configured. Please contact the system administrator.",
+                $"Clerk {operation} failed (401): {errorDetails}",
+                "provider_unauthorized",
+                isTransient: false);
+        }
+
+        if (IsClerkUsernameCollisionError(errorDetails, responseBody))
+        {
+            return new IdentityProviderException(
+                "Unable to assign a unique username right now. Please try again.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "username_taken",
+                isTransient: false);
+        }
+
+        if (combined.Contains("form_identifier_exists", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("form_identifier_not_unique", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("already exists", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("already taken", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IdentityProviderException(
+                "An account with this email address already exists.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "duplicate_email",
+                isTransient: false);
+        }
+
+        if (combined.Contains("form_password_pwned", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IdentityProviderException(
+                "This password is too common or has appeared in a data breach. Please choose a stronger password.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "weak_password",
+                isTransient: false);
+        }
+
+        if (combined.Contains("form_password_size_in_bytes_exceeded", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IdentityProviderException(
+                "Password is too long. Please use 72 characters or fewer.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "password_too_long",
+                isTransient: false);
+        }
+
+        if (combined.Contains("form_password_length_too_short", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("form_password_not_strong_enough", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IdentityProviderException(
+                "Password does not meet security requirements. Use at least 8 characters.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "weak_password",
+                isTransient: false);
+        }
+
+        if (combined.Contains("form_param_format_invalid", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("form_param_value_invalid", StringComparison.OrdinalIgnoreCase))
+        {
+            var fieldMessage = firstParam.ToLowerInvariant() switch
+            {
+                "email_address" => "The email address format is invalid. Please enter a valid email address.",
+                "first_name" or "last_name" => "First name or last name contains invalid characters.",
+                "password" => "The password format is invalid. Please choose a different password.",
+                "username" => "Unable to generate a valid username from this name. Please check first and last name.",
+                _ => "One or more account details have an invalid format. Please verify email, name, and password."
+            };
+
+            return new IdentityProviderException(
+                fieldMessage,
+                $"Clerk {operation} failed: {errorDetails}",
+                "invalid_format",
+                isTransient: false);
+        }
+
+        if (statusCode == HttpStatusCode.Forbidden ||
+            combined.Contains("quota", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("limit_exceeded", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IdentityProviderException(
+                "Account creation limit has been reached. Please contact the system administrator.",
+                $"Clerk {operation} failed ({(int)statusCode}): {errorDetails}",
+                "quota_exceeded",
+                isTransient: false);
+        }
+
+        if (statusCode == HttpStatusCode.TooManyRequests ||
+            combined.Contains("rate_limit", StringComparison.OrdinalIgnoreCase) ||
+            combined.Contains("too_many_requests", StringComparison.OrdinalIgnoreCase))
+        {
+            return new IdentityProviderException(
+                "Too many requests. Please wait a moment and try again.",
+                $"Clerk {operation} failed: {errorDetails}",
+                "rate_limited",
+                isTransient: true);
+        }
+
+        return new IdentityProviderException(
+            defaultUserMessage,
+            $"Clerk {operation} failed ({(int)statusCode}): {errorDetails}",
+            string.IsNullOrWhiteSpace(firstCode) ? "provider_error" : firstCode,
+            isTransient: isTransient);
     }
 
     private string ExtractErrorDetails(string responseBody, System.Net.HttpStatusCode statusCode)
@@ -335,7 +648,12 @@ public class ClerkUserService : IClerkUserService
             _logger.LogError("Clerk metadata update failed for {UserId}. Status: {Status} Error: {Error} Body: {Body}",
                 userId, response.StatusCode, errorDetails, responseBody);
 
-            throw new InvalidOperationException($"Clerk update metadata failed for {userId}: {errorDetails}");
+            throw BuildIdentityProviderException(
+                "update metadata",
+                responseBody,
+                response.StatusCode,
+                errorDetails,
+                "Unable to update account settings right now. Please try again later.");
         }
 
         _logger.LogInformation("Clerk metadata update successful for user {UserId}. Response: {Response}", userId, responseBody);
@@ -362,15 +680,82 @@ public class ClerkUserService : IClerkUserService
         return userResponse;
     }
 
-    public async Task UpdateUserPrimaryEmailAsync(string userId, string newEmail)
+    public async Task UpdateUserPasswordAsync(
+        string userId,
+        string newPassword,
+        bool signOutOfOtherSessions = true,
+        bool skipPasswordChecks = false)
+    {
+        var payload = new UpdateClerkUserPayload
+        {
+            Password = newPassword,
+            SkipPasswordChecks = skipPasswordChecks,
+            SignOutOfOtherSessions = signOutOfOtherSessions
+        };
+
+        string jsonPayload = JsonSerializer.Serialize(payload, RequestSerializerOptions);
+        var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+
+        HttpResponseMessage response;
+        try
+        {
+            response = await _httpClient.PatchAsync($"users/{Uri.EscapeDataString(userId)}", content);
+        }
+        catch (HttpRequestException ex)
+        {
+            _logger.LogError(ex, "Network error updating password in identity provider for user {UserId}.", userId);
+            throw new IdentityProviderException(
+                "Unable to connect to the authentication service right now. Please try again shortly.",
+                technicalMessage: ex.Message,
+                errorCode: "network_error",
+                isTransient: true,
+                innerException: ex);
+        }
+        catch (TaskCanceledException ex)
+        {
+            _logger.LogError(ex, "Timeout updating password in identity provider for user {UserId}.", userId);
+            throw new IdentityProviderException(
+                "The authentication service timed out while updating the password. Please try again.",
+                technicalMessage: ex.Message,
+                errorCode: "timeout",
+                isTransient: true,
+                innerException: ex);
+        }
+
+        string responseBody = await response.Content.ReadAsStringAsync();
+
+        if (!response.IsSuccessStatusCode)
+        {
+            string errorDetails = ExtractErrorDetails(responseBody, response.StatusCode);
+            _logger.LogWarning(
+                "Clerk password update failed for {UserId}. Status: {Status} Error: {Error}",
+                userId, response.StatusCode, errorDetails);
+
+            throw BuildIdentityProviderException(
+                "update password",
+                responseBody,
+                response.StatusCode,
+                errorDetails,
+                "Unable to update the password right now. Please try a stronger password or try again later.");
+        }
+
+        // Security: never log password payloads or raw credentials
+        _logger.LogInformation("Identity provider password updated successfully for user {UserId}.", userId);
+    }
+
+    public async Task<ClerkEmailUpdateResult> UpdateUserPrimaryEmailAsync(string userId, string newEmail)
     {
         var normalizedEmail = newEmail.Trim().ToLowerInvariant();
 
-        // 1. Fetch the user's current Clerk details to get existing email addresses
+        // 1. Fetch the user's current Clerk details to get existing email addresses & password state
         var existingUser = await GetUserByIdAsync(userId);
         if (existingUser == null)
         {
-            throw new InvalidOperationException($"Clerk user with ID '{userId}' was not found.");
+            _logger.LogWarning("External identity account '{UserId}' was not found during email update.", userId);
+            throw new IdentityProviderException(
+                "The target user account could not be found.",
+                $"Clerk user with ID '{userId}' was not found.",
+                "user_not_found");
         }
 
         var oldEmailIds = existingUser.EmailAddresses
@@ -386,10 +771,48 @@ public class ClerkUserService : IClerkUserService
         if (existingTargetEmail != null)
         {
             targetEmailId = existingTargetEmail.Id;
+
+            // Ensure an already-attached email address is verified and primary so login is never blocked
+            var verifyEmailPayload = new
+            {
+                verified = true,
+                primary = true
+            };
+            string verifyJson = JsonSerializer.Serialize(verifyEmailPayload, RequestSerializerOptions);
+            using var verifyContent = new StringContent(verifyJson, Encoding.UTF8, "application/json");
+            HttpResponseMessage verifyResponse;
+            string verifyBody;
+            try
+            {
+                verifyResponse = await _httpClient.PatchAsync($"email_addresses/{targetEmailId}", verifyContent);
+                verifyBody = await verifyResponse.Content.ReadAsStringAsync();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                _logger.LogError(ex, "Transport error verifying existing email address {EmailId} for user {UserId}.", targetEmailId, userId);
+                throw new IdentityProviderException(
+                    "Unable to reach the authentication service right now. Please try again in a moment.",
+                    $"Clerk verify email address transport error: {ex.Message}",
+                    "provider_unreachable",
+                    isTransient: true);
+            }
+
+            if (!verifyResponse.IsSuccessStatusCode)
+            {
+                string verifyError = ExtractErrorDetails(verifyBody, verifyResponse.StatusCode);
+                _logger.LogError("Clerk verify existing email address failed for {Email}. Status: {Status} Error: {Error} Body: {Body}",
+                    normalizedEmail, verifyResponse.StatusCode, verifyError, verifyBody);
+                throw BuildIdentityProviderException(
+                    "verify email",
+                    verifyBody,
+                    verifyResponse.StatusCode,
+                    verifyError,
+                    "Unable to verify the new login email right now. Please try again later.");
+            }
         }
         else
         {
-            // 2. Create the new email address for the user in Clerk
+            // 2. Create the new email address as verified & primary for the user in Clerk
             var createEmailPayload = new
             {
                 user_id = userId,
@@ -399,10 +822,24 @@ public class ClerkUserService : IClerkUserService
             };
 
             string jsonPayload = JsonSerializer.Serialize(createEmailPayload, RequestSerializerOptions);
-            var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
+            using var content = new StringContent(jsonPayload, Encoding.UTF8, "application/json");
 
-            HttpResponseMessage response = await _httpClient.PostAsync("email_addresses", content);
-            string responseBody = await response.Content.ReadAsStringAsync();
+            HttpResponseMessage response;
+            string responseBody;
+            try
+            {
+                response = await _httpClient.PostAsync("email_addresses", content);
+                responseBody = await response.Content.ReadAsStringAsync();
+            }
+            catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+            {
+                _logger.LogError(ex, "Transport error creating email address {Email} for user {UserId}.", normalizedEmail, userId);
+                throw new IdentityProviderException(
+                    "Unable to reach the authentication service right now. Please try again in a moment.",
+                    $"Clerk create email address transport error: {ex.Message}",
+                    "provider_unreachable",
+                    isTransient: true);
+            }
 
             if (!response.IsSuccessStatusCode)
             {
@@ -410,33 +847,67 @@ public class ClerkUserService : IClerkUserService
                 _logger.LogError("Clerk create email address failed for {Email}. Status: {Status} Error: {Error} Body: {Body}",
                     normalizedEmail, response.StatusCode, errorDetails, responseBody);
 
-                throw new InvalidOperationException($"Clerk change email failed: {errorDetails}");
+                throw BuildIdentityProviderException(
+                    "change email",
+                    responseBody,
+                    response.StatusCode,
+                    errorDetails,
+                    "Unable to update login email right now. Please try again later.");
             }
 
             var createdEmail = JsonSerializer.Deserialize<ClerkEmailAddress>(responseBody, ResponseSerializerOptions);
             if (createdEmail == null || string.IsNullOrWhiteSpace(createdEmail.Id))
             {
-                throw new InvalidOperationException("Failed to parse newly created Clerk email address.");
+                _logger.LogError("Failed to parse newly created Clerk email address. Body: {Body}", responseBody);
+                throw new IdentityProviderException(
+                    "Unable to update login email right now. Please try again later.",
+                    "Failed to parse newly created Clerk email address.",
+                    "deserialization_failed",
+                    isTransient: true);
             }
 
             targetEmailId = createdEmail.Id;
         }
 
-        // 3. Set the new email address as primary
+        // 3. Explicitly set the new verified email address as primary; abort BEFORE deleting old emails if this fails
         var patchUserPayload = new
         {
             primary_email_address_id = targetEmailId
         };
         string patchJson = JsonSerializer.Serialize(patchUserPayload, RequestSerializerOptions);
-        var patchContent = new StringContent(patchJson, Encoding.UTF8, "application/json");
-        var patchResponse = await _httpClient.PatchAsync($"users/{userId}", patchContent);
-        if (!patchResponse.IsSuccessStatusCode)
+        using var patchContent = new StringContent(patchJson, Encoding.UTF8, "application/json");
+
+        HttpResponseMessage patchResponse;
+        string patchBody;
+        try
         {
-            string patchError = ExtractErrorDetails(await patchResponse.Content.ReadAsStringAsync(), patchResponse.StatusCode);
-            _logger.LogWarning("Failed to set primary_email_address_id on Clerk user {UserId}: {Error}", userId, patchError);
+            patchResponse = await _httpClient.PatchAsync($"users/{userId}", patchContent);
+            patchBody = await patchResponse.Content.ReadAsStringAsync();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        {
+            _logger.LogError(ex, "Transport error setting primary_email_address_id on Clerk user {UserId}.", userId);
+            throw new IdentityProviderException(
+                "Unable to reach the authentication service right now. Please try again in a moment.",
+                $"Clerk patch primary email transport error: {ex.Message}",
+                "provider_unreachable",
+                isTransient: true);
         }
 
-        // 4. Delete old email addresses so only the new email remains active
+        if (!patchResponse.IsSuccessStatusCode)
+        {
+            string patchError = ExtractErrorDetails(patchBody, patchResponse.StatusCode);
+            _logger.LogError("Failed to set primary_email_address_id on Clerk user {UserId}. Status: {Status} Error: {Error} Body: {Body}",
+                userId, patchResponse.StatusCode, patchError, patchBody);
+            throw BuildIdentityProviderException(
+                "set primary email",
+                patchBody,
+                patchResponse.StatusCode,
+                patchError,
+                "Unable to activate the new login email right now. Please try again later.");
+        }
+
+        // 4. Only after the new verified primary email is confirmed, delete old email addresses so only the new email remains active
         foreach (var oldId in oldEmailIds)
         {
             try
@@ -453,7 +924,10 @@ public class ClerkUserService : IClerkUserService
             }
         }
 
-        _logger.LogInformation("Clerk primary email successfully updated to {Email} for user {UserId}", normalizedEmail, userId);
+        _logger.LogInformation("Clerk primary email successfully updated to {Email} for user {UserId} (PasswordEnabled: {PasswordEnabled})",
+            normalizedEmail, userId, existingUser.PasswordEnabled);
+
+        return new ClerkEmailUpdateResult(existingUser.PasswordEnabled);
     }
 
     public async Task<ClerkInvitationResponse> CreateInvitationAsync(CreateClerkInvitationPayload payload)
@@ -470,7 +944,12 @@ public class ClerkUserService : IClerkUserService
             _logger.LogError("Clerk create invitation failed for {Email}. Status: {Status} Error: {Error} Body: {Body}",
                 payload.EmailAddress, response.StatusCode, errorDetails, responseBody);
 
-            throw new InvalidOperationException($"Clerk create invitation failed: {errorDetails}");
+            throw BuildIdentityProviderException(
+                "create invitation",
+                responseBody,
+                response.StatusCode,
+                errorDetails,
+                "Unable to send the account invitation right now. Please try again later.");
         }
 
         _logger.LogInformation("Clerk invitation created and delivered successfully for email: {Email}", payload.EmailAddress);
@@ -496,7 +975,12 @@ public class ClerkUserService : IClerkUserService
                 _logger.LogError("Clerk get all users failed. Status: {Status} Error: {Error} Body: {Body}",
                     response.StatusCode, errorDetails, responseBody);
 
-                throw new InvalidOperationException($"Clerk get all users failed: {errorDetails}");
+                throw BuildIdentityProviderException(
+                    "list users",
+                    responseBody,
+                    response.StatusCode,
+                    errorDetails,
+                    "Unable to synchronize directory users right now. Please try again later.");
             }
 
             var batch = JsonSerializer.Deserialize<List<ClerkUserResponse>>(responseBody, ResponseSerializerOptions) ?? new List<ClerkUserResponse>();

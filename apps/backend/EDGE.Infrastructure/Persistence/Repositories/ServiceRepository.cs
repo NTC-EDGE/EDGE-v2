@@ -62,7 +62,8 @@ public class ServiceRepository : IServiceRepository
             query = query.Where(s =>
                 s.Name.ToLower().Contains(search) ||
                 (s.Code != null && s.Code.ToLower().Contains(search)) ||
-                (s.Description != null && s.Description.ToLower().Contains(search)));
+                (s.Description != null && s.Description.ToLower().Contains(search)) ||
+                (s.ServiceCategory != null && s.ServiceCategory.Name.ToLower().Contains(search)));
         }
 
         int totalCount = await query.CountAsync(cancellationToken);

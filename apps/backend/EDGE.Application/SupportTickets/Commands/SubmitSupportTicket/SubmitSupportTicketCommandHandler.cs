@@ -18,6 +18,7 @@ public class SubmitSupportTicketCommandHandler : IRequestHandler<SubmitSupportTi
     private readonly ICurrentUserService _currentUserService;
     private readonly ITenantContextService _tenantContextService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IInAppNotificationDispatcher? _notificationDispatcher;
 
     public SubmitSupportTicketCommandHandler(
         ISupportTicketRepository ticketRepository,
@@ -25,7 +26,8 @@ public class SubmitSupportTicketCommandHandler : IRequestHandler<SubmitSupportTi
         ITenantRepository tenantRepository,
         ICurrentUserService currentUserService,
         ITenantContextService tenantContextService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IInAppNotificationDispatcher? notificationDispatcher = null)
     {
         _ticketRepository = ticketRepository;
         _userRepository = userRepository;
@@ -33,6 +35,7 @@ public class SubmitSupportTicketCommandHandler : IRequestHandler<SubmitSupportTi
         _currentUserService = currentUserService;
         _tenantContextService = tenantContextService;
         _unitOfWork = unitOfWork;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<SupportTicketDto> Handle(SubmitSupportTicketCommand request, CancellationToken cancellationToken)
@@ -87,6 +90,20 @@ public class SubmitSupportTicketCommandHandler : IRequestHandler<SubmitSupportTi
 
         await _ticketRepository.AddAsync(ticket, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        if (_notificationDispatcher != null)
+        {
+            await _notificationDispatcher.DispatchToSuperAdminsAsync(
+                tenantId: ticket.TenantId,
+                type: EDGE.Domain.Enums.NotificationType.SupportTicketUpdate,
+                title: $"New Support Ticket ({ticket.TicketNumber})",
+                body: $"{ticket.ReporterName} ({ticket.Priority}): {ticket.Subject}",
+                actionUrl: "/support-users",
+                referenceId: ticket.Id.ToString(),
+                soundEvent: NotificationSoundEvents.General,
+                excludeUserId: currentUser.Id,
+                cancellationToken: cancellationToken);
+        }
 
         return SupportTicketDto.FromEntity(ticket, targetTenant);
     }

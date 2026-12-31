@@ -14,6 +14,7 @@ import { GeneralRegionOfficeStep } from "./GeneralRegionOfficeStep";
 import { GeneralFilingModeStep } from "./GeneralFilingModeStep";
 import { GeneralFilingDetailsStep } from "./GeneralFilingDetailsStep";
 import { GeneralDocumentUploadStep } from "./GeneralDocumentUploadStep";
+import { UploadedFileItem } from "../../../../shared/utils/uploadSlotHelpers";
 import { GeneralReviewSubmitStep } from "./GeneralReviewSubmitStep";
 import { isServiceVariantIndividual } from "../helpers/applicantDisplayHelper";
 import { applyImportedApplicantsToCohort, BulkImportMode } from "../spreadsheet";
@@ -25,6 +26,7 @@ interface GeneralWizardStepsProps {
   variantElements?: ServiceVariantElementInfo[];
   variantRequirements?: Array<ServiceRequirementItem | string>;
   allowCombinationApplications?: boolean;
+  allowAssessmentApplications?: boolean;
   selectedVariantId?: string;
   onSelectVariant?: (variantId: string, variantName: string) => void;
   selectedRegionId: string;
@@ -55,7 +57,7 @@ interface GeneralWizardStepsProps {
     fields: Partial<GeneralApplicantData> | ((prevApp: GeneralApplicantData) => Partial<GeneralApplicantData>)
   ) => void;
   isWeb: boolean;
-  onUploadPress: (req: string, file: { name: string; uri: string; type?: string; file?: File | Blob }) => void;
+  onUploadPress: (req: string, file: UploadedFileItem | UploadedFileItem[]) => void;
   onRemoveUpload: (req: string) => void;
   onRequiredFieldsChange?: (requiredFieldIds: string[], fieldLabels?: Record<string, string>) => void;
   errors?: Record<string, string>;
@@ -70,6 +72,7 @@ export function GeneralWizardSteps({
   variantElements = [],
   variantRequirements = [],
   allowCombinationApplications = false,
+  allowAssessmentApplications = false,
   selectedVariantId,
   onSelectVariant,
   selectedRegionId,
@@ -123,6 +126,7 @@ export function GeneralWizardSteps({
           errors={errors}
           filingIntent={filingIntent}
           onFilingIntentChange={onFilingIntentChange}
+          allowAssessmentApplications={allowAssessmentApplications}
           service={service}
         />
       );
@@ -373,6 +377,8 @@ export function GeneralWizardSteps({
           selectedScheduleId={selectedScheduleId}
           filingIntent={filingIntent}
           onFilingIntentChange={onFilingIntentChange}
+          allowAssessmentApplications={allowAssessmentApplications}
+          onUpdateUpload={onUploadPress}
         />
       );
     default:

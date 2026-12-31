@@ -131,10 +131,13 @@ export const InviteParticipantModal: React.FC<InviteParticipantModalProps> = ({
 
       {activeTab === 'invite' ? (
         <TenantParticipantPicker
+          scope={meeting.scope}
+          lockedTenantId={meeting.scope === 'IntraRegional' ? meeting.tenantId : undefined}
           selectedUserIds={selectedUserIds}
           onSelectedUserIdsChange={setSelectedUserIds}
           excludeUserIds={currentParticipantIds}
           listMaxHeight={200}
+          enabled={visible && activeTab === 'invite'}
         />
       ) : (
         <ScrollView style={styles.membersListScroll} nestedScrollEnabled>

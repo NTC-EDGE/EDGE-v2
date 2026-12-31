@@ -12,15 +12,18 @@ public class UpdateCurrentProfileCommandHandler : IRequestHandler<UpdateCurrentP
     private readonly IUserRepository _userRepository;
     private readonly ICurrentUserService _currentUserService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IClerkUserService? _clerkUserService;
 
     public UpdateCurrentProfileCommandHandler(
         IUserRepository userRepository,
         ICurrentUserService currentUserService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IClerkUserService? clerkUserService = null)
     {
         _userRepository = userRepository;
         _currentUserService = currentUserService;
         _unitOfWork = unitOfWork;
+        _clerkUserService = clerkUserService;
     }
 
     public async Task<User?> Handle(UpdateCurrentProfileCommand request, CancellationToken cancellationToken)
@@ -30,6 +33,9 @@ public class UpdateCurrentProfileCommandHandler : IRequestHandler<UpdateCurrentP
         {
             return null;
         }
+
+        var prevFirstName = user.FirstName;
+        var prevLastName = user.LastName;
 
         if (request.FirstName != null) user.FirstName = request.FirstName.Trim();
         if (request.LastName != null) user.LastName = request.LastName.Trim();
@@ -82,6 +88,32 @@ public class UpdateCurrentProfileCommandHandler : IRequestHandler<UpdateCurrentP
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // Sync FirstName/LastName to Clerk via Backend API (no client session_reverification_required - Row 85)
+        var nameChanged =
+            !string.Equals(prevFirstName, user.FirstName, StringComparison.Ordinal) ||
+            !string.Equals(prevLastName, user.LastName, StringComparison.Ordinal);
+
+        if (nameChanged &&
+            _clerkUserService != null &&
+            !string.IsNullOrWhiteSpace(user.AuthUserId))
+        {
+            try
+            {
+                await _clerkUserService.UpdateUserAsync(
+                    user.AuthUserId,
+                    new UpdateClerkUserPayload
+                    {
+                        FirstName = user.FirstName,
+                        LastName = user.LastName
+                    });
+            }
+            catch
+            {
+                // Keep DB update successful even if optional Clerk profile sync encounters a transient error
+            }
+        }
+
         return user;
     }
 }

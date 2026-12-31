@@ -45,6 +45,8 @@ export interface UseUsersOptions {
   searchTerm?: string;
   tenantId?: string;
   regionId?: string;
+  staffOnly?: boolean;
+  enabled?: boolean;
 }
 
 export interface UseUsersReturn {
@@ -67,6 +69,8 @@ export function useUsers(options?: UseUsersOptions): UseUsersReturn {
   const search = options?.searchTerm?.trim();
   const tenantId = options?.tenantId;
   const regionId = options?.regionId;
+  const staffOnly = options?.staffOnly === true;
+  const enabled = options?.enabled !== false;
 
   const params = new URLSearchParams();
   params.append('pageNumber', pageNumber.toString());
@@ -74,8 +78,9 @@ export function useUsers(options?: UseUsersOptions): UseUsersReturn {
   if (search && search.length > 0) params.append('searchTerm', search);
   if (tenantId && tenantId.length > 0) params.append('tenantId', tenantId);
   if (regionId && regionId.length > 0) params.append('regionId', regionId);
+  if (staffOnly) params.append('staffOnly', 'true');
 
-  const endpoint = `/api/v2/users?${params.toString()}`;
+  const endpoint = enabled ? `/api/v2/users?${params.toString()}` : null;
 
   const { data, error, isLoading, mutate } = useSWR<PaginatedApiResponse<ApiUser>>(
     endpoint,

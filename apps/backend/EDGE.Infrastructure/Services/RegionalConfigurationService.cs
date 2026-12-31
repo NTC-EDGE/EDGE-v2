@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Entities;
 using EDGE.Infrastructure.Persistence;
@@ -103,11 +104,23 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         var allowCombinationApplicationsConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowCombinationApplications", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowCombinationApplications", cancellationToken);
 
+        var allowAssessmentApplicationsConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:AllowAssessmentApplications", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:AllowAssessmentApplications", cancellationToken);
+
         var chargeDuplicateFeeOnCombinedRenewalConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:ChargeDuplicateFeeOnCombinedRenewal", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:ChargeDuplicateFeeOnCombinedRenewal", cancellationToken);
 
+        var requireIssuanceApprovalChainConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:RequireIssuanceApprovalChain", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:RequireIssuanceApprovalChain", cancellationToken);
+
+        var returnToEvaluatorAfterRdApprovalConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:ReturnToEvaluatorAfterRdApproval", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:ReturnToEvaluatorAfterRdApproval", cancellationToken);
+
         var endorsementOnlyRolesConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:EndorsementOnlyEvaluationRoles", cancellationToken)
             ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:EndorsementOnlyEvaluationRoles", cancellationToken);
+
+        var soaApprovalSignatoryModeConfig = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:SoaApprovalSignatoryMode", cancellationToken)
+            ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:SoaApprovalSignatoryMode", cancellationToken);
 
         var allowManualSoa = bool.TryParse(allowManualSoaConfig?.Value, out var parsedManualSoa) && parsedManualSoa;
         var allowManualOp = bool.TryParse(allowManualOpConfig?.Value, out var parsedManualOp) && parsedManualOp;
@@ -126,20 +139,38 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             allowCombinationApplicationsConfig != null
             && bool.TryParse(allowCombinationApplicationsConfig.Value, out var parsedAllowCombination)
             && parsedAllowCombination;
+        var allowAssessmentApplications = allowAssessmentApplicationsConfig == null
+            || !bool.TryParse(allowAssessmentApplicationsConfig.Value, out var parsedAllowAssessment)
+            || parsedAllowAssessment;
         var chargeDuplicateFeeOnCombinedRenewal = chargeDuplicateFeeOnCombinedRenewalConfig == null
             || !bool.TryParse(chargeDuplicateFeeOnCombinedRenewalConfig.Value, out var parsedChargeDuplicateFee)
             || parsedChargeDuplicateFee;
-        var endorsementOnlyEvaluationRoles = ParseEndorsementOnlyEvaluationRoles(endorsementOnlyRolesConfig?.Value);
+        var requireIssuanceApprovalChain =
+            requireIssuanceApprovalChainConfig != null
+            && bool.TryParse(requireIssuanceApprovalChainConfig.Value, out var parsedRequireIssuanceApprovalChain)
+            && parsedRequireIssuanceApprovalChain;
+        var returnToEvaluatorAfterRdApproval = returnToEvaluatorAfterRdApprovalConfig == null
+            || !bool.TryParse(returnToEvaluatorAfterRdApprovalConfig.Value, out var parsedReturnToEvaluatorAfterRd)
+            || parsedReturnToEvaluatorAfterRd;
+        var endorsementOnlyEvaluationRoles = endorsementOnlyRolesConfig?.Value == null
+            ? await ResolveDefaultEndorsementOnlyEvaluationRolesAsync(resolvedTenantId, cancellationToken)
+            : ParseEndorsementOnlyEvaluationRoles(endorsementOnlyRolesConfig.Value);
+        var soaApprovalSignatoryMode = SoaApprovalSignatoryModes.Normalize(soaApprovalSignatoryModeConfig?.Value);
 
-        async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue)
+        async Task<string> ReadSignatoryAsync(string fieldKey, string defaultValue, bool allowGlobalFallback = false)
         {
             var cfg = await _systemConfigRepository.GetByKeyAsync($"TenantConfig:{resolvedTenantId}:Signatory:{fieldKey}", cancellationToken)
-                ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:Signatory:{fieldKey}", cancellationToken);
+                ?? await _systemConfigRepository.GetByKeyAsync($"RegionalConfig:{cleanCode}:Signatory:{fieldKey}", cancellationToken)
+                ?? (allowGlobalFallback
+                    ? await _systemConfigRepository.GetByKeyAsync($"GlobalSignatory:{fieldKey}", cancellationToken)
+                    : null);
             return !string.IsNullOrWhiteSpace(cfg?.Value) ? cfg.Value.Trim() : defaultValue;
         }
 
         var signatories = new ReportSignatoriesDto
         {
+            CommissionerName = await ReadSignatoryAsync("CommissionerName", string.Empty, allowGlobalFallback: true),
+            CommissionerTitle = await ReadSignatoryAsync("CommissionerTitle", "Commissioner", allowGlobalFallback: true),
             RegionalDirectorName = await ReadSignatoryAsync("RegionalDirectorName", string.Empty),
             RegionalDirectorTitle = await ReadSignatoryAsync("RegionalDirectorTitle", "Regional Director"),
             ChiefEodName = await ReadSignatoryAsync("ChiefEodName", string.Empty),
@@ -209,8 +240,12 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             RequireFeedbackBeforeRelease = requireFeedbackBeforeRelease,
             AllowSystemAdminDataVisibility = allowSystemAdminDataVisibility,
             AllowCombinationApplications = allowCombinationApplications,
+            AllowAssessmentApplications = allowAssessmentApplications,
             ChargeDuplicateFeeOnCombinedRenewal = chargeDuplicateFeeOnCombinedRenewal,
+            RequireIssuanceApprovalChain = requireIssuanceApprovalChain,
+            ReturnToEvaluatorAfterRdApproval = returnToEvaluatorAfterRdApproval,
             EndorsementOnlyEvaluationRoles = endorsementOnlyEvaluationRoles,
+            SoaApprovalSignatoryMode = soaApprovalSignatoryMode,
             ReportSignatories = signatories
         };
     }
@@ -218,6 +253,38 @@ public class RegionalConfigurationService : IRegionalConfigurationService
     public async Task<RegionalConfigurationDto> UpdateConfigurationAsync(RegionalConfigurationDto dto, CancellationToken cancellationToken = default)
     {
         var tenantId = dto.TenantId;
+
+        // Also persist Tenant.Name / Tenant.Code directly when supplied so Regional Name edits always save reliably (Row 81)
+        if (!string.IsNullOrWhiteSpace(dto.TenantName) || !string.IsNullOrWhiteSpace(dto.TenantCode))
+        {
+            var tenantEntity = await _context.Tenants.FirstOrDefaultAsync(t => t.Id == tenantId && !t.IsDeleted, cancellationToken);
+            if (tenantEntity != null)
+            {
+                bool tenantUpdated = false;
+                if (!string.IsNullOrWhiteSpace(dto.TenantName))
+                {
+                    var trimmedName = dto.TenantName.Trim();
+                    if (!string.Equals(tenantEntity.Name, trimmedName, StringComparison.Ordinal))
+                    {
+                        tenantEntity.Name = trimmedName;
+                        tenantUpdated = true;
+                    }
+                }
+                if (!string.IsNullOrWhiteSpace(dto.TenantCode))
+                {
+                    var trimmedCode = dto.TenantCode.Trim();
+                    if (!string.Equals(tenantEntity.Code, trimmedCode, StringComparison.OrdinalIgnoreCase))
+                    {
+                        tenantEntity.Code = trimmedCode;
+                        tenantUpdated = true;
+                    }
+                }
+                if (tenantUpdated)
+                {
+                    tenantEntity.LastModifiedAt = DateTime.UtcNow;
+                }
+            }
+        }
 
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RCCodeSOA", dto.RcCodeSoa ?? string.Empty, $"Responsibility Center Code for SOA series in tenant {tenantId}", cancellationToken);
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RCCodeOP", dto.RcCodeOp ?? string.Empty, $"Responsibility Center Code for OP series in tenant {tenantId}", cancellationToken);
@@ -235,7 +302,10 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RequireFeedbackBeforeRelease", dto.RequireFeedbackBeforeRelease.ToString().ToLowerInvariant(), $"Whether applicants must accomplish the NTC Client Satisfaction Measurement (CSM) feedback form before releasing accountable forms in tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowSystemAdminDataVisibility", dto.AllowSystemAdminDataVisibility.ToString().ToLowerInvariant(), $"Whether central System Admins (non-members) are allowed to view operational and transaction data for tenant {tenantId}", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowCombinationApplications", dto.AllowCombinationApplications.ToString().ToLowerInvariant(), $"Whether applicants in tenant {tenantId} may combine multiple transaction actions (e.g., Renewal + Modification + Duplicate) in a single application form; when false, each action must be filed separately", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:AllowAssessmentApplications", dto.AllowAssessmentApplications.ToString().ToLowerInvariant(), $"Whether applicants in tenant {tenantId} are offered Applications for Assessment (For Assessment Only) on the Client Portal; enabled by default", cancellationToken, "Boolean");
         await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:ChargeDuplicateFeeOnCombinedRenewal", dto.ChargeDuplicateFeeOnCombinedRenewal.ToString().ToLowerInvariant(), $"Whether statutory Duplicate Copy Fee (P120) is charged alongside Renewal fees on combined Renewal + Duplicate applications for tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:RequireIssuanceApprovalChain", dto.RequireIssuanceApprovalChain.ToString().ToLowerInvariant(), $"Whether post-payment issuance requires multi-step approval (Evaluator draft -> Chief of EOD -> Regional Director -> final release) for tenant {tenantId}", cancellationToken, "Boolean");
+        await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:ReturnToEvaluatorAfterRdApproval", dto.ReturnToEvaluatorAfterRdApproval.ToString().ToLowerInvariant(), $"Whether Regional Director issuance approval routes back to the preparing Evaluator for printing and final release in tenant {tenantId}", cancellationToken, "Boolean");
         var normalizedEndorsementOnlyRoles = NormalizeEndorsementOnlyEvaluationRoles(dto.EndorsementOnlyEvaluationRoles);
         await SetOrUpdateConfigAsync(
             $"TenantConfig:{tenantId}:EndorsementOnlyEvaluationRoles",
@@ -253,9 +323,28 @@ public class RegionalConfigurationService : IRegionalConfigurationService
             await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:SupportPhone", dto.SupportPhone.Trim(), $"Support telephone contact for tenant {tenantId}", cancellationToken);
         }
 
+        if (!string.IsNullOrWhiteSpace(dto.SoaApprovalSignatoryMode))
+        {
+            var normalizedSoaSignatoryMode = SoaApprovalSignatoryModes.Normalize(dto.SoaApprovalSignatoryMode);
+            await SetOrUpdateConfigAsync(
+                $"TenantConfig:{tenantId}:SoaApprovalSignatoryMode",
+                normalizedSoaSignatoryMode,
+                $"Default signatory mode printed under Approved By on SOA reports for tenant {tenantId} (report display only; application logs always record the actual approving officer)",
+                cancellationToken);
+        }
+
         if (dto.ReportSignatories != null)
         {
             var s = dto.ReportSignatories;
+            var trimmedCommissionerName = (s.CommissionerName ?? string.Empty).Trim();
+            var resolvedCommissionerTitle = string.IsNullOrWhiteSpace(s.CommissionerTitle) ? "Commissioner" : s.CommissionerTitle.Trim();
+            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:Signatory:CommissionerName", trimmedCommissionerName, $"NTC Commissioner signatory name for tenant {tenantId}", cancellationToken);
+            await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:Signatory:CommissionerTitle", resolvedCommissionerTitle, $"NTC Commissioner signatory title for tenant {tenantId}", cancellationToken);
+            if (!string.IsNullOrWhiteSpace(trimmedCommissionerName))
+            {
+                await SetOrUpdateConfigAsync("GlobalSignatory:CommissionerName", trimmedCommissionerName, "Default NTC Commissioner signatory name across regions", cancellationToken);
+                await SetOrUpdateConfigAsync("GlobalSignatory:CommissionerTitle", resolvedCommissionerTitle, "Default NTC Commissioner signatory title across regions", cancellationToken);
+            }
             await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:Signatory:RegionalDirectorName", (s.RegionalDirectorName ?? string.Empty).Trim(), $"Regional Director signatory name for tenant {tenantId}", cancellationToken);
             await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:Signatory:RegionalDirectorTitle", string.IsNullOrWhiteSpace(s.RegionalDirectorTitle) ? "Regional Director" : s.RegionalDirectorTitle.Trim(), $"Regional Director signatory title for tenant {tenantId}", cancellationToken);
             await SetOrUpdateConfigAsync($"TenantConfig:{tenantId}:Signatory:ChiefEodName", (s.ChiefEodName ?? string.Empty).Trim(), $"Chief EOD signatory name for tenant {tenantId}", cancellationToken);
@@ -370,20 +459,24 @@ public class RegionalConfigurationService : IRegionalConfigurationService
     public async Task<ClientServiceVisibilitySummaryDto> GetClientServiceVisibilitySummaryAsync(
         CancellationToken cancellationToken = default)
     {
-        var activeTenantIds = await _context.Tenants
+        var activeTenants = await _context.Tenants
             .AsNoTracking()
             .Where(t => !t.IsDeleted && t.IsActive)
-            .Select(t => t.Id)
+            .Select(t => new { t.Id, t.Code })
             .ToListAsync(cancellationToken);
 
         var summary = new ClientServiceVisibilitySummaryDto();
-        if (activeTenantIds.Count == 0)
+        if (activeTenants.Count == 0)
         {
             return summary;
         }
 
-        foreach (var activeTenantId in activeTenantIds)
+        foreach (var activeTenant in activeTenants)
         {
+            var activeTenantId = activeTenant.Id;
+            var cleanCode = ExtractCodeDigits(activeTenant.Code ?? string.Empty);
+            if (string.IsNullOrWhiteSpace(cleanCode)) cleanCode = "00";
+
             var cfg = await _systemConfigRepository.GetByKeyAsync(
                 BuildVisibilityConfigKey(activeTenantId),
                 cancellationToken);
@@ -391,17 +484,32 @@ public class RegionalConfigurationService : IRegionalConfigurationService
 
             var comboCfg = await _systemConfigRepository.GetByKeyAsync(
                 $"TenantConfig:{activeTenantId}:AllowCombinationApplications",
-                cancellationToken);
+                cancellationToken)
+                ?? await _systemConfigRepository.GetByKeyAsync(
+                    $"RegionalConfig:{cleanCode}:AllowCombinationApplications",
+                    cancellationToken);
             summary.TenantCombinationApplicationsMap[activeTenantId] =
                 comboCfg != null
                 && bool.TryParse(comboCfg.Value, out var allowCombo)
                 && allowCombo;
+
+            var assessmentCfg = await _systemConfigRepository.GetByKeyAsync(
+                $"TenantConfig:{activeTenantId}:AllowAssessmentApplications",
+                cancellationToken)
+                ?? await _systemConfigRepository.GetByKeyAsync(
+                    $"RegionalConfig:{cleanCode}:AllowAssessmentApplications",
+                    cancellationToken);
+            summary.TenantAssessmentApplicationsMap[activeTenantId] =
+                assessmentCfg == null
+                || !bool.TryParse(assessmentCfg.Value, out var allowAssessment)
+                || allowAssessment;
         }
 
         // A service is globally hidden from the main client catalog when EVERY active regional office hides it
         HashSet<Guid>? intersection = null;
-        foreach (var activeTenantId in activeTenantIds)
+        foreach (var activeTenant in activeTenants)
         {
+            var activeTenantId = activeTenant.Id;
             var hiddenForTenant = summary.TenantVisibilityMap.TryGetValue(activeTenantId, out var vis)
                 ? vis.HiddenServiceIds.ToHashSet()
                 : new HashSet<Guid>();
@@ -483,6 +591,53 @@ public class RegionalConfigurationService : IRegionalConfigurationService
         "chief_eod",
         "legal"
     };
+
+    private async Task<List<string>> ResolveDefaultEndorsementOnlyEvaluationRolesAsync(
+        Guid tenantId,
+        CancellationToken cancellationToken)
+    {
+        var query = _context.Roles
+            .AsNoTracking()
+            .Where(r => !r.IsSystemRole);
+
+        if (tenantId != Guid.Empty)
+        {
+            query = query.Where(r => r.TenantId == null || r.TenantId == tenantId);
+        }
+        else
+        {
+            query = query.Where(r => r.TenantId == null);
+        }
+
+        var availableRoles = await query
+            .Select(r => new { r.Key, r.Name })
+            .ToListAsync(cancellationToken);
+
+        // If no roles are seeded yet (e.g., minimal unit-test in-memory context), fall back safely
+        if (availableRoles.Count == 0)
+        {
+            return new List<string>(DefaultEndorsementOnlyRoles);
+        }
+
+        var matchedDefaults = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var role in availableRoles)
+        {
+            if (!EvaluationTakePolicyHelper.MatchesConfiguredRole(role.Key, role.Name, DefaultEndorsementOnlyRoles))
+            {
+                continue;
+            }
+
+            var rawToken = !string.IsNullOrWhiteSpace(role.Key) ? role.Key : role.Name;
+            var normalized = EvaluationTakePolicyHelper.NormalizeRoleToken(rawToken);
+            if (!string.IsNullOrEmpty(normalized) && seen.Add(normalized))
+            {
+                matchedDefaults.Add(normalized);
+            }
+        }
+
+        return matchedDefaults;
+    }
 
     private static List<string> ParseEndorsementOnlyEvaluationRoles(string? rawJson)
     {

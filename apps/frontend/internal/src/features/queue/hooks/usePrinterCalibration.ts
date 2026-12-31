@@ -322,9 +322,11 @@ export function usePrinterCalibration({
       paperSize: PaperSize;
       outputMode: PrintOutputMode;
       orientation: PageOrientation;
+      orTemplate?: 'landscape' | 'portrait';
       customWidthMm?: number;
       customHeightMm?: number;
       displayLabel: string;
+      updatedByName?: string;
     }) => {
       saveUserReportPrintConfig(
         profileId,
@@ -332,19 +334,21 @@ export function usePrinterCalibration({
           paperSize: saveOpts.paperSize,
           outputMode: saveOpts.outputMode,
           orientation: saveOpts.orientation,
+          orTemplate: saveOpts.orTemplate,
           customWidthMm: saveOpts.customWidthMm,
           customHeightMm: saveOpts.customHeightMm,
           offsetXmm,
           offsetYmm,
           scalePercent,
           fieldOverrides,
+          updatedByName: saveOpts.updatedByName,
         },
         userId,
         activePrinterProfileId
       );
       const activePrinterName =
         printerProfiles.find((p) => p.id === activePrinterProfileId)?.name ?? 'Default Printer';
-      toast.success(`Calibration saved for ${saveOpts.displayLabel} (${activePrinterName})!`);
+      toast.success(`Saved on this device for ${saveOpts.displayLabel} (${activePrinterName}).`);
     },
     [
       profileId,

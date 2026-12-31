@@ -1,4 +1,5 @@
-import { useState, useMemo, useCallback } from 'react';
+import { useState, useMemo, useCallback, useEffect } from 'react';
+import { mutate as globalMutate } from 'swr';
 import {
   usePendingPayments,
   useOrBooklets,
@@ -10,6 +11,8 @@ import {
   useCashierRcdReport,
   useCancelledOrReport,
   mutateApplications,
+  matchesSwrKeyPrefix,
+  resolveEffectiveTenantId,
   PendingPaymentDto,
   OrBookletDto,
   OfficialReceiptDto,
@@ -19,6 +22,10 @@ import {
   PaymentMethod,
 } from '@edge/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
+import {
+  consumeRequestedReceiptTab,
+  subscribeReceiptTab,
+} from '../../shell/utils/globalSearchRegistry';
 
 export type ReceiptTab = 'pending_payments' | 'receipts' | 'booklets' | 'deposits' | 'accounts' | 'reports';
 
@@ -60,7 +67,13 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
   const canViewReportsTab = hasAccess && (normalizedOptions.canViewReportsTab ?? true);
 
   const { user } = useAuthContext();
-  const tenantId = hasAccess ? (user?.tenantId ?? '') : '';
+  const resolvedTenantId = resolveEffectiveTenantId(user?.tenantId) ?? '';
+  const tenantId = hasAccess ? resolvedTenantId : '';
+  const tenantName = user?.tenantName ?? 'Regional Office';
+  const userName =
+    user !== null && user !== undefined
+      ? [user.firstName, user.lastName].filter((part): part is string => typeof part === 'string' && part.trim().length > 0).join(' ') || user.email
+      : null;
   const currentUserId = user?.id ?? user?.email ?? null;
 
   const initialTab: ReceiptTab = canViewReceiptsTab
@@ -75,7 +88,52 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
     ? 'reports'
     : 'receipts';
 
-  const [activeTab, setActiveTab] = useState<ReceiptTab>(initialTab);
+  const isReceiptTabAllowed = useCallback(
+    (tab: ReceiptTab): boolean => {
+      switch (tab) {
+        case 'pending_payments':
+        case 'receipts':
+          return canViewReceiptsTab;
+        case 'booklets':
+          return canViewBookletsTab;
+        case 'deposits':
+          return canViewDepositsTab;
+        case 'accounts':
+          return canViewAccountsTab;
+        case 'reports':
+          return canViewReportsTab;
+      }
+    },
+    [canViewReceiptsTab, canViewBookletsTab, canViewDepositsTab, canViewAccountsTab, canViewReportsTab]
+  );
+
+  const [activeTab, setActiveTab] = useState<ReceiptTab>(() => {
+    const requested = consumeRequestedReceiptTab();
+    if (requested !== null) {
+      if (
+        (requested === 'pending_payments' || requested === 'receipts') && canViewReceiptsTab ||
+        (requested === 'booklets' && canViewBookletsTab) ||
+        (requested === 'deposits' && canViewDepositsTab) ||
+        (requested === 'accounts' && canViewAccountsTab) ||
+        (requested === 'reports' && canViewReportsTab)
+      ) {
+        return requested;
+      }
+    }
+    return initialTab;
+  });
+
+  useEffect(() => {
+    const requested = consumeRequestedReceiptTab();
+    if (requested !== null && isReceiptTabAllowed(requested)) {
+      setActiveTab(requested);
+    }
+    return subscribeReceiptTab((nextTab) => {
+      if (isReceiptTabAllowed(nextTab)) {
+        setActiveTab(nextTab);
+      }
+    });
+  }, [isReceiptTabAllowed]);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [paymentMethodFilter, setPaymentMethodFilter] = useState<string>('all');
@@ -101,7 +159,7 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
   const [reportSubTab, setReportSubTab] = useState<'rcd' | 'cancelled'>('rcd');
 
   // Compute ISO dates for reports
-  const { fromDate, toDate } = useMemo(() => {
+  const { fromDate, toDate, fromDateYmd, toDateYmd } = useMemo(() => {
     const now = new Date();
     const start = new Date(now);
     const end = new Date(now);
@@ -121,7 +179,19 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
       end.setHours(23, 59, 59, 999);
     }
 
-    return { fromDate: start.toISOString(), toDate: end.toISOString() };
+    const toYmd = (d: Date): string => {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      return `${y}-${m}-${dd}`;
+    };
+
+    return {
+      fromDate: start.toISOString(),
+      toDate: end.toISOString(),
+      fromDateYmd: toYmd(start),
+      toDateYmd: toYmd(end),
+    };
   }, [reportDateRange]);
 
   // Conditional tenant IDs to lazily call endpoints only when the tab or modal is active AND user has permission
@@ -147,12 +217,20 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
   const cancelledReportTenantId =
     canViewReportsTab && activeTab === 'reports' && reportSubTab === 'cancelled' ? tenantId : null;
 
+  const [debouncedSearch, setDebouncedSearch] = useState(searchQuery);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchQuery.trim());
+    }, 350);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
   // SWR hooks (Invoked on-demand per tab to prevent backend overload)
   const {
     pendingPayments,
     isLoading: isLoadingPendingPayments,
     mutate: mutatePendingPayments,
-  } = usePendingPayments(pendingPaymentsTenantId, searchQuery.trim().length > 0 ? searchQuery.trim() : undefined);
+  } = usePendingPayments(pendingPaymentsTenantId, debouncedSearch.length > 0 ? debouncedSearch : undefined);
 
   const {
     booklets,
@@ -174,7 +252,7 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
     tenantId: receiptsTenantId,
     status: isReceiptStatus(statusFilter) ? statusFilter : undefined,
     paymentMethod: isPaymentMethod(paymentMethodFilter) ? paymentMethodFilter : undefined,
-    search: searchQuery.trim().length > 0 ? searchQuery.trim() : undefined,
+    search: debouncedSearch.length > 0 ? debouncedSearch : undefined,
   });
 
   const {
@@ -230,32 +308,27 @@ export function useReceiptsState(options: UseReceiptsStateOptions | boolean = tr
     setSelectedPendingPayment(null);
   }, []);
 
-  const refreshAll = useCallback(() => {
-    void mutatePendingPayments();
-    void mutateBooklets();
-    void mutateNextOr();
-    void mutateReceipts();
-    void mutateUndeposited();
-    void mutateBankAccounts();
-    void mutateDeposits();
-    void mutateRcd();
-    void mutateCancelled();
-    void mutateApplications();
-  }, [
-    mutatePendingPayments,
-    mutateBooklets,
-    mutateNextOr,
-    mutateReceipts,
-    mutateUndeposited,
-    mutateBankAccounts,
-    mutateDeposits,
-    mutateRcd,
-    mutateCancelled,
-  ]);
+  const refreshAll = useCallback(async () => {
+    await Promise.all([
+      globalMutate(
+        (key: unknown) =>
+          matchesSwrKeyPrefix(key, ['/api/v2/receipts', '/api/v2/bank-accounts']),
+        undefined,
+        { revalidate: true }
+      ),
+      mutateApplications(),
+    ]);
+  }, []);
 
   return {
     tenantId,
+    tenantName,
+    userName,
     currentUserId,
+    fromDate,
+    toDate,
+    fromDateYmd,
+    toDateYmd,
     activeTab,
     setActiveTab,
     searchQuery,

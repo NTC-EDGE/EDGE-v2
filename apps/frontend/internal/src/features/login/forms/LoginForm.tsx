@@ -2,6 +2,7 @@ import React from "react";
 import { StyleSheet, View, Text, TouchableOpacity } from "react-native";
 import { COLORS, Button, FormFieldInput, Icon as LucideIcon, TYPOGRAPHY, useTheme } from "@edge/ui";
 import { useLoginForm } from "../hooks/useLoginForm";
+import { HumanVerificationBox } from "../components/HumanVerificationBox";
 
 export interface LoginFormProps {
   loginState: ReturnType<typeof useLoginForm>;
@@ -20,6 +21,9 @@ export function LoginForm({
     isSubmitting,
     isGoogleSubmitting,
     showGoogleSso,
+    requiresHumanCheck,
+    humanCheckRef,
+    onHumanVerificationChange,
   } = loginState;
 
   return (
@@ -57,6 +61,14 @@ export function LoginForm({
           Forgot Password?
         </Text>
       </TouchableOpacity>
+
+      {requiresHumanCheck ? (
+        <HumanVerificationBox
+          ref={humanCheckRef}
+          disabled={isSubmitting || isGoogleSubmitting}
+          onVerificationChange={onHumanVerificationChange}
+        />
+      ) : null}
 
       {/* Atomic Credentials Submit Button */}
       <Button

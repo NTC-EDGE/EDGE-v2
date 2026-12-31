@@ -23,7 +23,7 @@ export function SoaPaymentTab({
     ? app.applicantsList.filter((a: ApplicantItem) => a.status !== 'Incomplete' && a.status !== 'ForEndorsement').length
     : 1;
   const isEvaluationReady =
-    (app.status === 'Evaluating' || app.status === 'Approved' || app.status === 'Returned') &&
+    (app.status === 'Evaluating' || app.status === 'Approved' || app.status === 'ReturnedForEvaluation') &&
     eligibleApplicantsCount > 0;
 
   const canGenerateSoa = isEditable && isEvaluationReady;
@@ -41,20 +41,21 @@ export function SoaPaymentTab({
   }
 
   const isEvaluating = app.status === 'Evaluating';
-  const isForAccountant = app.status === 'ForAccountant';
+  const isReturnedForEvaluation = app.status === 'ReturnedForEvaluation';
+  const isReturnedForOp = app.status === 'ReturnedForOp';
+  const isForAccountant = app.status === 'ForAccountant' || isReturnedForOp;
   const isPendingPayment = app.status === 'PendingPayment';
   const isPaymentSubmitted = hasClientSubmittedPayment(app);
   const isSoaReturned =
-    app.status === 'Returned' ||
-    app.soaStatus === 'Returned' ||
-    (app.note !== undefined && (app.note.includes('SOA returned') || app.note.includes('Returned by Accountant'))) ||
-    (app.status === 'Evaluating' && app.correctionAuditTrail.some(c => c.action.includes('Returned by Accountant') || c.action.includes('SOA Returned')));
+    isReturnedForEvaluation ||
+    app.soaStatus === 'Returned';
 
   return (
     <ScrollView style={styles.tabContent} showsVerticalScrollIndicator={false}>
       <SoaStatusBanners
         isEvaluating={isEvaluating}
         isForAccountant={isForAccountant}
+        isReturnedForOp={isReturnedForOp}
         isPendingPayment={isPendingPayment}
         isPaymentSubmitted={isPaymentSubmitted}
         isSoaReturned={isSoaReturned}

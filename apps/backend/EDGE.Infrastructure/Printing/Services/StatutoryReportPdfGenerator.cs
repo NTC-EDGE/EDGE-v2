@@ -37,18 +37,31 @@ public sealed class StatutoryReportPdfGenerator : IStatutoryReportPdfGenerator
             Signatories = data.Signatories,
             SecondaryFilter = data.SecondaryFilter,
             ServiceTypeFilter = data.ServiceTypeFilter,
+            RoleFilter = data.RoleFilter,
             FieldOfficeFilter = data.FieldOfficeFilter,
             Applications = data.Applications,
             Transactions = data.Transactions,
             PaidTransactions = data.PaidTransactions,
             OfficialReceipts = data.OfficialReceipts,
+            CancelledOfficialReceipts = data.CancelledOfficialReceipts,
+            OrBooklets = data.OrBooklets,
             YtdPaidTransactions = data.YtdPaidTransactions,
             YtdOfficialReceipts = data.YtdOfficialReceipts,
             BankDeposits = data.BankDeposits,
             FeedbackCount = data.FeedbackCount,
             AverageCsat = data.AverageCsat,
             ArtaCsmData = data.ArtaCsmData,
-            UacsCatalog = data.UacsCatalog
+            UacsCatalog = data.UacsCatalog,
+            StaffProcessingReport = data.StaffProcessingReport,
+            ExpiringAuthorizationsReport = data.ExpiringAuthorizationsReport,
+            ExpiryStatusFilter = data.ExpiryStatusFilter,
+            DocumentTypeFilter = data.DocumentTypeFilter,
+            RenewalStatusFilter = data.RenewalStatusFilter,
+            SoaReport = data.SoaReport,
+            OpReport = data.OpReport,
+            BillingStatusFilter = data.BillingStatusFilter,
+            FilingIntentFilter = data.FilingIntentFilter,
+            PaymentMethodFilter = data.PaymentMethodFilter
         };
 
         return _printingService.PrintStatutoryReport(model);

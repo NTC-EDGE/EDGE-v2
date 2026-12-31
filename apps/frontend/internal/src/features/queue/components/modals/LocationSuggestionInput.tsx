@@ -284,6 +284,8 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     fontSize: 13,
     fontFamily: TYPOGRAPHY.fonts.primary,
+    backgroundColor: "transparent",
+    borderWidth: 0,
   },
   rightBtn: {
     padding: 6,

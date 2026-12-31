@@ -28,14 +28,17 @@ import { useAppNavigation } from "../../../navigation/types";
 import { useTabQueryParam } from "../../../hooks/useTabQueryParam";
 import {
   TabType,
+  consumeRequestedAccountSettingsTab,
   getErrorMessage,
   isObjectWithCreatePassword,
   calculatePasswordStrength,
   validatePasswordChange,
 } from "../utils/settingsUtils";
 import { HelpAndSupportTab } from "../components/HelpAndSupportTab";
+import { PrintSettingsTab } from "../components/PrintSettingsTab";
+import { subscribeAccountSettingsTab } from "../../shell/utils/globalSearchRegistry";
 
-const VALID_SETTINGS_TABS: readonly TabType[] = ["profile", "security", "appearance", "support"];
+const VALID_SETTINGS_TABS: readonly TabType[] = ["profile", "security", "appearance", "printers", "support"];
 
 export function SettingsScreen(): React.ReactElement {
   const { colors, isDark, setMode } = useTheme();
@@ -47,6 +50,16 @@ export function SettingsScreen(): React.ReactElement {
 
   const [activeTab, setActiveTab] = useTabQueryParam<TabType>("tab", "profile", VALID_SETTINGS_TABS);
   const [isEditingProfile, setIsEditingProfile] = useState(false);
+
+  useEffect(() => {
+    const requested = consumeRequestedAccountSettingsTab();
+    if (requested !== null) {
+      setActiveTab(requested);
+    }
+    return subscribeAccountSettingsTab((nextTab) => {
+      setActiveTab(nextTab);
+    });
+  }, [setActiveTab]);
 
   const handleBackToDashboard = () => {
     navigation.navigate("Dashboard");
@@ -132,19 +145,7 @@ export function SettingsScreen(): React.ReactElement {
     setProfileSuccess("");
 
     try {
-      const profileChanged =
-        firstName.trim() !== (clerkUser.firstName ?? "") ||
-        lastName.trim() !== (clerkUser.lastName ?? "") ||
-        username.trim() !== (clerkUser.username ?? "");
-
-      if (profileChanged) {
-        await clerkUser.update({
-          firstName: firstName.trim(),
-          lastName: lastName.trim(),
-          username: username.trim() || undefined,
-        });
-      }
-
+      // Update profile through backend API (syncs DB + Clerk Backend API without triggering session_reverification_required - Row 85)
       const [, dbErr] = await userService.updateMyProfile({
         firstName: firstName.trim(),
         lastName: lastName.trim(),
@@ -153,8 +154,17 @@ export function SettingsScreen(): React.ReactElement {
         contactNumber: phone.trim(),
       });
 
-      if (dbErr) {
-        console.warn("[SettingsScreen] Backend profile sync warning:", dbErr);
+      if (dbErr !== null && dbErr !== undefined) {
+        setProfileError(getErrorMessage(dbErr));
+        return;
+      }
+
+      if (typeof clerkUser.reload === "function") {
+        try {
+          await clerkUser.reload();
+        } catch {
+          // Ignore optional Clerk client cache reload error
+        }
       }
 
       setProfileSuccess("Profile details updated successfully.");
@@ -217,6 +227,7 @@ export function SettingsScreen(): React.ReactElement {
     { id: "profile", label: "Profile", icon: "user" },
     { id: "security", label: "Security", icon: "shield" },
     { id: "appearance", label: "Appearance", icon: "sun" },
+    { id: "printers", label: "Printers & Forms", icon: "printer" },
     { id: "support", label: "Help & Support", icon: "help-circle" },
   ];
 
@@ -595,6 +606,12 @@ export function SettingsScreen(): React.ReactElement {
                     trackColor={{ false: colors.border, true: colors.brand.primary }}
                   />
                 </View>
+              </AnimatedCard>
+            )}
+
+            {activeTab === "printers" && (
+              <AnimatedCard delay={0} padding={0}>
+                <PrintSettingsTab />
               </AnimatedCard>
             )}
 

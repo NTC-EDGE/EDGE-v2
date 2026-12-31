@@ -6,11 +6,16 @@ import {
   TouchableOpacity,
   ScrollView,
   ActivityIndicator,
-  Platform,
   useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
 import { CashierRcdReportDto, CancelledOrReportDto } from '@edge/api';
+
+const REPORT_DATE_RANGES: ReadonlyArray<'today' | 'this_week' | 'this_month'> = [
+  'today',
+  'this_week',
+  'this_month',
+];
 
 interface CashierReportsTabProps {
   reportSubTab: 'rcd' | 'cancelled';
@@ -21,6 +26,7 @@ interface CashierReportsTabProps {
   isLoadingRcd: boolean;
   cancelledReport?: CancelledOrReportDto;
   isLoadingCancelled: boolean;
+  onPreviewCoaRcd: () => void;
 }
 
 export function CashierReportsTab({
@@ -32,16 +38,11 @@ export function CashierReportsTab({
   isLoadingRcd,
   cancelledReport,
   isLoadingCancelled,
+  onPreviewCoaRcd,
 }: CashierReportsTabProps) {
   const { colors } = useTheme();
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
-
-  const handlePrint = () => {
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.print();
-    }
-  };
 
   return (
     <View style={styles.container}>
@@ -100,7 +101,7 @@ export function CashierReportsTab({
         <View style={[styles.rangeAndPrintRow, { borderTopColor: colors.border }]}>
           {/* Date Range Chips */}
           <View style={styles.rangeRow}>
-            {(['today', 'this_week', 'this_month'] as const).map((r) => {
+            {REPORT_DATE_RANGES.map((r) => {
               const isSelected = reportDateRange === r;
               const label = r === 'today' ? 'Today' : r === 'this_week' ? 'This Week' : 'This Month';
               return (
@@ -128,11 +129,11 @@ export function CashierReportsTab({
           </View>
 
           <TouchableOpacity
-            onPress={handlePrint}
+            onPress={onPreviewCoaRcd}
             style={[styles.printBtn, { backgroundColor: colors.brand.primary }]}
           >
             <Lucide name="printer" size={16} color="#fff" />
-            <Text style={styles.printBtnText}>Print Official Report</Text>
+            <Text style={styles.printBtnText}>Print Official COA RCD</Text>
           </TouchableOpacity>
         </View>
       </View>

@@ -1,5 +1,12 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
-import { chatService, Conversation, safeAsync, realTimeService } from '@edge/api';
+import {
+  chatService,
+  Conversation,
+  safeAsync,
+  realTimeService,
+  emitRealtimeDomainEvent,
+  subscribeRealtimeDomainEvent,
+} from '@edge/api';
 import { useTabQueryParam } from '../../../hooks/useTabQueryParam';
 
 export type ChatFilter = 'All' | 'Unread' | 'Direct' | 'Group' | 'Archived';
@@ -10,11 +17,19 @@ export interface ExtendedConversation extends Conversation {
   isArchived?: boolean;
 }
 
-export function useChatConversations(tenantId?: string, currentUserId?: string) {
+export function useChatConversations(
+  tenantId?: string,
+  currentUserId?: string,
+  options?: { syncUrlTab?: boolean }
+) {
+  const syncUrlTab = options?.syncUrlTab ?? true;
   const [conversations, setConversations] = useState<ExtendedConversation[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
-  const [filter, setFilter] = useTabQueryParam<ChatFilter>('tab', 'All', VALID_CHAT_FILTERS);
+  const [urlFilter, setUrlFilter] = useTabQueryParam<ChatFilter>('tab', 'All', VALID_CHAT_FILTERS);
+  const [localFilter, setLocalFilter] = useState<ChatFilter>('All');
+  const filter: ChatFilter = syncUrlTab ? urlFilter : localFilter;
+  const setFilter = syncUrlTab ? setUrlFilter : setLocalFilter;
   const [searchQuery, setSearchQuery] = useState<string>('');
 
   const fetchConversations = useCallback(async () => {
@@ -41,14 +56,24 @@ export function useChatConversations(tenantId?: string, currentUserId?: string) 
     });
 
     const unsubMsg = realTimeService.onReceiveMessage((msg) => {
+      const isSelfMessage =
+        typeof currentUserId === 'string' &&
+        currentUserId.length > 0 &&
+        msg.senderId === currentUserId;
       setConversations((prev) =>
         prev.map((c) => {
           if (c.id === msg.conversationId) {
+            const previewText =
+              msg.content && msg.content.trim().length > 0
+                ? msg.content
+                : Array.isArray(msg.attachments) && msg.attachments.length > 0
+                  ? '[Attachment]'
+                  : '';
             return {
               ...c,
-              lastMessagePreview: msg.content,
+              lastMessagePreview: previewText,
               lastMessageAt: msg.createdAt,
-              unreadCount: c.unreadCount + 1,
+              unreadCount: isSelfMessage ? c.unreadCount : c.unreadCount + 1,
             };
           }
           return c;
@@ -56,17 +81,23 @@ export function useChatConversations(tenantId?: string, currentUserId?: string) 
       );
     });
 
+    const unsubDomain = subscribeRealtimeDomainEvent('chat', () => {
+      void fetchConversations();
+    });
+
     return () => {
       unsubConv();
       unsubMsg();
+      unsubDomain();
     };
-  }, [fetchConversations]);
+  }, [fetchConversations, currentUserId]);
 
   const markAsRead = useCallback(async (conversationId: string) => {
     setConversations((prev) =>
       prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: 0 } : c))
     );
     await safeAsync(chatService.markAsRead(conversationId));
+    emitRealtimeDomainEvent('chat');
   }, []);
 
   const markAsUnread = useCallback(async (conversationId: string) => {
@@ -74,6 +105,7 @@ export function useChatConversations(tenantId?: string, currentUserId?: string) 
       prev.map((c) => (c.id === conversationId ? { ...c, unreadCount: Math.max(1, c.unreadCount + 1) } : c))
     );
     await safeAsync(chatService.markAsUnread(conversationId));
+    emitRealtimeDomainEvent('chat');
   }, []);
 
   const archiveConversation = useCallback(async (conversationId: string) => {

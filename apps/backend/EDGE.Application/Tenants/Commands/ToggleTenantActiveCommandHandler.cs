@@ -73,7 +73,9 @@ public class ToggleTenantActiveCommandHandler : IRequestHandler<ToggleTenantActi
                 ApplicationStatus.Submitted => "Submitted in Evaluator Queue",
                 ApplicationStatus.Evaluating => "Under Evaluation",
                 ApplicationStatus.Returned => "Returned Awaiting Client Compliance",
+                ApplicationStatus.ReturnedForEvaluation => "Returned for Evaluation",
                 ApplicationStatus.ForAccountant => "With Accountant for SOA Review",
+                ApplicationStatus.ReturnedForOp => "Returned for Order of Payment",
                 ApplicationStatus.PendingPayment => "Pending Cashier Payment / Collection",
                 ApplicationStatus.ForIssuance => "Paid & Awaiting Document Issuance",
                 _ => kvp.Key.ToString()

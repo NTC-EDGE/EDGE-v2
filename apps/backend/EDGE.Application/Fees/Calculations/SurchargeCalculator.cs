@@ -1,65 +1,125 @@
 using System;
+using System.Collections.Generic;
+using System.Globalization;
 using EDGE.Domain.Constants;
 
 namespace EDGE.Application.Fees.Calculations;
 
+public sealed record SurchargeTierResult(
+    decimal RateMultiplier,
+    decimal Percentage,
+    string FormattedDuration,
+    string Description
+);
+
 public static class SurchargeCalculator
 {
     /// <summary>
-    /// Computes statutory NTC late renewal surcharge multiplier and description using
-    /// exact calendar-month boundaries per NTC Regional Offices Citizen's Charter (3rd Edition, July 1, 2026):
-    /// - 0% if filed on or before expiration date
-    /// - 50% if filed 1 day to 6 calendar months after expiration date (eval &lt;= exp.AddMonths(6))
-    /// - 100% if filed 6 months + 1 day up to 1 calendar year after expiration date (eval &lt;= exp.AddYears(1))
-    /// - +50% for every additional 6 calendar months delay thereafter (eval &lt;= exp.AddMonths(12 + 6 * k))
+    /// Computes exact human-readable elapsed duration between an expiration date and evaluation date
+    /// (e.g., "1 yr, 5 mos", "6 mos, 12 days", "15 days").
     /// </summary>
-    public static (decimal RateMultiplier, string Description) CalculateSurchargeTier(DateTime expirationDate, DateTime asOfDate)
+    public static string FormatExpiredDuration(DateTime expirationDate, DateTime asOfDate)
     {
         var expDate = NormalizeToUtcDate(expirationDate);
         var evalDate = NormalizeToUtcDate(asOfDate);
 
         if (evalDate <= expDate)
         {
-            return (0m, "On time (No surcharge)");
+            return "On time";
+        }
+
+        int years = 0;
+        var cursor = expDate;
+        while (cursor.AddYears(1) <= evalDate)
+        {
+            cursor = cursor.AddYears(1);
+            years++;
+        }
+
+        int months = 0;
+        while (cursor.AddMonths(1) <= evalDate)
+        {
+            cursor = cursor.AddMonths(1);
+            months++;
+        }
+
+        int days = (int)(evalDate - cursor).TotalDays;
+
+        var parts = new List<string>(3);
+        if (years > 0) parts.Add(years == 1 ? "1 yr" : $"{years} yrs");
+        if (months > 0) parts.Add(months == 1 ? "1 mo" : $"{months} mos");
+        if (days > 0 && years == 0) parts.Add(days == 1 ? "1 day" : $"{days} days");
+        if (parts.Count == 0 && days > 0) parts.Add(days == 1 ? "1 day" : $"{days} days");
+
+        return parts.Count > 0 ? string.Join(", ", parts) : "0 days";
+    }
+
+    /// <summary>
+    /// Computes statutory NTC late renewal surcharge multiplier, percentage (e.g., 150 for 1.5x),
+    /// human-readable expired duration (e.g., "1 yr, 5 mos"), and SOA line description using
+    /// exact calendar-month boundaries per NTC Regional Offices Citizen's Charter (3rd Edition, July 1, 2026):
+    /// - 0% (0.0) if filed on or before expiration date
+    /// - 50% (0.5) if filed 1 day to 6 calendar months after expiration date (eval &lt;= exp.AddMonths(6))
+    /// - 100% (1.0) if filed 6 months + 1 day up to 1 calendar year after expiration date (eval &lt;= exp.AddYears(1))
+    /// - 150% (1.5) if filed 1 year + 1 day up to 1 year 6 months after expiration date (e.g. 1 yr 5 mos -&gt; 1.5 / 150%)
+    /// - +50% (+0.5) for every additional 6 calendar months delay thereafter (eval &lt;= exp.AddMonths(12 + 6 * k))
+    /// </summary>
+    public static SurchargeTierResult CalculateSurchargeTierDetailed(DateTime expirationDate, DateTime asOfDate)
+    {
+        var expDate = NormalizeToUtcDate(expirationDate);
+        var evalDate = NormalizeToUtcDate(asOfDate);
+
+        if (evalDate <= expDate)
+        {
+            return new SurchargeTierResult(0m, 0m, "On time", "On time (No surcharge)");
         }
 
         var daysLate = (int)(evalDate - expDate).TotalDays;
         if (daysLate <= 0)
         {
-            return (0m, "On time (No surcharge)");
+            return new SurchargeTierResult(0m, 0m, "On time", "On time (No surcharge)");
         }
+
+        var durationLabel = FormatExpiredDuration(expDate, evalDate);
+        decimal multiplier;
 
         var sixMonthsBoundary = expDate.AddMonths(6);
+        var oneYearBoundary = expDate.AddYears(1);
         if (evalDate <= sixMonthsBoundary)
         {
-            return (
-                FeeConstants.Surcharges.Tier1Multiplier,
-                $"1 day to 6 months late ({FeeConstants.Surcharges.Tier1Multiplier:P0} surcharge; {daysLate:N0} day(s) after {expDate:yyyy-MM-dd})"
-            );
+            multiplier = FeeConstants.Surcharges.Tier1Multiplier;
         }
-
-        var oneYearBoundary = expDate.AddYears(1);
-        if (evalDate <= oneYearBoundary)
+        else if (evalDate <= oneYearBoundary)
         {
-            return (
-                FeeConstants.Surcharges.Tier2Multiplier,
-                $"Over 6 months to 1 year late ({FeeConstants.Surcharges.Tier2Multiplier:P0} surcharge; {daysLate:N0} day(s) after {expDate:yyyy-MM-dd})"
-            );
+            multiplier = FeeConstants.Surcharges.Tier2Multiplier;
         }
-
-        int additionalHalfYears = 1;
-        while (evalDate > expDate.AddMonths(12 + (additionalHalfYears * 6)))
+        else
         {
-            additionalHalfYears++;
+            int additionalHalfYears = 1;
+            while (evalDate > expDate.AddMonths(12 + (additionalHalfYears * 6)))
+            {
+                additionalHalfYears++;
+            }
+
+            multiplier = FeeConstants.Surcharges.Tier2Multiplier
+                + (additionalHalfYears * FeeConstants.Surcharges.ExcessStepMultiplier);
         }
 
-        var totalMultiplier = FeeConstants.Surcharges.Tier2Multiplier
-            + (additionalHalfYears * FeeConstants.Surcharges.ExcessStepMultiplier);
+        var percentage = Math.Round(multiplier * 100m, 2, MidpointRounding.AwayFromZero);
+        var multStr = multiplier.ToString("0.##", CultureInfo.InvariantCulture);
+        var description = $"Expired {durationLabel} ({multStr}x / {percentage:0.##}% surcharge; expired {expDate:yyyy-MM-dd})";
 
-        return (
-            totalMultiplier,
-            $"Over {12 + ((additionalHalfYears - 1) * 6)} months late ({totalMultiplier:P0} surcharge; {daysLate:N0} day(s) after {expDate:yyyy-MM-dd})"
-        );
+        return new SurchargeTierResult(multiplier, percentage, durationLabel, description);
+    }
+
+    /// <summary>
+    /// Computes statutory NTC late renewal surcharge multiplier and description using
+    /// exact calendar-month boundaries per NTC Regional Offices Citizen's Charter (3rd Edition, July 1, 2026).
+    /// </summary>
+    public static (decimal RateMultiplier, string Description) CalculateSurchargeTier(DateTime expirationDate, DateTime asOfDate)
+    {
+        var detailed = CalculateSurchargeTierDetailed(expirationDate, asOfDate);
+        return (detailed.RateMultiplier, detailed.Description);
     }
 
     /// <summary>

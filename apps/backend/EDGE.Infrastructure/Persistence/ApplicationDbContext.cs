@@ -67,6 +67,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
     public DbSet<ServiceFormula> ServiceFormulas => Set<ServiceFormula>();
     public DbSet<ServiceVariantFormula> ServiceVariantFormulas => Set<ServiceVariantFormula>();
     public DbSet<ServiceVariantElementFormula> ServiceVariantElementFormulas => Set<ServiceVariantElementFormula>();
+    public DbSet<ServiceVariantComputationRule> ServiceVariantComputationRules => Set<ServiceVariantComputationRule>();
     public DbSet<Element> Elements => Set<Element>();
     public DbSet<ServiceCategory> ServiceCategories => Set<ServiceCategory>();
     public DbSet<Service> Services => Set<Service>();
@@ -501,6 +502,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .WithMany()
                   .HasForeignKey(e => e.ScheduleId)
                   .OnDelete(DeleteBehavior.SetNull);
+            entity.HasIndex(e => e.ServiceNoteId);
+            entity.HasOne(e => e.ServiceNote)
+                  .WithMany()
+                  .HasForeignKey(e => e.ServiceNoteId)
+                  .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<ApplicationApplicant>(entity =>
@@ -584,6 +590,9 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
         // ServiceNote entity configuration
         modelBuilder.Entity<ServiceNote>(entity =>
         {
+            entity.Property(e => e.Title).HasMaxLength(200);
+            entity.HasIndex(e => new { e.ServiceId, e.ServiceVariantId, e.TenantId });
+
             entity.HasOne(e => e.Service)
                   .WithMany(s => s.ServiceNotes)
                   .HasForeignKey(e => e.ServiceId)
@@ -593,6 +602,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .WithMany(sv => sv.ServiceNotes)
                   .HasForeignKey(e => e.ServiceVariantId)
                   .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(e => e.Tenant)
+                  .WithMany()
+                  .HasForeignKey(e => e.TenantId)
+                  .OnDelete(DeleteBehavior.SetNull);
         });
 
         // UacsAccount entity configuration
@@ -722,6 +736,35 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .OnDelete(DeleteBehavior.Cascade);
         });
 
+        // ServiceVariantComputationRule entity configuration
+        modelBuilder.Entity<ServiceVariantComputationRule>(entity =>
+        {
+            entity.HasKey(e => e.Id);
+            entity.Property(e => e.RuleName).IsRequired().HasMaxLength(250);
+            entity.Property(e => e.Description).HasMaxLength(1000);
+            entity.Property(e => e.RuleMode).IsRequired().HasMaxLength(32).HasDefaultValue("Primary");
+            entity.Property(e => e.ConditionsJson).IsRequired().HasColumnType("jsonb").HasDefaultValue("{}");
+            entity.Property(e => e.FormulaExpression).IsRequired().HasMaxLength(500);
+            entity.Property(e => e.FeeRatesJson).IsRequired().HasColumnType("jsonb").HasDefaultValue("{}");
+            entity.Property(e => e.Priority).HasDefaultValue(100);
+            entity.Property(e => e.IsActive).HasDefaultValue(true);
+            entity.Property(e => e.IsSystemSeeded).HasDefaultValue(false);
+
+            entity.HasOne(d => d.ServiceVariant)
+                  .WithMany()
+                  .HasForeignKey(d => d.ServiceVariantId)
+                  .OnDelete(DeleteBehavior.Cascade);
+
+            entity.HasOne(d => d.Form)
+                  .WithMany()
+                  .HasForeignKey(d => d.FormId)
+                  .IsRequired(false)
+                  .OnDelete(DeleteBehavior.SetNull);
+
+            entity.HasIndex(e => new { e.ServiceVariantId, e.Priority });
+            entity.HasIndex(e => e.FormId);
+        });
+
         // ServiceVariantElementFormula entity configuration
         modelBuilder.Entity<ServiceVariantElementFormula>(entity =>
         {
@@ -808,12 +851,17 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.Title).HasMaxLength(200);
             entity.Property(e => e.Code).HasMaxLength(50);
             entity.HasIndex(e => e.TenantId);
+            entity.HasIndex(e => e.ServiceId);
             entity.HasIndex(e => e.Code);
             entity.HasIndex(e => new { e.TenantId, e.Code });
             entity.HasOne(e => e.Tenant)
                   .WithMany()
                   .HasForeignKey(e => e.TenantId)
                   .OnDelete(DeleteBehavior.Cascade);
+            entity.HasOne(e => e.Service)
+                  .WithMany()
+                  .HasForeignKey(e => e.ServiceId)
+                  .OnDelete(DeleteBehavior.SetNull);
         });
 
         modelBuilder.Entity<OrderOfPayment>(entity =>
@@ -846,6 +894,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.FromStatus).HasConversion<string>();
             entity.Property(e => e.ToStatus).HasConversion<string>();
             entity.Property(e => e.PerformedByUserId).IsRequired(false);
+            entity.Property(e => e.TargetStage).HasMaxLength(100);
         });
 
         modelBuilder.Entity<SoaHistory>(entity =>
@@ -867,13 +916,31 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.FormNumber).IsRequired().HasMaxLength(100);
             entity.Property(e => e.LicenseNumber).HasMaxLength(100);
             entity.Property(e => e.CallSign).HasMaxLength(50);
-            entity.Property(e => e.DocumentType).HasMaxLength(50);
+            entity.Property(e => e.DocumentType).HasMaxLength(100);
             entity.Property(e => e.IssuedByStaffName).IsRequired().HasMaxLength(200);
             entity.Property(e => e.OriginalEvaluatorName).HasMaxLength(200);
+            entity.Property(e => e.ApprovalStage)
+                  .HasConversion<string>()
+                  .IsRequired()
+                  .HasMaxLength(50)
+                  .HasDefaultValue(IssuanceApprovalStage.Released);
+            entity.Property(e => e.PreparedByStaffName).HasMaxLength(200);
+            entity.Property(e => e.EndorsedToName).HasMaxLength(200);
+            entity.Property(e => e.EndorsedToRole).HasMaxLength(100);
+            entity.Property(e => e.ChiefApprovedByName).HasMaxLength(200);
+            entity.Property(e => e.RdApprovedByName).HasMaxLength(200);
+            entity.Property(e => e.IssuanceReturnRemarks).HasMaxLength(1000);
             entity.Property(e => e.OfficialReceiptNumber).HasMaxLength(100);
             entity.Property(e => e.QrVerificationCode).HasMaxLength(200);
 
+            entity.HasIndex(e => e.ServiceNoteId);
+            entity.HasOne(e => e.ServiceNote)
+                  .WithMany()
+                  .HasForeignKey(e => e.ServiceNoteId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
             entity.HasIndex(e => e.ApplicationId);
+            entity.HasIndex(e => e.ApprovalStage);
             entity.HasIndex(e => e.FormNumber);
             entity.HasIndex(e => e.LicenseNumber);
             entity.HasIndex(e => e.CallSign);
@@ -947,6 +1014,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
                   .HasForeignKey(e => e.DepositId)
                   .OnDelete(DeleteBehavior.SetNull);
 
+            entity.HasOne(e => e.DstDeposit)
+                  .WithMany(d => d.DstReceipts)
+                  .HasForeignKey(e => e.DstDepositId)
+                  .OnDelete(DeleteBehavior.SetNull);
+
             entity.HasOne(e => e.IssuedByUser)
                   .WithMany()
                   .HasForeignKey(e => e.IssuedByUserId)
@@ -987,6 +1059,7 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
             entity.Property(e => e.CashAmount).HasColumnType("decimal(18,2)");
             entity.Property(e => e.CheckAmount).HasColumnType("decimal(18,2)");
             entity.Property(e => e.Status).HasConversion<string>();
+            entity.Property(e => e.DepositCategory).IsRequired().HasMaxLength(30).HasDefaultValue("General");
             entity.HasIndex(e => new { e.TenantId, e.DepositDate });
 
             entity.HasOne(e => e.BankAccount)

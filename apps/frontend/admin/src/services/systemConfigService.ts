@@ -32,6 +32,31 @@ export interface UpdateSystemConfigRequest {
   description: string;
 }
 
+export interface SendTestEmailRequest {
+  recipientEmail: string;
+  emailEnabled?: boolean;
+  smtpServer?: string;
+  smtpPort?: number;
+  useSsl?: boolean;
+  smtpUsername?: string;
+  smtpPassword?: string;
+  fromEmail?: string;
+  fromName?: string;
+}
+
+export interface SendTestEmailResult {
+  succeeded: boolean;
+  simulated: boolean;
+  message: string;
+  errorDetail: string | null;
+  resolvedHost: string | null;
+  resolvedPort: number;
+  useSsl: boolean;
+  fromAddress: string | null;
+  hasCredentials: boolean;
+  durationMs: number;
+}
+
 export function useSystemConfigService() {
   const { useQuery, post, put, del } = useApi();
 
@@ -72,11 +97,16 @@ export function useSystemConfigService() {
     return del<ReportLogoMetadataDto>(`/api/v2/system-config/report-logos/${slot}`);
   };
 
+  const sendTestEmail = async (request: SendTestEmailRequest): Promise<SendTestEmailResult> => {
+    return post<SendTestEmailResult, SendTestEmailRequest>('/api/v2/system-config/email/test', request);
+  };
+
   return {
     useSystemConfigs,
     updateSystemConfig,
     useReportLogosConfiguration,
     uploadReportLogo,
     resetReportLogo,
+    sendTestEmail,
   };
 }

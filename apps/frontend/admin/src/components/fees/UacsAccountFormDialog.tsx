@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { AlertCircle } from "lucide-react";
-import { CreateUacsAccountPayload, UacsAccountDto } from "@edge/api";
+import { CreateUacsAccountPayload, parseApiError, UacsAccountDto } from "@edge/api";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -151,12 +151,9 @@ export function UacsAccountFormDialog({
         account !== null ? account.id : null
       );
       onOpenChange(false);
-    } catch (err) {
-      const msg =
-        err instanceof Error && err.message.trim().length > 0
-          ? err.message
-          : "Failed to save UACS account.";
-      setErrorMsg(msg);
+    } catch (err: unknown) {
+      console.error("[UacsAccountFormDialog] Save failed:", err);
+      setErrorMsg(parseApiError(err, "Failed to save UACS account."));
     } finally {
       setSubmitting(false);
     }

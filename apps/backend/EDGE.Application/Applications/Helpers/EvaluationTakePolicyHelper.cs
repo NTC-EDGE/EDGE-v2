@@ -41,6 +41,14 @@ public static class EvaluationTakePolicyHelper
         };
     }
 
+    public static string CompactRoleToken(string? raw)
+    {
+        var normalized = NormalizeRoleToken(raw);
+        return string.IsNullOrEmpty(normalized)
+            ? string.Empty
+            : normalized.Replace("_", string.Empty, StringComparison.Ordinal);
+    }
+
     public static bool MatchesConfiguredRole(
         string? roleKey,
         string? roleName,
@@ -52,6 +60,7 @@ public static class EvaluationTakePolicyHelper
         }
 
         var normalizedConfigured = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var compactConfigured = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var exactConfigured = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in configuredRoles)
         {
@@ -61,10 +70,15 @@ public static class EvaluationTakePolicyHelper
             if (!string.IsNullOrEmpty(norm))
             {
                 normalizedConfigured.Add(norm);
+                var compact = norm.Replace("_", string.Empty, StringComparison.Ordinal);
+                if (!string.IsNullOrEmpty(compact))
+                {
+                    compactConfigured.Add(compact);
+                }
             }
         }
 
-        if (normalizedConfigured.Count == 0)
+        if (normalizedConfigured.Count == 0 && exactConfigured.Count == 0)
         {
             return false;
         }
@@ -79,9 +93,18 @@ public static class EvaluationTakePolicyHelper
             }
 
             var norm = NormalizeRoleToken(candidate);
-            if (!string.IsNullOrEmpty(norm) && normalizedConfigured.Contains(norm))
+            if (!string.IsNullOrEmpty(norm))
             {
-                return true;
+                if (normalizedConfigured.Contains(norm))
+                {
+                    return true;
+                }
+
+                var compact = norm.Replace("_", string.Empty, StringComparison.Ordinal);
+                if (!string.IsNullOrEmpty(compact) && compactConfigured.Contains(compact))
+                {
+                    return true;
+                }
             }
         }
 
@@ -137,9 +160,10 @@ public static class EvaluationTakePolicyHelper
             return false;
         }
 
-        // Entering Evaluating from Submitted/Returned, or claiming an unclaimed Evaluating record
+        // Entering Evaluating from Submitted/Returned/ReturnedForEvaluation, or claiming an unclaimed Evaluating record
         return previousStatus == ApplicationStatus.Submitted ||
                previousStatus == ApplicationStatus.Returned ||
+               previousStatus == ApplicationStatus.ReturnedForEvaluation ||
                previousStatus == ApplicationStatus.Evaluating;
     }
 
@@ -168,7 +192,7 @@ public static class EvaluationTakePolicyHelper
                          h.Action.Contains("approved", StringComparison.OrdinalIgnoreCase) ||
                          h.Action.Contains("forwarded", StringComparison.OrdinalIgnoreCase))) ||
                     (!string.IsNullOrWhiteSpace(h.Remarks) && h.Remarks.Contains("returned", StringComparison.OrdinalIgnoreCase)) ||
-                    h.ToStatus is ApplicationStatus.Returned or ApplicationStatus.ForAccountant or ApplicationStatus.PendingPayment or ApplicationStatus.Completed or ApplicationStatus.Approved);
+                    h.ToStatus is ApplicationStatus.Returned or ApplicationStatus.ReturnedForEvaluation or ApplicationStatus.ReturnedForOp or ApplicationStatus.ForAccountant or ApplicationStatus.PendingPayment or ApplicationStatus.Completed or ApplicationStatus.Approved);
 
                 if (!wasReturnedOrAdvanced)
                 {

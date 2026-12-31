@@ -42,7 +42,11 @@ export function useReceiptFeeCatalog(search?: string, enabled = true) {
   };
 }
 
-export function usePendingPayments(tenantId?: string | null, search?: string) {
+export function usePendingPayments(
+  tenantId?: string | null,
+  search?: string,
+  options?: { refreshInterval?: number }
+) {
   const shouldFetch = tenantId !== null;
   const effectiveTenantId = shouldFetch ? (resolveEffectiveTenantId(tenantId) ?? '') : '';
   const key = shouldFetch ? ['/api/v2/receipts/pending-payments', effectiveTenantId, search ?? ''] : null;
@@ -57,7 +61,7 @@ export function usePendingPayments(tenantId?: string | null, search?: string) {
       if (search) params.search = search;
       return fetcher<PendingPaymentDto[]>('/api/v2/receipts/pending-payments', params);
     },
-    { revalidateOnFocus: true, refreshInterval: 15000 }
+    { revalidateOnFocus: true, refreshInterval: options?.refreshInterval ?? 45000 }
   );
 
   return {
@@ -123,15 +127,18 @@ export function useNextAvailableOrNumber(tenantId?: string | null, cashierUserId
   };
 }
 
-export function useOfficialReceipts(params: {
-  tenantId?: string | null;
-  status?: ReceiptStatus;
-  paymentMethod?: PaymentMethod;
-  fromDate?: string;
-  toDate?: string;
-  cashierUserId?: string;
-  search?: string;
-}) {
+export function useOfficialReceipts(
+  params: {
+    tenantId?: string | null;
+    status?: ReceiptStatus;
+    paymentMethod?: PaymentMethod;
+    fromDate?: string;
+    toDate?: string;
+    cashierUserId?: string;
+    search?: string;
+  },
+  options?: { refreshInterval?: number }
+) {
   const shouldFetch = params.tenantId !== null;
   const effectiveTenantId = shouldFetch ? (resolveEffectiveTenantId(params.tenantId) ?? '') : '';
   const key = shouldFetch
@@ -162,7 +169,7 @@ export function useOfficialReceipts(params: {
       if (params.search) queryParams.search = params.search;
       return fetcher<OfficialReceiptDto[]>('/api/v2/receipts', queryParams);
     },
-    { revalidateOnFocus: true, refreshInterval: 15000 }
+    { revalidateOnFocus: true, refreshInterval: options?.refreshInterval ?? 45000 }
   );
 
   return {

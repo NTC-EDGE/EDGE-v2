@@ -1,18 +1,27 @@
 import axios from 'axios';
 import useSWR, { mutate as globalMutate, SWRConfiguration, SWRResponse } from 'swr';
 import { attachTokenInterceptor, getLatestToken } from './services/tokenManager';
+import { attachApiActivityInterceptor } from './services/apiActivityTracker';
+
+export const normalizeApiBaseUrl = (rawUrl: string): string => {
+  const stripped = rawUrl.trim().replace(/\/+$/, '');
+  if (stripped.toLowerCase().endsWith('/api/v2')) {
+    return stripped.slice(0, -'/api/v2'.length).replace(/\/+$/, '');
+  }
+  return stripped;
+};
 
 const getApiUrl = (): string => {
   const envUrl = process.env.EXPO_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_URL;
   if (typeof envUrl === 'string' && envUrl.trim().length > 0) {
-    return envUrl.trim().replace(/\/+$/, '');
+    return normalizeApiBaseUrl(envUrl);
   }
-  return 'http://localhost:5000';
+  return 'https://localhost:7096';
 };
 
 export const getNormalizedApiBaseUrl = (): string => {
   const raw = typeof apiClient.defaults.baseURL === 'string' ? apiClient.defaults.baseURL : '';
-  return raw.trim().replace(/\/+$/, '');
+  return normalizeApiBaseUrl(raw);
 };
 
 export const DEFAULT_API_TIMEOUT_MS = 30000;
@@ -101,6 +110,8 @@ apiClient.interceptors.response.use(
 
 // Attach dynamic token interceptor to ensure all requests automatically include fresh JWT bearer tokens
 attachTokenInterceptor(apiClient);
+// Track foreground HTTP mutations and loads for the global EDGE loading modal
+attachApiActivityInterceptor(apiClient);
 
 export const fetcher = <T>(url: string): Promise<T> =>
   apiClient.get<T>(url).then((res) => res.data);
@@ -117,7 +128,7 @@ export function useAuthenticatedSWR<Data = unknown, Error = unknown>(
   const customFetcher = async (url: string): Promise<Data> => {
     // If server was recently flagged offline, check if 15 seconds have passed before allowing automated background refetch
     if (isServerUnreachable && Date.now() - lastUnreachableTimestamp < 15000) {
-      throw new Error('[EDGE API] Server currently unreachable. Automated retries paused.');
+      throw new Error('Unable to connect to the server. Please try again in a moment.');
     }
 
     let token: string | null = null;
@@ -178,8 +189,8 @@ export function useAuthenticatedSWR<Data = unknown, Error = unknown>(
 
   const swrResponse = useSWR<Data, Error>(key, customFetcher, defaultConfig);
 
-  // Preserve verified cached data when caller explicitly opts into keepPreviousData (e.g. /users/me identity)
-  if (config?.keepPreviousData !== true && (swrResponse.error || isServerUnreachable)) {
+  // Keep already-loaded data visible on transient errors unless caller explicitly disabled keepPreviousData
+  if (config?.keepPreviousData === false && (swrResponse.error || isServerUnreachable)) {
     return {
       ...swrResponse,
       data: undefined,

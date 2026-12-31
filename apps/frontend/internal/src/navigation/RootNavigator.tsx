@@ -1,12 +1,14 @@
-import React, { useState } from "react";
+import React, { type ReactNode, useState } from "react";
 import { View, StyleSheet } from "react-native";
 import {
   createStaticNavigation,
   useNavigationContainerRef,
   type ParamListBase,
   COLORS,
-  SkeletonLoader,
+  GlobalLoadingModal,
+  useTheme,
 } from "@edge/ui";
+import { useApiActivity } from "@edge/api";
 import { UnauthStack } from "./stacks/UnauthStack";
 import { AuthStack } from "./stacks/AuthStack";
 import { unauthLinking, authLinking } from "./config/linking";
@@ -22,6 +24,8 @@ const AuthNavigation = createStaticNavigation(AuthStack);
 
 export function RootNavigator() {
   const { isAuthenticated, isLoading } = useAuthContext();
+  const apiActivity = useApiActivity();
+  const { colors, isDark } = useTheme();
   const navigationRef = useNavigationContainerRef<ParamListBase>();
   const [activeScreen, setActiveScreen] = useState(
     isAuthenticated ? "Dashboard" : "Landing"
@@ -37,35 +41,51 @@ export function RootNavigator() {
     setScreenTitle(title);
   });
 
+  let content: ReactNode;
   if (isLoading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <SkeletonLoader height={60} width={280} borderRadius={12} />
-      </View>
+    content = (
+      <View
+        style={[
+          styles.loadingContainer,
+          { backgroundColor: isDark ? colors.neutral[900] : COLORS.bg },
+        ]}
+      />
+    );
+  } else if (!isAuthenticated) {
+    content = <UnauthNavigation linking={unauthLinking} />;
+  } else {
+    content = (
+      <AppLayout
+        activeScreen={activeScreen}
+        onNavigate={(screen) => {
+          if (navigationRef.isReady()) {
+            navigationRef.navigate(screen);
+          }
+        }}
+      >
+        <AuthNavigation ref={navigationRef} linking={authLinking} />
+      </AppLayout>
     );
   }
 
-  // Unauthenticated Flow
-  if (!isAuthenticated) {
-    return <UnauthNavigation linking={unauthLinking} />;
-  }
-
-  // Authenticated Flow (Wrapped in our Adaptive App Layout)
   return (
-    <AppLayout
-      activeScreen={activeScreen}
-      onNavigate={(screen) => {
-        if (navigationRef.isReady()) {
-          navigationRef.navigate(screen);
-        }
-      }}
-    >
-      <AuthNavigation ref={navigationRef} linking={authLinking} />
-    </AppLayout>
+    <View style={styles.rootContainer}>
+      {content}
+      <GlobalLoadingModal
+        activeMutations={apiActivity.activeMutations}
+        activeForegroundGets={apiActivity.activeForegroundGets}
+        manualBusyCount={apiActivity.manualBusyCount + (isLoading ? 1 : 0)}
+        manualMessage={isLoading ? "Loading workspace..." : apiActivity.manualMessage}
+        mutationDelayMs={isLoading ? 0 : 120}
+      />
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
+  rootContainer: {
+    flex: 1,
+  },
   loadingContainer: {
     flex: 1,
     backgroundColor: COLORS.bg,

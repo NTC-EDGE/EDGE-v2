@@ -9,11 +9,11 @@ import {
   TextInput,
   Platform,
   Linking,
-  Animated,
   useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
+  EdgeCircleSpinner,
   useTheme,
   Icon as Lucide,
   SPACING,
@@ -22,7 +22,7 @@ import {
   TYPOGRAPHY,
   toast,
 } from '@edge/ui';
-import { applicationService, extractOrNumbers, useTenantConfig, mutateApplications } from '@edge/api';
+import { applicationService, buildAuthenticatedPrintUrl, extractOrNumbers, parseApiError, useTenantConfig, mutateApplications } from '@edge/api';
 import { ApplicationData } from '../../../../types/application';
 import {
   generateSoaPrintableHtml,
@@ -32,64 +32,6 @@ import {
   formatAddress,
   numberToWords,
 } from '../../utils/soaReportGenerator';
-
-interface PdfLoadBarProps {
-  height?: number;
-}
-
-function PdfLoadBar({ height = 5 }: PdfLoadBarProps) {
-  const { colors, isDark } = useTheme();
-  const anim = React.useRef(new Animated.Value(0)).current;
-  const [containerWidth, setContainerWidth] = useState(300);
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(anim, {
-        toValue: 1,
-        duration: 1200,
-        useNativeDriver: false,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [anim]);
-
-  const translateX = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-containerWidth * 0.4, containerWidth],
-  });
-
-  return (
-    <View
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0) {
-          setContainerWidth(w);
-        }
-      }}
-      style={{
-        width: '100%',
-        height,
-        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[200],
-        borderRadius: height / 2,
-        overflow: 'hidden',
-        position: 'relative',
-      }}
-    >
-      <Animated.View
-        style={{
-          position: 'absolute',
-          top: 0,
-          bottom: 0,
-          width: '35%',
-          backgroundColor: isDark ? colors.brand[400] : colors.brand[600],
-          borderRadius: height / 2,
-          transform: [{ translateX }],
-        }}
-      />
-    </View>
-  );
-}
 
 export type ReportDocumentType = 'soa' | 'op' | 'or' | 'summary';
 
@@ -292,8 +234,8 @@ export function SoaReportPreviewModal({
           if (!active) {
             return;
           }
-          const errorMessage = fetchErr instanceof Error ? fetchErr.message : 'Error generating official document';
-          setPdfError(errorMessage);
+          console.error('[SoaReportPreviewModal] PDF load failed:', fetchErr);
+          setPdfError(parseApiError(fetchErr, 'Error generating official document.'));
           setIsLoadingPdf(false);
         }
       };
@@ -339,11 +281,12 @@ export function SoaReportPreviewModal({
         console.warn('Direct blob fetch failed, falling back to direct URL open:', err);
       }
 
-      const url = docType === 'soa'
+      const rawUrl = docType === 'soa'
         ? applicationService.getSoaPrintUrl(app.id, undefined, soaPrintOptions)
         : docType === 'op'
           ? applicationService.getOpPrintUrl(app.id, undefined, opPrintOptions)
           : applicationService.getOrPrintUrl(app.id, effectiveSelectedOr ?? undefined, orTemplate);
+      const url = await buildAuthenticatedPrintUrl(rawUrl);
 
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
         const printWindow = window.open(url, '_blank');
@@ -401,11 +344,12 @@ export function SoaReportPreviewModal({
       console.warn('Direct blob download failed, falling back to direct URL open:', err);
     }
 
-    const url = targetDoc === 'soa'
+    const rawUrl = targetDoc === 'soa'
       ? applicationService.getSoaDownloadUrl(app.id, undefined, soaPrintOptions)
       : targetDoc === 'op'
         ? applicationService.getOpDownloadUrl(app.id, undefined, opPrintOptions)
         : applicationService.getOrDownloadUrl(app.id, resolvedOr, resolvedTemplate);
+    const url = await buildAuthenticatedPrintUrl(rawUrl);
 
     if (Platform.OS === 'web' && typeof window !== 'undefined') {
       window.open(url, '_blank');
@@ -418,11 +362,13 @@ export function SoaReportPreviewModal({
     void handleDownloadSpecificPdf(docType, effectiveSelectedOr ?? undefined);
   };
 
-  const soaNumber =
-    activePreviewSoa?.soaNumber ||
-    app.soaNumber ||
-    app.soasList?.[0]?.soaNumber ||
-    `SOA-${app.referenceNumber ?? app.id.slice(0, 8).toUpperCase()}`;
+  const isAssessmentOnly = app.intent === 'AssessmentOnly' || app.isAssessmentOnly === true;
+  const soaNumber = isAssessmentOnly
+    ? ''
+    : (activePreviewSoa?.soaNumber ||
+        app.soaNumber ||
+        app.soasList?.[0]?.soaNumber ||
+        `SOA-${app.referenceNumber ?? app.id.slice(0, 8).toUpperCase()}`);
 
   const isOpApproved =
     app.status === 'PendingPayment' ||
@@ -1033,7 +979,9 @@ export function SoaReportPreviewModal({
                       Statement of Account (SOA)
                     </Text>
                     <Text style={[styles.dropdownMenuItemSubtext, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
-                      Official Vector PDF • #{soaNumber}
+                      {isAssessmentOnly
+                        ? 'Preliminary Fee Assessment PDF • No SOA No.'
+                        : `Official Vector PDF • #${soaNumber}`}
                     </Text>
                   </View>
                   <Lucide name="download" size={13} color={isDark ? colors.neutral[500] : colors.neutral[400]} />
@@ -1420,7 +1368,10 @@ export function SoaReportPreviewModal({
               </View>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Text style={{ fontSize: 11, fontWeight: '600', color: isDark ? colors.neutral[300] : '#334155' }}>
-                  SOA: <Text style={{ fontWeight: '700' }}>{soaNumber}</Text>
+                  SOA:{' '}
+                  <Text style={{ fontWeight: '700' }}>
+                    {isAssessmentOnly ? 'Assessment Only (No SOA No.)' : soaNumber}
+                  </Text>
                 </Text>
                 {docType === 'op' && (
                   <Text style={{ fontSize: 11, fontWeight: '600', color: isDark ? colors.neutral[300] : '#334155' }}>
@@ -1734,12 +1685,6 @@ export function SoaReportPreviewModal({
             </View>
           )}
 
-          {Platform.OS === 'web' && (docType === 'soa' || docType === 'op' || docType === 'or') && isLoadingPdf && (
-            <View style={{ width: '100%', height: 3, overflow: 'hidden' }}>
-              <PdfLoadBar height={3} />
-            </View>
-          )}
-
           {Platform.OS === 'web' && viewFormat === 'pdf' && (docType === 'soa' || docType === 'op' || docType === 'or') ? (
             <View style={{ flex: 1, minHeight: 700, padding: SPACING[12] }}>
               {isLoadingPdf ? (
@@ -1759,80 +1704,23 @@ export function SoaReportPreviewModal({
                   <View
                     style={{
                       width: '100%',
-                      maxWidth: 460,
+                      maxWidth: 320,
                       alignItems: 'center',
-                      gap: SPACING[16],
+                      gap: SPACING[12],
                     }}
                   >
-                    <View
+                    <EdgeCircleSpinner />
+                    <Text
                       style={{
-                        width: 56,
-                        height: 56,
-                        borderRadius: 28,
-                        backgroundColor: isDark ? colors.brand[900] : colors.brand[50],
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        borderWidth: 1,
-                        borderColor: isDark ? colors.brand[700] : colors.brand[200],
+                        fontFamily: TYPOGRAPHY.fonts.primary,
+                        fontSize: 14,
+                        fontWeight: '600',
+                        color: isDark ? colors.neutral[100] : colors.neutral[900],
+                        textAlign: 'center',
                       }}
                     >
-                      <Lucide name={docType === 'or' ? 'check-circle' : 'file-text'} size={28} color={isDark ? colors.brand[400] : colors.brand[600]} />
-                    </View>
-
-                    <View style={{ alignItems: 'center', gap: 6 }}>
-                      <Text
-                        style={{
-                          fontFamily: TYPOGRAPHY.fonts.primary,
-                          fontSize: 16,
-                          fontWeight: '700',
-                          color: isDark ? colors.neutral[100] : colors.neutral[900],
-                          textAlign: 'center',
-                        }}
-                      >
-                        Generating Official {docType === 'soa' ? 'Statement of Account' : docType === 'op' ? 'Order of Payment' : 'Official Receipt'}...
-                      </Text>
-                      <Text
-                        style={{
-                          fontFamily: TYPOGRAPHY.fonts.primary,
-                          fontSize: 12,
-                          color: isDark ? colors.neutral[400] : colors.neutral[600],
-                          textAlign: 'center',
-                          lineHeight: 18,
-                        }}
-                      >
-                        Synthesizing official NTC vector form using backend AcroForm and QuestPDF services.
-                      </Text>
-                    </View>
-
-                    {/* Animated Load Bar */}
-                    <View style={{ width: '100%', marginTop: SPACING[8] }}>
-                      <PdfLoadBar height={6} />
-                    </View>
-
-                    <View
-                      style={{
-                        paddingHorizontal: 12,
-                        paddingVertical: 6,
-                        borderRadius: RADIUS.circle,
-                        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
-                        borderWidth: 1,
-                        borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-                      }}
-                    >
-                      <Text
-                        style={{
-                          fontSize: 11,
-                          fontWeight: '600',
-                          color: isDark ? colors.neutral[300] : colors.neutral[700],
-                        }}
-                      >
-                        {docType === 'soa'
-                          ? 'Referencing Order of Payment (OP) for assessment fees'
-                          : docType === 'op'
-                            ? 'Preparing 2-Up Accountable Form layout'
-                            : 'Synthesizing canonical Official Receipt (OR) form'}
-                      </Text>
-                    </View>
+                      Loading {docType === 'soa' ? 'Statement of Account' : docType === 'op' ? 'Order of Payment' : 'Official Receipt'}...
+                    </Text>
                   </View>
                 </View>
               ) : pdfError !== null ? (
@@ -2020,7 +1908,7 @@ export function SoaReportPreviewModal({
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
                     <Text style={{ fontSize: 12, color: isDark ? colors.neutral[400] : colors.neutral[600] }}>Account / SOA No:</Text>
                     <Text style={{ fontSize: 12, fontWeight: '600', fontFamily: 'monospace', color: isDark ? colors.brand[400] : colors.brand[700] }}>
-                      {soaNumber}
+                      {isAssessmentOnly ? 'N/A (For Assessment Only)' : soaNumber}
                     </Text>
                   </View>
                   <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
@@ -2035,11 +1923,18 @@ export function SoaReportPreviewModal({
                       {app.soaPreparedByName || app.evaluatingOfficer || (app.office ? `AUTHORIZED EVALUATOR (${app.office})` : 'AUTHORIZED EVALUATOR')}
                     </Text>
                   </View>
-                  <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                    <Text style={{ fontSize: 12, color: isDark ? colors.neutral[400] : colors.neutral[600] }}>Approved By (Chief, EOD):</Text>
-                    <Text style={{ fontSize: 12, fontWeight: '700', color: isDark ? colors.neutral[100] : colors.neutral[900] }}>
-                      {app.soaApprovedByName || app.issuingOfficer || app.endorsedTo || (app.office ? `CHIEF, EOD (${app.office})` : 'CHIEF, EOD')}
-                    </Text>
+                  <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
+                    <Text style={{ fontSize: 12, color: isDark ? colors.neutral[400] : colors.neutral[600] }}>Approved By:</Text>
+                    <View style={{ alignItems: 'flex-end', flexShrink: 1 }}>
+                      <Text style={{ fontSize: 12, fontWeight: '700', color: isDark ? colors.neutral[100] : colors.neutral[900] }}>
+                        {app.soaApprovedByName || app.issuingOfficer || app.endorsedTo || (app.office ? `CHIEF, EOD (${app.office})` : 'CHIEF, EOD')}
+                      </Text>
+                      {typeof app.soaApprovedByTitle === 'string' && app.soaApprovedByTitle.trim().length > 0 && (
+                        <Text style={{ fontSize: 11, color: isDark ? colors.neutral[400] : colors.neutral[500] }}>
+                          {app.soaApprovedByTitle}
+                        </Text>
+                      )}
+                    </View>
                   </View>
                 </View>
               </View>
@@ -2527,11 +2422,13 @@ const styles = StyleSheet.create({
   },
   modalHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: SPACING[20],
-    paddingVertical: SPACING[16],
+    paddingVertical: SPACING[12],
     borderBottomWidth: 1,
+    gap: SPACING[10],
     position: 'relative',
     zIndex: 100,
   },
@@ -2540,12 +2437,14 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: SPACING[12],
     flex: 1,
-    minWidth: 0,
+    minWidth: 180,
   },
   headerActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: 8,
+    flexShrink: 0,
   },
   printHeaderBtn: {
     flexDirection: 'row',
@@ -2701,8 +2600,10 @@ const styles = StyleSheet.create({
   },
   soaBanner: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: SPACING[8],
     backgroundColor: '#0f172a',
     paddingHorizontal: SPACING[16],
     paddingVertical: SPACING[10],
@@ -2741,6 +2642,7 @@ const styles = StyleSheet.create({
   },
   payorRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: SPACING[8],
   },
   payorLabel: {
@@ -2751,6 +2653,7 @@ const styles = StyleSheet.create({
   },
   payorVal: {
     flex: 1,
+    minWidth: 140,
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     fontWeight: TYPOGRAPHY.weights.medium,

@@ -13,19 +13,22 @@ public class SendMessageCommandHandler : IRequestHandler<SendMessageCommand, Cha
     private readonly ICurrentUserService _currentUserService;
     private readonly IChatNotificationService _chatNotificationService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IInAppNotificationDispatcher? _notificationDispatcher;
 
     public SendMessageCommandHandler(
         IConversationRepository conversationRepository,
         IUserRepository userRepository,
         ICurrentUserService currentUserService,
         IChatNotificationService chatNotificationService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IInAppNotificationDispatcher? notificationDispatcher = null)
     {
         _conversationRepository = conversationRepository;
         _userRepository = userRepository;
         _currentUserService = currentUserService;
         _chatNotificationService = chatNotificationService;
         _unitOfWork = unitOfWork;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<ChatMessageDto> Handle(SendMessageCommand request, CancellationToken cancellationToken)
@@ -112,8 +115,35 @@ public class SendMessageCommandHandler : IRequestHandler<SendMessageCommand, Cha
             }).ToList()
         };
 
-        var participantUserIds = conversation.Participants.Where(p => !p.HasLeft).Select(p => p.UserId).ToList();
-        await _chatNotificationService.NotifyMessageSentAsync(dto, participantUserIds, cancellationToken);
+        var recipientUserIds = conversation.Participants
+            .Where(p => !p.HasLeft && !p.IsMuted && p.UserId != currentUser.Id)
+            .Select(p => p.UserId)
+            .Distinct()
+            .ToList();
+
+        await _chatNotificationService.NotifyMessageSentAsync(dto, recipientUserIds, cancellationToken);
+
+        if (_notificationDispatcher != null && recipientUserIds.Count > 0)
+        {
+            var senderLabel = !string.IsNullOrWhiteSpace(dto.SenderName) ? dto.SenderName : "Colleague";
+            var isGroup = conversation.Type != ConversationType.Direct && !string.IsNullOrWhiteSpace(conversation.Title);
+            var title = isGroup ? $"{senderLabel} in {conversation.Title}" : $"New message from {senderLabel}";
+            var preview = string.IsNullOrWhiteSpace(request.Content)
+                ? "Sent an attachment"
+                : (request.Content.Length > 140 ? $"{request.Content[..140]}..." : request.Content);
+
+            await _notificationDispatcher.DispatchToUsersAsync(
+                userIds: recipientUserIds,
+                tenantId: conversation.TenantId != Guid.Empty ? conversation.TenantId : null,
+                type: NotificationType.ChatMessage,
+                title: title,
+                body: preview,
+                actionUrl: $"/chat?conversationId={conversation.Id}",
+                referenceId: conversation.Id.ToString(),
+                soundEvent: NotificationSoundEvents.ChatMessage,
+                excludeUserId: currentUser.Id,
+                cancellationToken: cancellationToken);
+        }
 
         return dto;
     }

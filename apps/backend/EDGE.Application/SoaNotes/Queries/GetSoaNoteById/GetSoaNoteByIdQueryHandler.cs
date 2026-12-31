@@ -25,6 +25,8 @@ public class GetSoaNoteByIdQueryHandler : IRequestHandler<GetSoaNoteByIdQuery, S
             Id = soaNote.Id,
             TenantId = soaNote.TenantId,
             TenantName = soaNote.Tenant?.Name,
+            ServiceId = soaNote.ServiceId,
+            ServiceName = soaNote.Service?.Name,
             Code = soaNote.Code,
             Title = soaNote.Title,
             Notes = soaNote.Notes,

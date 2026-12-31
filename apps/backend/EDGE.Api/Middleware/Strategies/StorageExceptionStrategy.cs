@@ -12,6 +12,10 @@ public class StorageExceptionStrategy : IExceptionStrategy
 
     public (HttpStatusCode StatusCode, string Message, Dictionary<string, string[]>? Errors) Handle(Exception exception)
     {
-        return (HttpStatusCode.InternalServerError, exception.Message, null);
+        var safeMessage = ErrorMessageSanitizer.SanitizeForClient(
+            exception.Message,
+            "A file storage error occurred while processing your request. Please try again later.");
+
+        return (HttpStatusCode.InternalServerError, safeMessage, null);
     }
 }

@@ -40,6 +40,41 @@ public sealed class GenerateStatutoryReportPdfQueryValidator : AbstractValidator
             .When(x => !string.IsNullOrWhiteSpace(x.ServiceType))
             .WithMessage("ServiceType filter cannot exceed 100 characters.");
 
+        RuleFor(x => x.RoleFilter)
+            .MaximumLength(100)
+            .When(x => !string.IsNullOrWhiteSpace(x.RoleFilter))
+            .WithMessage("RoleFilter cannot exceed 100 characters.");
+
+        RuleFor(x => x.ExpiryStatus)
+            .MaximumLength(50)
+            .When(x => !string.IsNullOrWhiteSpace(x.ExpiryStatus))
+            .WithMessage("ExpiryStatus filter cannot exceed 50 characters.");
+
+        RuleFor(x => x.DocumentType)
+            .MaximumLength(100)
+            .When(x => !string.IsNullOrWhiteSpace(x.DocumentType))
+            .WithMessage("DocumentType filter cannot exceed 100 characters.");
+
+        RuleFor(x => x.RenewalStatus)
+            .MaximumLength(50)
+            .When(x => !string.IsNullOrWhiteSpace(x.RenewalStatus))
+            .WithMessage("RenewalStatus filter cannot exceed 50 characters.");
+
+        RuleFor(x => x.BillingStatus)
+            .MaximumLength(50)
+            .When(x => !string.IsNullOrWhiteSpace(x.BillingStatus))
+            .WithMessage("BillingStatus filter cannot exceed 50 characters.");
+
+        RuleFor(x => x.FilingIntent)
+            .MaximumLength(50)
+            .When(x => !string.IsNullOrWhiteSpace(x.FilingIntent))
+            .WithMessage("FilingIntent filter cannot exceed 50 characters.");
+
+        RuleFor(x => x.PaymentMethod)
+            .MaximumLength(50)
+            .When(x => !string.IsNullOrWhiteSpace(x.PaymentMethod))
+            .WithMessage("PaymentMethod filter cannot exceed 50 characters.");
+
         RuleFor(x => x.EndDate)
             .GreaterThanOrEqualTo(x => x.StartDate!.Value)
             .When(x => x.StartDate.HasValue && x.EndDate.HasValue)

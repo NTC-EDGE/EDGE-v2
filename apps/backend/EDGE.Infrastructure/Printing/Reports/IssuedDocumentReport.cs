@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using EDGE.Application.Common.Interfaces;
@@ -56,6 +57,13 @@ public class IssuedDocumentReport : IDocument
 
                 // 4. Technical & Operational Specifications
                 col.Item().PaddingTop(6).Element(ComposeTechnicalParameters);
+
+                // 4B. Service Notes / Conditions (rich bold/italic/underline/color markup supported)
+                var printableNotes = !string.IsNullOrWhiteSpace(_model.Notes) ? _model.Notes : _model.Remarks;
+                if (!string.IsNullOrWhiteSpace(printableNotes))
+                {
+                    col.Item().PaddingTop(6).Element(c => ComposeServiceNotes(c, printableNotes));
+                }
 
                 // 5. Statutory Regulatory Authority Clause
                 col.Item().PaddingTop(6).Element(ComposeLegalAuthorityClause);
@@ -192,9 +200,61 @@ public class IssuedDocumentReport : IDocument
 
                 // Row 3: Equipment & Location
                 AddTableCell(table, "EQUIPMENT / TRANSCEIVER:", true);
-                AddTableCell(table, _model.EquipmentDetails ?? "Type-Approved Equipment", false);
+                AddTableCell(table, _model.MakeTypeModel ?? _model.EquipmentDetails ?? "Type-Approved Equipment", false);
                 AddTableCell(table, "LOCATION / SERVICE AREA:", true);
-                AddTableCell(table, _model.LocationOrServiceArea ?? _model.Address, false);
+                AddTableCell(table, _model.StationLocation ?? _model.LocationOrServiceArea ?? _model.Address, false);
+
+                // Dynamic rows for additional populated technical & operational parameters
+                var extraPairs = new List<(string Label, string Value, bool Mono)>();
+                if (!string.IsNullOrWhiteSpace(_model.SerialNumber))
+                    extraPairs.Add(("SERIAL NUMBER(S):", _model.SerialNumber, true));
+                if (!string.IsNullOrWhiteSpace(_model.PowerOutput))
+                    extraPairs.Add(("POWER OUTPUT:", _model.PowerOutput, false));
+                if (!string.IsNullOrWhiteSpace(_model.Bandwidth))
+                    extraPairs.Add(("BANDWIDTH:", _model.Bandwidth, false));
+                if (!string.IsNullOrWhiteSpace(_model.EmissionType))
+                    extraPairs.Add(("EMISSION CLASS:", _model.EmissionType, false));
+                if (!string.IsNullOrWhiteSpace(_model.ParticularsOfAntenna))
+                    extraPairs.Add(("ANTENNA PARTICULARS:", _model.ParticularsOfAntenna, false));
+                if (!string.IsNullOrWhiteSpace(_model.HoursOfOperation))
+                    extraPairs.Add(("HOURS OF OPERATION:", _model.HoursOfOperation, false));
+                if (!string.IsNullOrWhiteSpace(_model.NatureOfService))
+                    extraPairs.Add(("NATURE OF SERVICE:", _model.NatureOfService, false));
+                if (!string.IsNullOrWhiteSpace(_model.Latitude) || !string.IsNullOrWhiteSpace(_model.Longitude))
+                {
+                    var coords = string.Join(" / ", new[] { _model.Latitude, _model.Longitude }.Where(s => !string.IsNullOrWhiteSpace(s)));
+                    extraPairs.Add(("COORDINATES (LAT/LONG):", coords, true));
+                }
+                if (!string.IsNullOrWhiteSpace(_model.Quantity))
+                    extraPairs.Add(("NO. OF UNITS:", _model.Quantity, false));
+                if (!string.IsNullOrWhiteSpace(_model.ExamElements))
+                    extraPairs.Add(("EXAM ELEMENTS:", _model.ExamElements, false));
+                if (!string.IsNullOrWhiteSpace(_model.ExamDate))
+                    extraPairs.Add(("EXAM DATE / TIME:", string.Join(" ", new[] { _model.ExamDate, _model.ExamTime }.Where(s => !string.IsNullOrWhiteSpace(s))), false));
+                if (!string.IsNullOrWhiteSpace(_model.ExamVenue))
+                    extraPairs.Add(("EXAM VENUE:", _model.ExamVenue, false));
+
+                for (int i = 0; i < extraPairs.Count; i += 2)
+                {
+                    var left = extraPairs[i];
+                    AddTableCell(table, left.Label, true);
+                    if (i + 1 < extraPairs.Count)
+                    {
+                        var right = extraPairs[i + 1];
+                        AddTableCell(table, left.Value, false, left.Mono);
+                        AddTableCell(table, right.Label, true);
+                        AddTableCell(table, right.Value, false, right.Mono);
+                    }
+                    else
+                    {
+                        table.Cell().ColumnSpan(3).Border(0.5f).BorderColor(Colors.Grey.Lighten1)
+                            .PaddingVertical(2.5f).PaddingHorizontal(4)
+                            .AlignMiddle()
+                            .Text(left.Value)
+                            .FontSize(7.5f)
+                            .FontColor(Colors.Black);
+                    }
+                }
             });
         });
     }
@@ -212,6 +272,32 @@ public class IssuedDocumentReport : IDocument
         {
             cell.Bold();
         }
+    }
+
+    private static void ComposeServiceNotes(IContainer container, string rawNotes)
+    {
+        var richRuns = EDGE.Infrastructure.Printing.Helpers.SoaRichTextParser.Parse(rawNotes.Trim());
+        if (richRuns.Count == 0)
+        {
+            return;
+        }
+
+        container.Border(0.6f).BorderColor(Colors.Grey.Lighten1).Background(Colors.Grey.Lighten5).Padding(6).Column(col =>
+        {
+            col.Item().Text("NOTES / CONDITIONS:").Bold().FontSize(7.5f).FontColor(Colors.Blue.Darken4);
+            col.Item().PaddingTop(2).Text(t =>
+            {
+                foreach (var run in richRuns)
+                {
+                    var span = t.Span(run.Text)
+                        .FontSize(7.2f)
+                        .FontColor(run.ColorHex ?? Colors.Grey.Darken3);
+                    if (run.Bold) span.Bold();
+                    if (run.Italic) span.Italic();
+                    if (run.Underline) span.Underline();
+                }
+            });
+        });
     }
 
     private void ComposeLegalAuthorityClause(IContainer container)

@@ -39,7 +39,7 @@ public class DefaultLicenseSubCalculator : ILicenseSubCategoryCalculator
 
         if (isRenewal)
         {
-            LicenseCalculationHelper.ApplySurcharge(lineItems, lfTotal, request.ExpirationDate, asOfDate);
+            LicenseCalculationHelper.ApplySurcharge(lineItems, licenseRate * units, request.ExpirationDate, asOfDate);
             return FeeConstants.Formulas.LicenseRenewal;
         }
 

@@ -23,6 +23,7 @@ import {
 } from "@/services/feedbackService";
 import { useTenantService } from "@/services/tenantService";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import {
   ToastNotification,
   ToastMessage,
@@ -144,13 +145,24 @@ export default function FeedbackPage() {
         type: "error",
       });
     } else {
+      await mutate();
       setToast({
         message: "Feedback report deleted successfully.",
         type: "success",
       });
-      mutate();
     }
     setDeletingItem(null);
+  };
+
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const handleRefresh = async () => {
+    if (isRefreshing) return;
+    setIsRefreshing(true);
+    try {
+      await mutate();
+    } finally {
+      setIsRefreshing(false);
+    }
   };
 
   const renderStars = (rating: number) => {
@@ -171,31 +183,24 @@ export default function FeedbackPage() {
   };
 
   return (
-    <div className="space-y-6 max-w-[1400px] mx-auto transition-colors duration-200">
-      {/* Header Banner */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white/90 dark:bg-slate-900/60 p-4 sm:p-6 rounded-2xl border border-slate-200 dark:border-slate-800 backdrop-blur-md shadow-sm">
-        <div className="flex items-center gap-4">
-          <div className="p-3 bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 rounded-xl border border-indigo-500/20">
-            <MessageSquare className="h-8 w-8" />
-          </div>
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
-              Reported Client Feedbacks
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-400">
-              Review citizen and client feedback reports addressed to NTC
-              Regional Offices nationwide.
-            </p>
-          </div>
-        </div>
-        <button
-          onClick={() => mutate()}
-          className="flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-sm font-medium transition-all"
-        >
-          <RefreshCw className="h-4 w-4" />
-          <span>Refresh</span>
-        </button>
-      </div>
+    <div className="w-full space-y-6 transition-colors duration-200">
+      <AdminPageHeader
+        title="Reported Client Feedbacks"
+        description="Review citizen and client feedback reports addressed to NTC regional offices."
+        icon={MessageSquare}
+        accent="indigo"
+        actions={
+          <button
+            type="button"
+            disabled={isRefreshing}
+            onClick={() => void handleRefresh()}
+            className="flex items-center justify-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 rounded-xl text-sm font-medium transition-all disabled:opacity-60 disabled:cursor-not-allowed"
+          >
+            <RefreshCw className={`h-4 w-4 ${isRefreshing ? "animate-spin" : ""}`} />
+            <span>{isRefreshing ? "Refreshing..." : "Refresh"}</span>
+          </button>
+        }
+      />
 
       {/* KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

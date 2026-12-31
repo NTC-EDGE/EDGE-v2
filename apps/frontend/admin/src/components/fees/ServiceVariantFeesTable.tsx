@@ -134,9 +134,16 @@ export function ServiceVariantFeesTable({
 
                     <td className="py-4 px-6 min-w-[160px] max-w-xs break-words whitespace-normal">
                       <div className="flex flex-col gap-1.5 min-w-0 break-words">
-                        <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold border border-slate-200 dark:border-slate-700 w-fit shrink-0 break-words">
-                          {feeCount} {feeCount === 1 ? "Component Fee" : "Component Fees"}
-                        </span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-xs font-semibold border border-slate-200 dark:border-slate-700 w-fit shrink-0 break-words">
+                            {feeCount} {feeCount === 1 ? "Component Fee" : "Component Fees"}
+                          </span>
+                          {(group.conditionalRuleCount ?? 0) > 0 && (
+                            <span className="px-2 py-0.5 rounded-lg bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 text-[11px] font-bold border border-purple-200 dark:border-purple-800/60 w-fit shrink-0">
+                              {group.conditionalRuleCount} {group.conditionalRuleCount === 1 ? "Rule" : "Rules"}
+                            </span>
+                          )}
+                        </div>
                         {group.fees && group.fees.length > 0 && (
                           <div className="flex flex-wrap gap-1 mt-0.5">
                             {group.fees.map((f) => (

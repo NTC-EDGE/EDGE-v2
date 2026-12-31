@@ -8,6 +8,7 @@ import {
   Alert,
   Platform,
   Animated,
+  ActivityIndicator,
   useWindowDimensions,
 } from "react-native";
 import {
@@ -26,6 +27,8 @@ import { usePermissions } from "../../shell/context/PermissionContext";
 import { useAuthContext } from "../../auth/context/AuthContext";
 import {
   applicationService,
+  buildAuthenticatedPrintUrl,
+  storageService,
   useAdminApplicationDetails,
   useTenantConfig,
   mutateApplications,
@@ -33,16 +36,26 @@ import {
   PendingPaymentDto,
   BulkPaymentOpItemDto,
   OfficialReceiptDto,
+  ReturnTargetDto,
   parsePaymentBreakdown,
+  resolveIssuanceProfile,
 } from "@edge/api";
 import { mapApplicationDtoToUI, isEvaluatorOrSupervisorRole } from "../data/applicationMapper";
+import {
+  getIssuanceStageBadge,
+  isChiefEodRole,
+  isRegionalDirectorRole,
+  resolveIssuanceAction,
+  resolveIssuanceApprovalStage,
+} from "../utils/issuanceApprovalHelpers";
 import { hasClientSubmittedPayment } from "../data/paymentSubmissionHelpers";
 import { ApproveModal } from "../components/modals/ApproveModal";
-import { DeclineModal } from "../components/modals/DeclineModal";
+import { DeclineModal, DeclineReturnTargetOption } from "../components/modals/DeclineModal";
 import { EndorseModal, EndorsementSubmission } from "../components/modals/EndorseModal";
 import { ReleaseApplicationModal } from "../components/modals/ReleaseApplicationModal";
 import { IssueReceiptModal } from "../../receipts/components/IssueReceiptModal";
 import { IssueDocumentModal } from "../components/modals/IssueDocumentModal";
+import { PreviousOfficerNoteBanner } from "../components/review/PreviousOfficerNoteBanner";
 import { GenerateSoaModal } from "../components/modals/GenerateSoaModal";
 import { SoaReportPreviewModal, ReportDocumentType } from "../components/modals/SoaReportPreviewModal";
 import {
@@ -54,6 +67,8 @@ import { UserRole } from "../../shell/context/RoleContext";
 import { CustomDocPreviewModal } from "../../../shared/components/CustomDocPreviewModal";
 import { DocumentPreviewFile } from "../../../shared/components/DocumentPreviewModal";
 import { IssuedDocumentPrintModal } from "../components/modals/IssuedDocumentPrintModal";
+import { LicenseVerificationModal } from "../../verification/components/LicenseVerificationModal";
+import type { LicenseVerificationCompareContext } from "../../verification/schemas/licenseVerificationSchema";
 import { DocumentPrintOptions } from "../types/documentPrintTypes";
 import { ApplicationFormAttachment } from "../../../types/application";
 import { ApplicationReviewSkeleton } from "../components/review/ApplicationReviewSkeleton";
@@ -101,10 +116,11 @@ export function ApplicationReviewScreenContent({
       isRoleEndorsementOnlyForEvaluation({
         currentRole,
         userRoles: user?.roles,
+        userRoleKeys: user?.roleKeys,
         configuredRoles: tenantConfig.endorsementOnlyEvaluationRoles,
         isAdmin,
       }),
-    [currentRole, user?.roles, tenantConfig.endorsementOnlyEvaluationRoles, isAdmin]
+    [currentRole, user?.roles, user?.roleKeys, tenantConfig.endorsementOnlyEvaluationRoles, isAdmin]
   );
   const rawUserName = user?.name?.trim();
   const nonGenericUserName = rawUserName && rawUserName.toLowerCase() !== 'user' ? rawUserName : '';
@@ -213,8 +229,113 @@ export function ApplicationReviewScreenContent({
   const [reportPreviewInitialDoc, setReportPreviewInitialDoc] = useState<ReportDocumentType>("soa");
   const [previewCustomDoc, setPreviewCustomDoc] = useState<DocumentPreviewFile | null>(null);
   const [showIssuedPrintModal, setShowIssuedPrintModal] = useState(false);
+  const [showLicenseVerify, setShowLicenseVerify] = useState(false);
   const [issuedPrintInitialOptions, setIssuedPrintInitialOptions] = useState<Partial<DocumentPrintOptions> | undefined>(undefined);
   const [hasPreviewedOp, setHasPreviewedOp] = useState(false);
+  const [isWorkflowBusy, setIsWorkflowBusy] = useState(false);
+  const workflowBusyRef = useRef(false);
+
+  const licenseVerifyContext = useMemo<{
+    initialQuery: string;
+    compareContext: LicenseVerificationCompareContext;
+  }>(() => {
+    const emptyCompare: LicenseVerificationCompareContext = {};
+    if (!selectedApplication) {
+      return { initialQuery: '', compareContext: emptyCompare };
+    }
+
+    let submittedLicense: string | undefined;
+    let submittedPermit: string | undefined;
+    let submittedCallSign: string | undefined;
+
+    const activeApplicant =
+      selectedApplication.applicantsList && selectedApplication.applicantsList.length > 0
+        ? selectedApplication.applicantsList[selectedApplicantIndex] ?? selectedApplication.applicantsList[0]
+        : undefined;
+
+    const allFieldValues = [
+      ...(activeApplicant?.formFieldValues ?? []),
+      ...(selectedApplication.formFieldValues ?? []),
+    ];
+
+    for (const entry of allFieldValues) {
+      const lbl = (entry.fieldLabel ?? '').toLowerCase();
+      const val = typeof entry.value === 'string' ? entry.value.trim() : '';
+      if (val.length === 0 || val === '—' || val.toLowerCase() === 'n/a') continue;
+
+      if (
+        submittedLicense === undefined &&
+        (lbl.includes('license no') || lbl.includes('license number') || lbl.includes('rsl no') || lbl.includes('certificate no'))
+      ) {
+        submittedLicense = val;
+      } else if (
+        submittedPermit === undefined &&
+        (lbl.includes('permit no') || lbl.includes('permit number') || lbl.includes('accreditation no') || lbl.includes('registration no') || lbl.includes('admission'))
+      ) {
+        submittedPermit = val;
+      } else if (
+        submittedCallSign === undefined &&
+        lbl.includes('call sign') &&
+        !lbl.includes('trustee')
+      ) {
+        submittedCallSign = val;
+      }
+    }
+
+    const matchedIssued =
+      selectedApplication.issuedDocumentDetails?.find(
+        (d) => activeApplicant !== undefined && d.applicantId === activeApplicant.id
+      ) ?? selectedApplication.issuedDocumentDetails?.[0];
+
+    const priorLicenseNo = selectedApplication.priorLicenseSummary?.licenseNumber?.trim();
+    const priorCallSign = selectedApplication.priorLicenseSummary?.callSign?.trim();
+
+    const issuedLicense = matchedIssued?.licenseNumber?.trim();
+    const issuedForm = matchedIssued?.formNumber?.trim();
+    const issuedCallSign = matchedIssued?.callSign?.trim();
+
+    const effectiveLicense =
+      submittedLicense ??
+      (priorLicenseNo && priorLicenseNo.length > 0 ? priorLicenseNo : undefined) ??
+      (issuedLicense && issuedLicense.length > 0 ? issuedLicense : undefined);
+    const effectivePermit =
+      submittedPermit ??
+      (issuedForm && issuedForm.length > 0 ? issuedForm : undefined);
+    const effectiveCallSign =
+      submittedCallSign ??
+      (priorCallSign && priorCallSign.length > 0 ? priorCallSign : undefined) ??
+      (issuedCallSign && issuedCallSign.length > 0 ? issuedCallSign : undefined);
+    const applicantName = (activeApplicant?.name || selectedApplication.applicant || '').trim();
+
+    const serviceName =
+      selectedApplication.serviceName ||
+      selectedApplication.permitTitle ||
+      undefined;
+    const issuanceProfile = resolveIssuanceProfile({
+      serviceName,
+      serviceCategory: selectedApplication.serviceCategory || selectedApplication.category,
+      variantName: activeApplicant?.serviceVariantName || selectedApplication.serviceVariantName,
+    });
+
+    const initialQuery =
+      effectiveLicense ||
+      effectivePermit ||
+      effectiveCallSign ||
+      applicantName;
+
+    return {
+      initialQuery,
+      compareContext: {
+        applicantName: applicantName.length > 0 ? applicantName : null,
+        licenseNumber: effectiveLicense ?? null,
+        permitNumber: effectivePermit ?? null,
+        callSign: effectiveCallSign ?? null,
+        applicationReference: selectedApplication.referenceNumber || selectedApplication.applicationNumber || null,
+        documentTypeLabel: issuanceProfile.canonicalDocumentType || 'Document',
+        serviceName: serviceName ?? null,
+      },
+    };
+  }, [selectedApplication, selectedApplicantIndex]);
 
   const fadeAnim = useRef(new Animated.Value(1)).current;
   const tabScrollRef = useRef<ScrollView>(null);
@@ -416,7 +537,67 @@ export function ApplicationReviewScreenContent({
     };
   }, [previewCustomDoc?.uri]);
 
-  const handleSaveEditedPreviewDoc = useCallback((result: EditedImageResult) => {
+  const handleSaveEditedPreviewDoc = useCallback(async (result: EditedImageResult) => {
+    const currentDoc = previewCustomDoc;
+    const blobToUpload = result.file ?? result.blob;
+    const appId = selectedApplication?.id;
+    const tenantId = selectedApplication?.tenantId || user?.tenantId;
+
+    if (
+      currentDoc !== null &&
+      typeof appId === 'string' &&
+      appId.trim() !== '' &&
+      typeof tenantId === 'string' &&
+      tenantId.trim() !== '' &&
+      typeof currentDoc.applicantId === 'string' &&
+      currentDoc.applicantId.trim() !== '' &&
+      (typeof currentDoc.requirementId === 'string' || typeof currentDoc.serviceVariantRequirementId === 'string') &&
+      blobToUpload instanceof Blob
+    ) {
+      const [uploadRes, uploadErr] = await storageService.uploadFile(
+        blobToUpload,
+        result.name || currentDoc.name || 'edited_document.jpg',
+        'requirements',
+        tenantId
+      );
+      if (uploadErr !== null || !uploadRes?.data?.id) {
+        toast.error('Failed to upload cropped image to storage.');
+        return;
+      }
+
+      const [linkRes, linkErr] = await applicationService.uploadApplicantRequirement(
+        appId,
+        currentDoc.applicantId,
+        {
+          requirementId: currentDoc.requirementId,
+          serviceVariantRequirementId: currentDoc.serviceVariantRequirementId ?? undefined,
+          storedFileId: uploadRes.data.id,
+          replaceExisting: currentDoc.isIdPhoto === true ? true : undefined,
+          replaceSubmittedRequirementId:
+            typeof currentDoc.submittedRequirementId === 'string' && currentDoc.submittedRequirementId.trim() !== ''
+              ? currentDoc.submittedRequirementId
+              : undefined,
+        }
+      );
+
+      if (linkErr !== null || !linkRes?.succeeded) {
+        toast.error('Failed to save cropped attachment to application.');
+        return;
+      }
+
+      setPreviewCustomDoc((prev) => {
+        if (prev === null) return null;
+        return {
+          ...prev,
+          uri: result.uri,
+          name: result.name,
+        };
+      });
+      void mutateApplications(appId);
+      toast.success('Attachment saved with cropped image.');
+      return;
+    }
+
     setPreviewCustomDoc((prev) => {
       if (prev === null) return null;
       return {
@@ -425,18 +606,32 @@ export function ApplicationReviewScreenContent({
         name: result.name,
       };
     });
-    toast.success('Document updated with cropped and rotated image.');
-  }, []);
+    toast.success('Document preview updated.');
+  }, [previewCustomDoc, selectedApplication?.id, selectedApplication?.tenantId, user?.tenantId]);
 
   const handlePrintSoa = useCallback(() => {
     if (selectedApplication !== null) {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const url = applicationService.getSoaPrintUrl(selectedApplication.id);
-        const printWin = window.open(url, '_blank');
-        if (printWin !== null) {
-          printWin.focus();
-          return;
-        }
+        void (async () => {
+          const [pdfBlob, pdfErr] = await applicationService.previewSoaPdf(selectedApplication.id);
+          if (pdfBlob !== null && pdfErr === null && typeof URL !== 'undefined') {
+            const blobUrl = URL.createObjectURL(new Blob([pdfBlob], { type: 'application/pdf' }));
+            const printWin = window.open(blobUrl, '_blank');
+            if (printWin !== null) {
+              printWin.focus();
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+              return;
+            }
+          }
+          const url = await buildAuthenticatedPrintUrl(applicationService.getSoaPrintUrl(selectedApplication.id));
+          const printWin = window.open(url, '_blank');
+          if (printWin !== null) {
+            printWin.focus();
+            return;
+          }
+          openPrintableDocumentWindow(generateSoaPrintableHtml(selectedApplication));
+        })();
+        return;
       }
       openPrintableDocumentWindow(generateSoaPrintableHtml(selectedApplication));
     }
@@ -445,12 +640,26 @@ export function ApplicationReviewScreenContent({
   const handlePrintOp = useCallback(() => {
     if (selectedApplication !== null) {
       if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const url = applicationService.getOpPrintUrl(selectedApplication.id);
-        const printWin = window.open(url, '_blank');
-        if (printWin !== null) {
-          printWin.focus();
-          return;
-        }
+        void (async () => {
+          const [pdfBlob, pdfErr] = await applicationService.previewOpPdf(selectedApplication.id);
+          if (pdfBlob !== null && pdfErr === null && typeof URL !== 'undefined') {
+            const blobUrl = URL.createObjectURL(new Blob([pdfBlob], { type: 'application/pdf' }));
+            const printWin = window.open(blobUrl, '_blank');
+            if (printWin !== null) {
+              printWin.focus();
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+              return;
+            }
+          }
+          const url = await buildAuthenticatedPrintUrl(applicationService.getOpPrintUrl(selectedApplication.id));
+          const printWin = window.open(url, '_blank');
+          if (printWin !== null) {
+            printWin.focus();
+            return;
+          }
+          openPrintableDocumentWindow(generateOpPrintableHtml(selectedApplication));
+        })();
+        return;
       }
       openPrintableDocumentWindow(generateOpPrintableHtml(selectedApplication));
     }
@@ -468,22 +677,37 @@ export function ApplicationReviewScreenContent({
     let templateId: string | undefined;
     if (form?.name) {
       const nameLower = form.name.toLowerCase();
-      if (nameLower.includes('101') || nameLower.includes('radio station') || nameLower.includes('rsl')) {
+      if (nameLower.includes('admission') || nameLower.includes('exam') || nameLower.includes('1-01')) {
+        templateId = 'NTC-FORM-ADMISSION';
+      } else if (nameLower.includes('101') || nameLower.includes('radio station') || nameLower.includes('rsl')) {
         templateId = 'NTC-FORM-101';
-      } else if (nameLower.includes('102') || nameLower.includes('operator') || nameLower.includes('amateur')) {
-        templateId = 'NTC-FORM-102';
       } else if (nameLower.includes('301') || nameLower.includes('permit') || nameLower.includes('registration')) {
         templateId = 'NTC-FORM-301';
+      } else if (nameLower.includes('102') || nameLower.includes('operator') || nameLower.includes('amateur')) {
+        templateId = 'NTC-FORM-102';
       } else if (nameLower.includes('51') || nameLower.includes('receipt') || nameLower.includes('official receipt')) {
         templateId = 'AF-51';
       }
     }
+    const latestIssued = selectedApplication?.issuedDocumentDetails?.[0];
     setIssuedPrintInitialOptions({
       outputMode: form?.section === 'ACCOUNTABLE FORM' ? 'accountable_form' : 'plain_paper',
       selectedTemplateId: templateId,
+      issuedDocumentType: latestIssued?.documentType,
+      formNumber: latestIssued?.formNumber,
+      licenseNumber: latestIssued?.licenseNumber,
+      callSign: latestIssued?.callSign,
+      stationClass: latestIssued?.stationClass,
+      frequencyBand: latestIssued?.frequencyBand,
+      issueDate: latestIssued?.issueDate,
+      expiryDate: latestIssued?.expiryDate,
+      officialReceiptNumber: latestIssued?.officialReceiptNumber,
+      signatoryName: latestIssued?.issuedByStaffName,
+      remarks: latestIssued?.remarks,
+      qrCodeValue: latestIssued?.qrVerificationCode,
     });
     setShowIssuedPrintModal(true);
-  }, []);
+  }, [selectedApplication?.issuedDocumentDetails]);
 
   const handleCloseAnimated = () => {
     Animated.timing(fadeAnim, { toValue: 0, duration: 180, useNativeDriver: true }).start(() => {
@@ -519,34 +743,13 @@ export function ApplicationReviewScreenContent({
   const app = selectedApplication;
 
   const isSubmitted = app.status === "Submitted";
-  const isReturned = app.status === "Returned";
-  const isForAccountant = app.status === "ForAccountant";
+  const isReturnedToClient = app.status === "Returned";
+  const isReturnedForEvaluation = app.status === "ReturnedForEvaluation";
+  const isReturnedForOp = app.status === "ReturnedForOp";
+  const isReturned = isReturnedToClient || isReturnedForEvaluation;
+  const isForAccountant = app.status === "ForAccountant" || isReturnedForOp;
   const isPendingPayment = app.status === "PendingPayment";
   const isForIssuance = app.status === "ForIssuance";
-
-  const isReturnedToClient = isReturned && (() => {
-    const noteLower = (app.note || "").toLowerCase();
-    if (
-      noteLower.includes("returned by accountant") ||
-      noteLower.includes("soa returned") ||
-      noteLower.includes("returned by cashier")
-    ) {
-      return false;
-    }
-    if (app.history && app.history.length > 0) {
-      const latestReturn = [...app.history]
-        .reverse()
-        .find((h) => h.status?.toLowerCase() === "returned" || h.action.toLowerCase().includes("return"));
-      if (latestReturn) {
-        const act = latestReturn.action.toLowerCase();
-        const rem = (latestReturn.remarks || "").toLowerCase();
-        if (act.includes("accountant") || act.includes("soa") || rem.includes("returned by accountant")) {
-          return false;
-        }
-      }
-    }
-    return true;
-  })();
 
   const isResubmittedToEvaluator = app.status === "Evaluating" && Boolean(
     app.history && app.history.some((h) => h.action.toLowerCase().includes("resubmitted by applicant"))
@@ -584,11 +787,11 @@ export function ApplicationReviewScreenContent({
   });
   const canEvaluateApplication = canEvaluate || isEvaluatorOrSupervisorRole(currentRole) || (isComplaintOrRequest && canActAsLegal) || isAdmin;
 
-  // An evaluator is only actively evaluating (and allowed to edit details/requirements/crop attachments)
-  // AFTER they have explicitly taken/claimed the application in the Evaluating stage.
+  // An evaluator is actively evaluating (and allowed to edit details/SOA/requirements/crop attachments)
+  // when they have claimed the application in Evaluating or when Accountant/Cashier returned it for Evaluation.
   const isActivelyEvaluating =
     canEvaluateApplication &&
-    isEvaluating &&
+    (isEvaluating || isReturnedForEvaluation) &&
     !isStageUnclaimed &&
     !isStageClaimedByOther &&
     !isEvaluatedByOther &&
@@ -609,166 +812,183 @@ export function ApplicationReviewScreenContent({
 
   /** Evaluator or Legal starts/resumes review -> changes status from Submitted/Returned to Evaluating */
   const handleStartEvaluation = async () => {
-    const isReturning = isReturned;
-    const [, err] = await applicationService.updateStatus(app.id, {
-      status: 'Evaluating',
-      action: isComplaintOrRequest
-        ? (isReturning ? 'Legal Review Resumed' : 'Legal Review Started')
-        : (isReturning ? 'Evaluation Resumed' : 'Evaluating'),
-      staffName: officerName,
-      staffRole: isComplaintOrRequest && canActAsLegal && !canEvaluate ? 'Legal Officer' : 'Evaluator',
-      remarks: isComplaintOrRequest
-        ? (isReturning ? `Legal review resumed by ${officerName}.` : `Legal review started by ${officerName}.`)
-        : (isReturning ? `Evaluation resumed by ${officerName}.` : `Evaluation started by ${officerName}.`),
-    });
-    if (err !== null) {
-      toast.error(isReturning ? 'Failed to resume review.' : 'Failed to start review.');
-      return;
+    if (workflowBusyRef.current) return;
+    workflowBusyRef.current = true;
+    setIsWorkflowBusy(true);
+    try {
+      const isReturning = isReturned;
+      const [, err] = await applicationService.updateStatus(app.id, {
+        status: 'Evaluating',
+        action: isComplaintOrRequest
+          ? (isReturning ? 'Legal Review Resumed' : 'Legal Review Started')
+          : (isReturning ? 'Evaluation Resumed' : 'Evaluating'),
+        staffName: officerName,
+        staffRole: isComplaintOrRequest && canActAsLegal && !canEvaluate ? 'Legal Officer' : 'Evaluator',
+        remarks: isComplaintOrRequest
+          ? (isReturning ? `Legal review resumed by ${officerName}.` : `Legal review started by ${officerName}.`)
+          : (isReturning ? `Evaluation resumed by ${officerName}.` : `Evaluation started by ${officerName}.`),
+      });
+      if (err !== null) {
+        toast.error(isReturning ? 'Failed to resume review.' : 'Failed to start review.');
+        return;
+      }
+      await mutateApplications(app.id);
+      toast.success(
+        isComplaintOrRequest
+          ? (isReturning ? 'Review resumed. Application under legal review.' : 'Review started. Application under legal review.')
+          : (isReturning ? 'Evaluation resumed. Application status changed to Evaluating.' : 'Evaluation started. Application status changed to Evaluating.')
+      );
+    } finally {
+      workflowBusyRef.current = false;
+      setIsWorkflowBusy(false);
     }
-    toast.success(
-      isComplaintOrRequest
-        ? (isReturning ? 'Review resumed. Application under legal review.' : 'Review started. Application under legal review.')
-        : (isReturning ? 'Evaluation resumed. Application status changed to Evaluating.' : 'Evaluation started. Application status changed to Evaluating.')
-    );
-    await mutateApplications(app.id);
-    await refetch();
   };
 
   /** Officer claims exclusive authority over this application at the current stage */
   const handleClaimAuthority = async () => {
     if (isSubmitted || isReturned) {
       if (canEvaluateApplication) {
-        void handleStartEvaluation();
+        await handleStartEvaluation();
       }
       return;
     }
 
-    let actionTitle = 'Review Started';
-    let roleLabel = currentRole || 'Evaluator';
-    let remarks = `Application authority claimed by ${officerName}.`;
+    if (workflowBusyRef.current) return;
+    workflowBusyRef.current = true;
+    setIsWorkflowBusy(true);
+    try {
+      let actionTitle = 'Review Started';
+      let roleLabel = currentRole || 'Evaluator';
+      let remarks = `Application authority claimed by ${officerName}.`;
 
-    if (isForAccountant) {
-      actionTitle = 'Financial Review Started';
-      roleLabel = 'Accountant';
-      remarks = `Financial review started by ${officerName}. Authority claimed.`;
-    } else if (isPendingPayment) {
-      actionTitle = 'Payment Verification Started';
-      roleLabel = 'Cashier';
-      remarks = `Payment verification started by ${officerName}. Authority claimed.`;
-    } else if (isForIssuance) {
-      actionTitle = 'Document Issuance Started';
-      roleLabel = currentRole || 'Evaluator';
-      remarks = `Document release process started by ${officerName}. Authority claimed.`;
-    }
+      if (isForAccountant) {
+        actionTitle = 'Financial Review Started';
+        roleLabel = 'Accountant';
+        remarks = `Financial review started by ${officerName}. Authority claimed.`;
+      } else if (isPendingPayment) {
+        actionTitle = 'Payment Verification Started';
+        roleLabel = 'Cashier';
+        remarks = `Payment verification started by ${officerName}. Authority claimed.`;
+      } else if (isForIssuance) {
+        actionTitle = 'Document Issuance Started';
+        roleLabel = currentRole || 'Evaluator';
+        remarks = `Document release process started by ${officerName}. Authority claimed.`;
+      }
 
-    const [, err] = await applicationService.updateStatus(app.id, {
-      status: app.status,
-      action: actionTitle,
-      staffName: officerName,
-      staffRole: roleLabel,
-      remarks,
-    });
-    if (err !== null) {
-      const errMsg = typeof err === 'object' && err !== null && Reflect.has(err, 'message')
-        ? String(Reflect.get(err, 'message'))
-        : 'Failed to claim application authority.';
-      toast.error(errMsg);
-      return;
+      const [, err] = await applicationService.updateStatus(app.id, {
+        status: app.status,
+        action: actionTitle,
+        staffName: officerName,
+        staffRole: roleLabel,
+        remarks,
+      });
+      if (err !== null) {
+        const errMsg = typeof err === 'object' && err !== null && Reflect.has(err, 'message')
+          ? String(Reflect.get(err, 'message'))
+          : 'Failed to claim application authority.';
+        toast.error(errMsg);
+        return;
+      }
+      await mutateApplications(app.id);
+      toast.success(`Application authority claimed by ${officerName}. Actions unlocked.`);
+    } finally {
+      workflowBusyRef.current = false;
+      setIsWorkflowBusy(false);
     }
-    toast.success(`Application authority claimed by ${officerName}. Actions unlocked.`);
-    await mutateApplications(app.id);
-    await refetch();
   };
 
   /** Officer (Accountant / Cashier / Evaluator / Admin) releases application back to the queue as unclaimed */
   const handleReleaseApplication = async () => {
-    setShowReleaseModal(false);
+    if (workflowBusyRef.current) return;
+    workflowBusyRef.current = true;
+    setIsWorkflowBusy(true);
+    try {
+      let actionTitle = 'Application Authority Released';
+      let roleLabel = currentRole || 'Officer';
+      let targetStatus = app.status;
+      let remarks = `Application authority released by ${officerName}. Returned to queue.`;
 
-    let actionTitle = 'Application Authority Released';
-    let roleLabel = currentRole || 'Officer';
-    let targetStatus = app.status;
-    let remarks = `Application authority released by ${officerName}. Returned to queue.`;
+      if (isForAccountant) {
+        actionTitle = 'Financial Review Released';
+        roleLabel = 'Accountant';
+        remarks = `Financial review released by ${officerName}. Returned to accountant queue for reassignment.`;
+        targetStatus = isReturnedForOp ? 'ReturnedForOp' : 'ForAccountant';
+      } else if (isPendingPayment) {
+        actionTitle = 'Payment Verification Released';
+        roleLabel = 'Cashier';
+        remarks = `Payment verification released by ${officerName}. Returned to cashier queue for reassignment.`;
+        targetStatus = 'PendingPayment';
+      } else if (isForIssuance) {
+        actionTitle = 'Document Issuance Released';
+        roleLabel = currentRole || 'Evaluator';
+        remarks = `Document issuance released by ${officerName}. Returned to queue.`;
+        targetStatus = 'ForIssuance';
+      } else if (isEvaluating || isReturned) {
+        actionTitle = 'Evaluation Released';
+        roleLabel = 'Evaluator';
+        remarks = `Evaluation released by ${officerName}. Returned to queue for reassignment.`;
+        targetStatus = isReturnedForEvaluation ? 'ReturnedForEvaluation' : (isReturnedToClient ? 'Returned' : 'Submitted');
+      }
 
-    if (isForAccountant) {
-      actionTitle = 'Financial Review Released';
-      roleLabel = 'Accountant';
-      remarks = `Financial review released by ${officerName}. Returned to accountant queue for reassignment.`;
-      targetStatus = 'ForAccountant';
-    } else if (isPendingPayment) {
-      actionTitle = 'Payment Verification Released';
-      roleLabel = 'Cashier';
-      remarks = `Payment verification released by ${officerName}. Returned to cashier queue for reassignment.`;
-      targetStatus = 'PendingPayment';
-    } else if (isForIssuance) {
-      actionTitle = 'Document Issuance Released';
-      roleLabel = currentRole || 'Evaluator';
-      remarks = `Document issuance released by ${officerName}. Returned to queue.`;
-      targetStatus = 'ForIssuance';
-    } else if (isEvaluating || isReturned) {
-      actionTitle = 'Evaluation Released';
-      roleLabel = 'Evaluator';
-      remarks = `Evaluation released by ${officerName}. Returned to queue for reassignment.`;
-      targetStatus = isReturned ? 'Returned' : 'Submitted';
+      const [, err] = await applicationService.updateStatus(app.id, {
+        status: targetStatus,
+        action: actionTitle,
+        staffName: officerName,
+        staffRole: roleLabel,
+        remarks,
+      });
+
+      if (err !== null) {
+        const errMsg = typeof err === 'object' && err !== null && Reflect.has(err, 'message')
+          ? String(Reflect.get(err, 'message'))
+          : 'Failed to release application.';
+        toast.error(errMsg);
+        return;
+      }
+
+      await mutateApplications(app.id);
+      setShowReleaseModal(false);
+      toast.success('Application released back to queue.');
+      onClose();
+    } finally {
+      workflowBusyRef.current = false;
+      setIsWorkflowBusy(false);
     }
-
-    const [, err] = await applicationService.updateStatus(app.id, {
-      status: targetStatus,
-      action: actionTitle,
-      staffName: officerName,
-      staffRole: roleLabel,
-      remarks,
-    });
-
-    if (err !== null) {
-      const errMsg = typeof err === 'object' && err !== null && Reflect.has(err, 'message')
-        ? String(Reflect.get(err, 'message'))
-        : 'Failed to release application.';
-      toast.error(errMsg);
-      return;
-    }
-
-    await updateApplication(app.id, {
-      assignedTo: app.office || '',
-      ...(isForAccountant ? { accountingOfficer: '' } : {}),
-      ...(isPendingPayment ? { cashierOfficer: '' } : {}),
-      ...(isForIssuance ? { issuingOfficer: '' } : {}),
-      ...((isEvaluating || isReturned) ? { evaluatingOfficer: '', status: targetStatus } : {}),
-    });
-
-    toast.success('Application released back to queue.');
-    await mutateApplications(app.id);
-    await refetch();
-    onClose();
   };
 
   /** Legal / Evaluator → Resolves and completes Request & Complaint, bypassing financial processing */
-  const handleCompleteComplaint = async () => {
-    setShowApprove(false);
-    const [, err] = await applicationService.updateStatus(app.id, {
-      status: 'Completed',
-      action: 'Request / Complaint Resolved & Completed',
-      staffName: officerName,
-      staffRole: currentRole || 'Legal Officer',
-      remarks: `Request and Complaint successfully resolved and set to Completed by ${officerName}.`,
-    });
-    if (err !== null) {
-      toast.error('Failed to complete application.');
-      return;
+  const handleCompleteComplaint = async (handoffRemarks?: string) => {
+    if (workflowBusyRef.current) return;
+    workflowBusyRef.current = true;
+    setIsWorkflowBusy(true);
+    try {
+      const trimmedNote = (handoffRemarks ?? '').trim();
+      const [, err] = await applicationService.updateStatus(app.id, {
+        status: 'Completed',
+        action: 'Request / Complaint Resolved & Completed',
+        staffName: officerName,
+        staffRole: currentRole || 'Legal Officer',
+        remarks:
+          trimmedNote.length > 0
+            ? trimmedNote
+            : `Request and Complaint successfully resolved and set to Completed by ${officerName}.`,
+      });
+      if (err !== null) {
+        toast.error('Failed to complete application.');
+        return;
+      }
+      await mutateApplications(app.id);
+      setShowApprove(false);
+      toast.success('Request / Complaint successfully resolved and completed.');
+      onClose();
+    } finally {
+      workflowBusyRef.current = false;
+      setIsWorkflowBusy(false);
     }
-    await updateApplication(app.id, {
-      status: 'Completed',
-      assignedTo: officerName,
-      evaluatingOfficer: officerName,
-      issuingOfficer: officerName,
-    });
-    toast.success('Request / Complaint successfully resolved and completed.');
-    await mutateApplications(app.id);
-    await refetch();
-    onClose();
   };
 
   /** Evaluator → Approves Pre-Assessment and releases SOA directly to applicant, ending the application */
-  const handleApproveAssessmentSoa = async () => {
+  const handleApproveAssessmentSoa = async (handoffRemarks?: string) => {
     const hasSoa = (app.soaItems && app.soaItems.length > 0) || (app.totalAmountDue !== undefined && app.totalAmountDue > 0);
     if (!hasSoa) {
       setShowApprove(false);
@@ -777,23 +997,34 @@ export function ApplicationReviewScreenContent({
       setShowGenerateSoa(true);
       return;
     }
-    setShowApprove(false);
-    const [, err] = await applicationService.updateStatus(app.id, {
-      status: 'Completed',
-      action: 'Assessment Approved & SOA Released to Client',
-      staffName: officerName,
-      staffRole: currentRole || 'Evaluator',
-      remarks: 'Pre-Assessment completed by Evaluator. Statement of Account released to Applicant.',
-    });
-    if (err !== null) { toast.error('Failed to approve assessment.'); return; }
-    toast.success('Pre-Assessment approved. Statement of Account is now released to the client.');
-    await mutateApplications(app.id);
-    await refetch();
-    onClose();
+    if (workflowBusyRef.current) return;
+    workflowBusyRef.current = true;
+    setIsWorkflowBusy(true);
+    try {
+      const trimmedNote = (handoffRemarks ?? '').trim();
+      const [, err] = await applicationService.updateStatus(app.id, {
+        status: 'Completed',
+        action: 'Assessment Approved & SOA Released to Client',
+        staffName: officerName,
+        staffRole: currentRole || 'Evaluator',
+        remarks:
+          trimmedNote.length > 0
+            ? trimmedNote
+            : 'Pre-Assessment completed by Evaluator. Statement of Account released to Applicant.',
+      });
+      if (err !== null) { toast.error('Failed to approve assessment.'); return; }
+      await mutateApplications(app.id);
+      setShowApprove(false);
+      toast.success('Pre-Assessment approved. Statement of Account is now released to the client.');
+      onClose();
+    } finally {
+      workflowBusyRef.current = false;
+      setIsWorkflowBusy(false);
+    }
   };
 
   /** Evaluator / Chief / Director → Approves evaluation, background advances to Accountant */
-  const handleForwardToAccountant = async () => {
+  const handleForwardToAccountant = async (handoffRemarks?: string) => {
     const hasSoa = (app.soaItems && app.soaItems.length > 0) || (app.totalAmountDue !== undefined && app.totalAmountDue > 0);
     if (!hasSoa) {
       setShowApprove(false);
@@ -802,50 +1033,68 @@ export function ApplicationReviewScreenContent({
       setShowGenerateSoa(true);
       return;
     }
-    setShowApprove(false);
-    const [, err] = await applicationService.updateStatus(app.id, {
-      status: 'ForAccountant',
-      action: isReturned ? 'Evaluation Re-submitted to Accountant' : 'Approved & Forwarded to Accountant',
-      staffName: officerName,
-      staffRole: currentRole || 'Evaluator',
-      remarks: isReturned ? 'Evaluation re-submitted. Forwarded to Accountant.' : 'Evaluation approved. Forwarded to Accountant.',
-    });
-    if (err !== null) { toast.error('Failed to approve application.'); return; }
-    toast.success(isReturned ? 'Evaluation re-submitted and forwarded to Accountant.' : 'Evaluation approved (Requirements & SOA). Forwarded to Accountant.');
-    await mutateApplications(app.id);
-    await refetch();
-    onClose();
+    if (workflowBusyRef.current) return;
+    workflowBusyRef.current = true;
+    setIsWorkflowBusy(true);
+    try {
+      const trimmedNote = (handoffRemarks ?? '').trim();
+      const [, err] = await applicationService.updateStatus(app.id, {
+        status: 'ForAccountant',
+        action: isReturned ? 'Evaluation Re-submitted to Accountant' : 'Approved & Forwarded to Accountant',
+        staffName: officerName,
+        staffRole: currentRole || 'Evaluator',
+        remarks:
+          trimmedNote.length > 0
+            ? trimmedNote
+            : (isReturned ? 'Evaluation re-submitted. Forwarded to Accountant.' : 'Evaluation approved. Forwarded to Accountant.'),
+      });
+      if (err !== null) { toast.error('Failed to approve application.'); return; }
+      await mutateApplications(app.id);
+      setShowApprove(false);
+      toast.success(isReturned ? 'Evaluation re-submitted and forwarded to Accountant.' : 'Evaluation approved (Requirements & SOA). Forwarded to Accountant.');
+      onClose();
+    } finally {
+      workflowBusyRef.current = false;
+      setIsWorkflowBusy(false);
+    }
   };
 
   /** Accountant → Approves Application & SOA, background advances to PendingPayment and issues Order of Payment */
-  const handleAccountantApprove = async () => {
-    setShowApprove(false);
-    const targetId = app.soaId || app.statementOfAccountId || app.id;
-    const manualOpToPass =
-      app.payment?.opNumber &&
-      app.payment.opNumber.trim().length > 0 &&
-      !app.payment.opNumber.toUpperCase().startsWith('PENDING')
-        ? app.payment.opNumber.trim()
-        : undefined;
-    const [, soaErr] = await applicationService.approveSoa(
-      targetId,
-      'Application and SOA approved by Accountant. Order of Payment generated.',
-      manualOpToPass
-    );
-    if (soaErr !== null) {
-      const errMsg = typeof soaErr === 'object' && soaErr !== null && Reflect.has(soaErr, 'message')
-        ? String(Reflect.get(soaErr, 'message'))
-        : 'Please try again.';
-      toast.error(`Approval failed: ${errMsg}`);
-      return;
+  const handleAccountantApprove = async (handoffRemarks?: string) => {
+    if (workflowBusyRef.current) return;
+    workflowBusyRef.current = true;
+    setIsWorkflowBusy(true);
+    try {
+      const targetId = app.soaId || app.statementOfAccountId || app.id;
+      const manualOpToPass =
+        app.payment?.opNumber &&
+        app.payment.opNumber.trim().length > 0 &&
+        !app.payment.opNumber.toUpperCase().startsWith('PENDING')
+          ? app.payment.opNumber.trim()
+          : undefined;
+      const trimmedNote = (handoffRemarks ?? '').trim();
+      const [, soaErr] = await applicationService.approveSoa(
+        targetId,
+        trimmedNote.length > 0
+          ? trimmedNote
+          : 'Application and SOA approved by Accountant. Order of Payment generated.',
+        manualOpToPass
+      );
+      if (soaErr !== null) {
+        const errMsg = typeof soaErr === 'object' && soaErr !== null && Reflect.has(soaErr, 'message')
+          ? String(Reflect.get(soaErr, 'message'))
+          : 'Please try again.';
+        toast.error(`Approval failed: ${errMsg}`);
+        return;
+      }
+      await mutateApplications(app.id);
+      setShowApprove(false);
+      toast.success('Application and SOA approved. Order of Payment generated.');
+      onClose();
+    } finally {
+      workflowBusyRef.current = false;
+      setIsWorkflowBusy(false);
     }
-    await updateApplication(app.id, {
-      accountingOfficer: officerName,
-    });
-    toast.success('Application and SOA approved. Order of Payment generated.');
-    await mutateApplications(app.id);
-    await refetch();
-    onClose();
   };
 
   /** Cashier → issues official receipt via IssueReceiptModal; backend advances to ForIssuance when all OPs are paid */
@@ -891,7 +1140,7 @@ export function ApplicationReviewScreenContent({
   };
 
   /** Return / decline — multi-tier return in background based on workflow stage or endorsement */
-  const handleDecline = async (notice: string) => {
+  const handleDecline = async (notice: string, selectedReturnTarget?: ReturnTargetDto) => {
     const trimmedNotice = notice.trim();
     if (!trimmedNotice || trimmedNotice.length < 5) {
       toast.error('A return reason must be provided (minimum 5 characters).');
@@ -902,152 +1151,213 @@ export function ApplicationReviewScreenContent({
       toast.warning('You do not have authority to return this application at this stage.');
       return;
     }
-    setShowDecline(false);
+    if (workflowBusyRef.current) return;
+    workflowBusyRef.current = true;
+    setIsWorkflowBusy(true);
+    try {
+      let targetStatus: ApplicationStatus = 'Returned';
+      let successMessage = 'Application returned to client with notice.';
+      let auditRemarks = `Notice of Discrepancy: ${trimmedNotice}`;
+      let actionTitle = 'Returned to Client';
 
-    let targetStatus: ApplicationStatus = 'Returned';
-    let successMessage = 'Application returned to applicant with notice.';
-    let auditRemarks = `Notice of Discrepancy: ${trimmedNotice}`;
-    let actionTitle = 'Returned with Notice';
-
-    if (isEndorsedToMe && app.endorsedBy) {
-      // Endorsed officer returns -> goes back to endorsing officer in current stage
-      targetStatus = isPendingPayment ? 'PendingPayment' : isForAccountant ? 'ForAccountant' : 'Evaluating';
-      successMessage = `Application returned to ${app.endorsedBy}.`;
-      auditRemarks = `Returned by ${officerName} to ${app.endorsedBy}: ${trimmedNotice}`;
-      actionTitle = `Returned to ${app.endorsedBy}`;
-    } else if (app.status === 'ForIssuance') {
-      // Issuing officer returns -> goes back to Evaluating
-      targetStatus = 'Evaluating';
-      successMessage = 'Application returned to Evaluator for document adjustments.';
-      auditRemarks = `Returned by Issuance Officer to Evaluator: ${trimmedNotice}`;
-      actionTitle = 'Returned to Evaluator';
-    } else if (app.status === 'PendingPayment') {
-      // Cashier returns -> goes back to Accountant (previous touch)
-      targetStatus = 'ForAccountant';
-      successMessage = 'Application returned to Accountant for SOA review.';
-      auditRemarks = `Returned by Cashier to Accountant: ${trimmedNotice}`;
-      actionTitle = 'Returned to Accountant';
-    } else if (app.status === 'ForAccountant') {
-      // Accountant returns -> goes back to Evaluator (previous touch) with status Returned
-      const prevEvaluator = getApprovingEvaluator(app);
-      targetStatus = 'Returned';
-      successMessage = prevEvaluator
-        ? `Application returned to ${prevEvaluator} for review.`
-        : 'Application returned to Evaluator for review.';
-      auditRemarks = prevEvaluator
-        ? `Returned by Accountant to ${prevEvaluator}: ${trimmedNotice}`
-        : `Returned by Accountant to Evaluator: ${trimmedNotice}`;
-      actionTitle = prevEvaluator
-        ? `Application Returned to ${prevEvaluator}`
-        : 'Application Returned to Evaluator';
-    } else {
-      // Evaluator / Chief / Director returns -> goes back to Applicant
-      targetStatus = 'Returned';
-      successMessage = 'Application returned to applicant with notice.';
-      auditRemarks = `Notice of Discrepancy: ${trimmedNotice}`;
-      actionTitle = 'Returned with Notice';
-    }
-
-    const targetSoaId = app.soaId || app.statementOfAccountId;
-    if (app.status === 'ForAccountant' && targetSoaId) {
-      const [, soaErr] = await applicationService.returnSoa(targetSoaId, trimmedNotice);
-      if (soaErr !== null) {
-        const errMsg = typeof soaErr === 'object' && soaErr !== null && Reflect.has(soaErr, 'message')
-          ? String(Reflect.get(soaErr, 'message'))
-          : 'Please try again.';
-        toast.error(`Failed to return SOA: ${errMsg}`);
+      if (app.status === 'ForIssuance' && tenantConfig.requireIssuanceApprovalChain === true) {
+        const [res, err] = await applicationService.transitionIssuanceApproval(app.id, {
+          action: 'ReturnForRevision',
+          remarks: trimmedNotice,
+        });
+        if (err !== null) {
+          const errMsg = typeof err === 'string' && err.trim().length > 0
+            ? err.trim()
+            : 'Please try again.';
+          toast.error(`Failed to return issuance draft: ${errMsg}`);
+          return;
+        }
+        await mutateApplications(app.id);
+        setShowDecline(false);
+        toast.success(res?.message || 'Issuance draft returned for revision.');
+        onClose();
         return;
       }
-    } else {
-      const [, err] = await applicationService.updateStatus(app.id, {
-        status: targetStatus,
-        action: actionTitle,
-        staffName: officerName,
-        staffRole: currentRole || 'Officer',
-        remarks: auditRemarks,
-      });
-      if (err !== null) {
-        const errMsg = typeof err === 'object' && err !== null && Reflect.has(err, 'message')
-          ? String(Reflect.get(err, 'message'))
-          : 'Please try again.';
-        toast.error(`Failed to return application: ${errMsg}`);
-        return;
-      }
-    }
 
-    if (isEndorsedToMe && app.endorsedBy) {
-      await updateApplication(app.id, {
-        assignedTo: app.endorsedBy,
-        ...(isPendingPayment ? { cashierOfficer: app.endorsedBy } : {}),
-      });
-    } else if (app.status === 'PendingPayment') {
-      const prevAccountant = app.accountingOfficer;
-      if (prevAccountant) {
-        await updateApplication(app.id, {
-          assignedTo: prevAccountant,
-          accountingOfficer: prevAccountant,
-        });
+      if (isEndorsedToMe && app.endorsedBy) {
+        targetStatus = isForIssuance
+          ? 'ForIssuance'
+          : isPendingPayment
+            ? 'PendingPayment'
+            : isForAccountant
+              ? (isReturnedForOp ? 'ReturnedForOp' : 'ForAccountant')
+              : 'Evaluating';
+        successMessage = `Application returned to ${app.endorsedBy}.`;
+        auditRemarks = `Returned by ${officerName} to ${app.endorsedBy}: ${trimmedNotice}`;
+        actionTitle = `Returned to ${app.endorsedBy}`;
+      } else if (app.status === 'ForIssuance') {
+        targetStatus = 'ReturnedForEvaluation';
+        successMessage = 'Application returned for evaluation.';
+        auditRemarks = `Returned by Issuance Officer to Evaluator: ${trimmedNotice}`;
+        actionTitle = 'Returned for Evaluation';
+      } else if (app.status === 'PendingPayment') {
+        const chosenTarget: ReturnTargetDto = selectedReturnTarget ?? 'Accountant';
+        const activeOpId =
+          app.opsList?.find((o) => o.status === 'Billed' || o.status === 'Processing')?.id ||
+          app.payment?.orderOfPaymentId ||
+          app.opsList?.[0]?.id;
+
+        if (activeOpId) {
+          const [, opErr] = await applicationService.returnOp(activeOpId, {
+            remarks: trimmedNotice,
+            returnTo: chosenTarget,
+          });
+          if (opErr !== null) {
+            const errMsg = typeof opErr === 'object' && opErr !== null && Reflect.has(opErr, 'message')
+              ? String(Reflect.get(opErr, 'message'))
+              : 'Please try again.';
+            toast.error(`Failed to return Order of Payment: ${errMsg}`);
+            return;
+          }
+          await mutateApplications(app.id);
+          setShowDecline(false);
+          toast.success(
+            chosenTarget === 'Evaluator'
+              ? 'Application returned for evaluation.'
+              : 'Application returned for OP.'
+          );
+          onClose();
+          return;
+        }
+
+        if (chosenTarget === 'Evaluator') {
+          targetStatus = 'ReturnedForEvaluation';
+          successMessage = 'Application returned for evaluation.';
+          auditRemarks = `Order of Payment returned by Cashier to Evaluator: ${trimmedNotice}`;
+          actionTitle = 'OP Returned to Evaluator';
+        } else {
+          targetStatus = 'ReturnedForOp';
+          successMessage = 'Application returned for OP.';
+          auditRemarks = `Order of Payment returned by Cashier to Accountant: ${trimmedNotice}`;
+          actionTitle = 'OP Returned to Accountant';
+        }
+      } else if (isForAccountant) {
+        const prevEvaluator = getApprovingEvaluator(app);
+        targetStatus = 'ReturnedForEvaluation';
+        successMessage = prevEvaluator
+          ? `Application returned for evaluation (${prevEvaluator}).`
+          : 'Application returned for evaluation.';
+        auditRemarks = prevEvaluator
+          ? `Returned by Accountant to ${prevEvaluator}: ${trimmedNotice}`
+          : `Returned by Accountant to Evaluator: ${trimmedNotice}`;
+        actionTitle = prevEvaluator
+          ? `SOA Returned to ${prevEvaluator}`
+          : 'SOA Returned to Evaluator';
+      } else {
+        targetStatus = 'Returned';
+        successMessage = 'Application returned to client with notice.';
+        auditRemarks = `Notice of Discrepancy: ${trimmedNotice}`;
+        actionTitle = 'Returned to Client';
       }
-    } else if (app.status === 'ForAccountant' || app.status === 'ForIssuance') {
-      const prevEvaluator = getApprovingEvaluator(app);
-      if (prevEvaluator) {
-        await updateApplication(app.id, {
-          assignedTo: prevEvaluator,
+
+      const targetSoaId = app.soaId || app.statementOfAccountId;
+      if (isForAccountant && targetSoaId) {
+        const [, soaErr] = await applicationService.returnSoa(targetSoaId, trimmedNotice);
+        if (soaErr !== null) {
+          const errMsg = typeof soaErr === 'object' && soaErr !== null && Reflect.has(soaErr, 'message')
+            ? String(Reflect.get(soaErr, 'message'))
+            : 'Please try again.';
+          toast.error(`Failed to return SOA: ${errMsg}`);
+          return;
+        }
+      } else {
+        const [, err] = await applicationService.updateStatus(app.id, {
+          status: targetStatus,
+          action: actionTitle,
+          staffName: officerName,
+          staffRole: currentRole || 'Officer',
+          remarks: auditRemarks,
         });
+        if (err !== null) {
+          const errMsg = typeof err === 'object' && err !== null && Reflect.has(err, 'message')
+            ? String(Reflect.get(err, 'message'))
+            : 'Please try again.';
+          toast.error(`Failed to return application: ${errMsg}`);
+          return;
+        }
       }
+
+      await mutateApplications(app.id);
+      setShowDecline(false);
+      toast.success(successMessage);
+      onClose();
+    } finally {
+      workflowBusyRef.current = false;
+      setIsWorkflowBusy(false);
     }
-    toast.success(successMessage);
-    await mutateApplications(app.id);
-    await refetch();
-    onClose();
   };
 
   /** Endorse to a specific person/officer for review */
   const handleEndorse = async (submission: EndorsementSubmission) => {
-    setShowEndorse(false);
-    const { person, notes } = submission;
-    const notesSuffix = notes && notes.trim().length > 0 ? ` Instructions: ${notes.trim()}` : '';
-    const roleLabel = person.position || person.role || (isPendingPayment ? 'Cashier' : 'Evaluator');
-    const remarks = `Application endorsed to ${person.name} (${roleLabel}) by ${officerName}.${notesSuffix}`;
+    if (workflowBusyRef.current) return;
+    workflowBusyRef.current = true;
+    setIsWorkflowBusy(true);
+    try {
+      const { person, notes } = submission;
+      const notesSuffix = notes && notes.trim().length > 0 ? ` Instructions: ${notes.trim()}` : '';
+      const roleLabel = person.position || person.role || (isPendingPayment ? 'Cashier' : 'Evaluator');
+      const remarks = `Application endorsed to ${person.name} (${roleLabel}) by ${officerName}.${notesSuffix}`;
 
-    const targetStatus = isPendingPayment ? 'PendingPayment' : isForAccountant ? 'ForAccountant' : 'Evaluating';
+      const targetStatus = isForIssuance
+        ? 'ForIssuance'
+        : isPendingPayment
+          ? 'PendingPayment'
+          : isForAccountant
+            ? 'ForAccountant'
+            : 'Evaluating';
 
-    const [, err] = await applicationService.updateStatus(app.id, {
-      status: targetStatus,
-      action: `Endorsed to ${person.name}`,
-      staffName: officerName,
-      staffRole: currentRole || (isPendingPayment ? 'Cashier' : 'Evaluating Officer'),
-      remarks,
-    });
-    if (err !== null) {
-      toast.error('Failed to endorse application.');
-      return;
+      const [, err] = await applicationService.updateStatus(app.id, {
+        status: targetStatus,
+        action: `Endorsed to ${person.name}`,
+        staffName: officerName,
+        staffRole: currentRole || (isPendingPayment ? 'Cashier' : 'Evaluating Officer'),
+        remarks,
+      });
+      if (err !== null) {
+        toast.error('Failed to endorse application.');
+        return;
+      }
+      await mutateApplications(app.id);
+      setShowEndorse(false);
+      toast.success(`Application endorsed to ${person.name}.`);
+      onClose();
+    } finally {
+      workflowBusyRef.current = false;
+      setIsWorkflowBusy(false);
     }
-    await updateApplication(app.id, {
-      assignedTo: person.name,
-      ...(isPendingPayment ? { cashierOfficer: person.name } : {}),
-    });
-    toast.success(`Application endorsed to ${person.name}.`);
-    await mutateApplications(app.id);
-    await refetch();
-    onClose();
   };
 
   /** Admin-only direct approve (bypasses normal cycle) */
-  const handleAdminDirectApprove = async () => {
-    setShowApprove(false);
-    const [, err] = await applicationService.updateStatus(app.id, {
-      status: 'Approved',
-      action: 'Directly Approved by Administrator',
-      staffName: officerName,
-      staffRole: 'Admin',
-      remarks: 'Application directly approved by administrator.',
-    });
-    if (err !== null) { toast.error('Failed to approve application.'); return; }
-    toast.success('Application approved directly by administrator.');
-    await mutateApplications(app.id);
-    await refetch();
-    onClose();
+  const handleAdminDirectApprove = async (handoffRemarks?: string) => {
+    if (workflowBusyRef.current) return;
+    workflowBusyRef.current = true;
+    setIsWorkflowBusy(true);
+    try {
+      const trimmedNote = (handoffRemarks ?? '').trim();
+      const [, err] = await applicationService.updateStatus(app.id, {
+        status: 'Approved',
+        action: 'Directly Approved by Administrator',
+        staffName: officerName,
+        staffRole: 'Admin',
+        remarks:
+          trimmedNote.length > 0
+            ? trimmedNote
+            : 'Application directly approved by administrator.',
+      });
+      if (err !== null) { toast.error('Failed to approve application.'); return; }
+      await mutateApplications(app.id);
+      setShowApprove(false);
+      toast.success('Application approved directly by administrator.');
+      onClose();
+    } finally {
+      workflowBusyRef.current = false;
+      setIsWorkflowBusy(false);
+    }
   };
 
   // ── Contextual action bar state ─────────────────────────────────────────────
@@ -1070,6 +1380,26 @@ export function ApplicationReviewScreenContent({
   const canActAsAccountant = currentRole === 'Accountant' || canApproveAsAccountant || isAdmin;
   const canActAsCashier = currentRole === 'Cashier' || canVerifyCashier || isAdmin;
   const canActAsReleasing = canIssueDocument || isEvaluatorOrSupervisorRole(currentRole) || isAdmin;
+  const requireIssuanceApprovalChain = tenantConfig.requireIssuanceApprovalChain === true;
+  const returnToEvaluatorAfterRdApproval = tenantConfig.returnToEvaluatorAfterRdApproval !== false;
+  const isIssuanceChainActive = isForIssuance && requireIssuanceApprovalChain;
+  const currentIssuanceStage = resolveIssuanceApprovalStage(app);
+  const issuanceStageBadge = getIssuanceStageBadge(currentIssuanceStage);
+  const canActAsIssuanceParticipant =
+    canActAsReleasing ||
+    isChiefEodRole(currentRole, user?.roles) ||
+    isRegionalDirectorRole(currentRole, user?.roles) ||
+    canApprove ||
+    isAdmin;
+  const issuanceAction = resolveIssuanceAction({
+    requireChain: requireIssuanceApprovalChain,
+    stage: currentIssuanceStage,
+    role: currentRole,
+    userRoles: user?.roles,
+    isAdmin,
+    canIssueOrEvaluate: canActAsReleasing,
+    canApproveApplication: canApprove,
+  });
 
   /** Claim button for unclaimed stages */
   const showClaimBtn = !isEndorsedAwayFromMe && !isStageClaimedByOther && (
@@ -1084,11 +1414,13 @@ export function ApplicationReviewScreenContent({
   /** Show Accountant-specific SOA approve button */
   const showAccountantBtn = isForAccountant && !isEndorsedAwayFromMe && canActAsAccountant && isStageClaimedByMe;
   /** Show Issuing Officer document issue button (Available to all regional Evaluators, Chief of EOD, Regional Director, and Admin) */
-  const showIssueBtn = isForIssuance && !isEndorsedAwayFromMe && canActAsReleasing;
+  const showIssueBtn = isIssuanceChainActive
+    ? canActAsIssuanceParticipant
+    : (isForIssuance && !isEndorsedAwayFromMe && canActAsReleasing);
   /** Show Legal/Evaluator complete button for Requests and Complaints (non-revenue statutory cases) */
-  const showLegalResolveBtn = (isEvaluating || (isReturned && !isReturnedToClient)) && isStageClaimedByMe && !isEndorsedAwayFromMe && isComplaintOrRequest && (canActAsLegal || isEvaluatorOrSupervisorRole(currentRole) || isAdmin);
-  /** Show Evaluator forward-to-accountant button (Only if actively evaluating or returned by Accountant, not while waiting on client resubmission) */
-  const showForwardBtn = (isEvaluating || (isReturned && !isReturnedToClient)) && isStageClaimedByMe && !isEndorsedAwayFromMe && !isComplaintOrRequest;
+  const showLegalResolveBtn = (isEvaluating || isReturnedForEvaluation) && isStageClaimedByMe && !isEndorsedAwayFromMe && isComplaintOrRequest && (canActAsLegal || isEvaluatorOrSupervisorRole(currentRole) || isAdmin);
+  /** Show Evaluator forward-to-accountant button (Only if actively evaluating or returned for evaluation, not while waiting on client resubmission) */
+  const showForwardBtn = (isEvaluating || isReturnedForEvaluation) && isStageClaimedByMe && !isEndorsedAwayFromMe && !isComplaintOrRequest;
   const isAssessmentOnly = Boolean(app.isAssessmentOnly || app.intent === 'AssessmentOnly');
 
   const hasSoa = (app.soaItems && app.soaItems.length > 0) || (app.totalAmountDue !== undefined && app.totalAmountDue > 0);
@@ -1118,7 +1450,7 @@ export function ApplicationReviewScreenContent({
       approveButtonIcon = 'check-circle';
     }
   } else if (showIssueBtn) {
-    approveButtonLabel = 'Release Document';
+    approveButtonLabel = issuanceAction.label;
     approveButtonIcon = 'check-circle';
   } else if (showForwardBtn) {
     if (!hasSoa) {
@@ -1131,30 +1463,39 @@ export function ApplicationReviewScreenContent({
   }
 
   // Primary action button (Approve / Start Evaluation / Take Application / Verify Payment / Approve SOA / Issue Document / Resolve Complaint)
-  const canApproveAction = !isEndorsedAwayFromMe && (
-    (isForIssuance && canActAsReleasing) ||
-    (!isStageClaimedByOther && (showClaimBtn || showLegalResolveBtn || showCashierBtn || showAccountantBtn || showForwardBtn || showIssueBtn))
-  );
+  const canApproveAction =
+    (isIssuanceChainActive && showIssueBtn && issuanceAction.canAct) ||
+    (!isIssuanceChainActive && !isEndorsedAwayFromMe && (
+      (isForIssuance && canActAsReleasing) ||
+      (!isStageClaimedByOther && (showClaimBtn || showLegalResolveBtn || showCashierBtn || showAccountantBtn || showForwardBtn || showIssueBtn))
+    ));
 
   // Return button: Enabled for authorized officers reviewing an application across workflow stages.
   // Enforces the rule: "No one can transact an application without taking/claiming it first".
   // The Return button is ONLY enabled once the officer has claimed authority (or started evaluation).
   // On unclaimed applications (showClaimBtn is true), only Start Evaluation / Take Application is enabled.
-  const canDeclineAction = !isEndorsedAwayFromMe && (
-    (isForIssuance && canActAsReleasing) ||
-    (!isStageClaimedByOther && !showClaimBtn && (
-      ((isEvaluating || isReturned) && isStageClaimedByMe) ||
-      (isForAccountant && canActAsAccountant && isStageClaimedByMe) ||
-      (isPendingPayment && canActAsCashier && isStageClaimedByMe)
-    ))
-  );
+  const canReturnIssuanceInChain =
+    isIssuanceChainActive &&
+    (issuanceAction.mode === 'chief_review' || issuanceAction.mode === 'rd_review');
 
-  const showReturnBtn =
-    canDecline &&
-    !isEndorsedAwayFromMe &&
-    app.queueTab !== "history" &&
-    (canDeclineAction || showClaimBtn) &&
-    ((isForIssuance && canActAsReleasing) || !isStageClaimedByOther);
+  const canDeclineAction = isIssuanceChainActive
+    ? canReturnIssuanceInChain
+    : (!isEndorsedAwayFromMe && !isReturnedToClient && (
+        (isForIssuance && canActAsReleasing) ||
+        (!isStageClaimedByOther && !showClaimBtn && (
+          ((isEvaluating || isReturnedForEvaluation) && isStageClaimedByMe) ||
+          (isForAccountant && canActAsAccountant && isStageClaimedByMe) ||
+          (isPendingPayment && canActAsCashier && isStageClaimedByMe)
+        ))
+      ));
+
+  const showReturnBtn = isIssuanceChainActive
+    ? canReturnIssuanceInChain && app.queueTab !== "history"
+    : (canDecline &&
+       !isEndorsedAwayFromMe &&
+       app.queueTab !== "history" &&
+       (canDeclineAction || showClaimBtn) &&
+       ((isForIssuance && canActAsReleasing) || !isStageClaimedByOther));
   const isReturnDisabled = !canDeclineAction;
 
   // Endorse button: Available when actively evaluating, or when Cashier is reviewing in PendingPayment
@@ -1233,6 +1574,13 @@ export function ApplicationReviewScreenContent({
             </ScrollView>
             <View style={[sc.tabActionsRow, { borderTopColor: isDark ? colors.neutral[700] : colors.neutral[100] }]}>
               <Pressable
+                style={[sc.iconBtn, Platform.select({ web: { cursor: "pointer" } })]}
+                onPress={() => setShowLicenseVerify(true)}
+                accessibilityLabel="Verify License or Permit"
+              >
+                <Lucide name="shield" size={14} color={isDark ? colors.brand[400] : colors.brand.primary} />
+              </Pressable>
+              <Pressable
                 style={[sc.iconBtn, Platform.select({ web: { cursor: "pointer" } as object })]}
                 onPress={() => handlePrintAccountableForm()}
                 accessibilityLabel="Print Document or Accountable Form"
@@ -1264,6 +1612,13 @@ export function ApplicationReviewScreenContent({
             })}
             <View style={sc.tabSpacer} />
             <Pressable
+              style={[sc.iconBtn, { marginRight: 4 }, Platform.select({ web: { cursor: "pointer" } })]}
+              onPress={() => setShowLicenseVerify(true)}
+              accessibilityLabel="Verify License or Permit"
+            >
+              <Lucide name="shield" size={14} color={isDark ? colors.brand[400] : colors.brand.primary} />
+            </Pressable>
+            <Pressable
               style={[sc.iconBtn, { marginRight: 4 }, Platform.select({ web: { cursor: "pointer" } as object })]}
               onPress={() => handlePrintAccountableForm()}
               accessibilityLabel="Print Document or Accountable Form"
@@ -1283,7 +1638,7 @@ export function ApplicationReviewScreenContent({
       </View>
 
       {/* Endorsed away banner */}
-      {isEndorsedAwayFromMe && (
+      {isEndorsedAwayFromMe && !isIssuanceChainActive && (
         <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#1E1B4B' : '#EEF2FF', borderBottomColor: isDark ? '#4338CA' : '#C7D2FE' }]}>
           <Lucide name="share-2" size={14} color={isDark ? '#A5B4FC' : '#4F46E5'} />
           <Text style={[sc.endorsedText, { color: isDark ? '#E0E7FF' : '#3730A3' }]}>
@@ -1293,7 +1648,7 @@ export function ApplicationReviewScreenContent({
       )}
 
       {/* Endorsed to me banner */}
-      {isEndorsedToMe && (
+      {isEndorsedToMe && !isIssuanceChainActive && (
         <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#14532D' : '#F0FDF4', borderBottomColor: isDark ? '#15803D' : '#BBF7D0' }]}>
           <Lucide name="share-2" size={14} color={isDark ? '#4ADE80' : '#16A34A'} />
           <Text style={[sc.endorsedText, { color: isDark ? '#DCFCE7' : '#14532D' }]}>
@@ -1302,14 +1657,67 @@ export function ApplicationReviewScreenContent({
         </View>
       )}
 
-      {/* Ready for document release banner for ForIssuance */}
-      {!isEndorsedAwayFromMe && isForIssuance && canActAsReleasing && (
-        <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#064E3B' : '#ECFDF5', borderBottomColor: isDark ? '#047857' : '#A7F3D0' }]}>
-          <Lucide name="award" size={14} color={isDark ? '#6EE7B7' : '#059669'} />
-          <Text style={[sc.endorsedText, { color: isDark ? '#D1FAE5' : '#065F46' }]}>
-            Application is verified and awaiting release. Click <Text style={{ fontWeight: '700' }}>"Release Document"</Text> to generate control numbers and issue document.
-          </Text>
+      {/* Ready for document release / Post-payment issuance approval banner for ForIssuance */}
+      {isIssuanceChainActive ? (
+        <View
+          style={[
+            sc.endorsedBanner,
+            {
+              backgroundColor: isDark ? '#0F172A' : '#EFF6FF',
+              borderBottomColor: isDark ? '#334155' : '#BFDBFE',
+              flexDirection: 'row',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+            },
+          ]}
+        >
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 200 }}>
+            <View
+              style={{
+                paddingHorizontal: 8,
+                paddingVertical: 2,
+                borderRadius: 999,
+                backgroundColor: issuanceStageBadge.bg,
+              }}
+            >
+              <Text style={{ fontSize: 10.5, fontWeight: '700', color: issuanceStageBadge.text }}>
+                {issuanceStageBadge.shortLabel}
+              </Text>
+            </View>
+            <Text style={[sc.endorsedText, { color: isDark ? '#E2E8F0' : '#1E3A8A', flex: 1 }]}>
+              {issuanceStageBadge.label}
+              {app.issuanceEndorsedToName ? ` • ${app.issuanceEndorsedToName}` : ''}
+              {app.issuanceReturnRemarks ? ` • Returned: ${app.issuanceReturnRemarks}` : ''}
+            </Text>
+          </View>
+          {canActAsIssuanceParticipant && !issuanceAction.canAct && (
+            <Pressable
+              onPress={() => setShowIssueDoc(true)}
+              style={{
+                paddingHorizontal: 10,
+                paddingVertical: 4,
+                borderRadius: RADIUS.button,
+                borderWidth: 1,
+                borderColor: isDark ? '#60A5FA' : '#2563EB',
+              }}
+            >
+              <Text style={{ fontSize: 11.5, fontWeight: '600', color: isDark ? '#93C5FD' : '#1D4ED8' }}>
+                View Draft
+              </Text>
+            </Pressable>
+          )}
         </View>
+      ) : (
+        !isEndorsedAwayFromMe && isForIssuance && canActAsReleasing && (
+          <View style={[sc.endorsedBanner, { backgroundColor: isDark ? '#064E3B' : '#ECFDF5', borderBottomColor: isDark ? '#047857' : '#A7F3D0' }]}>
+            <Lucide name="award" size={14} color={isDark ? '#6EE7B7' : '#059669'} />
+            <Text style={[sc.endorsedText, { color: isDark ? '#D1FAE5' : '#065F46' }]}>
+              Application is verified and awaiting release. Click <Text style={{ fontWeight: '700' }}>"Release Document"</Text> to generate control numbers and issue document.
+            </Text>
+          </View>
+        )
       )}
 
       {/* Under Review by another officer banner */}
@@ -1351,27 +1759,6 @@ export function ApplicationReviewScreenContent({
           <Text style={[sc.endorsedText, { color: isDark ? '#D1FAE5' : '#065F46', flex: 1, minWidth: 160 }]}>
             You have claimed authority for {isForAccountant ? 'financial review' : isPendingPayment ? 'payment verification' : 'evaluation'}.
           </Text>
-          {canReleaseApplication && (
-            <Pressable
-              style={{
-                flexDirection: 'row',
-                alignItems: 'center',
-                gap: 4,
-                paddingHorizontal: 10,
-                paddingVertical: 5,
-                borderRadius: RADIUS.button,
-                backgroundColor: isDark ? '#065F46' : '#D1FAE5',
-                borderWidth: 1,
-                borderColor: isDark ? '#10B981' : '#059669',
-              }}
-              onPress={() => setShowReleaseModal(true)}
-            >
-              <Lucide name="unlock" size={12} color={isDark ? '#A7F3D0' : '#065F46'} />
-              <Text style={{ fontSize: 12, fontWeight: '600', color: isDark ? '#A7F3D0' : '#065F46' }}>
-                Release
-              </Text>
-            </Pressable>
-          )}
         </View>
       )}
 
@@ -1404,14 +1791,27 @@ export function ApplicationReviewScreenContent({
       )}
 
       {/* Returned application notice banner */}
-      {app.status === 'Returned' && (
+      {isReturnedToClient && (
         <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#3F1A1A' : '#FEF2F2', borderBottomColor: isDark ? '#991B1B' : '#F87171' }]}>
           <Lucide name="rotate-ccw" size={14} color={isDark ? '#F87171' : '#DC2626'} />
           <Text style={[sc.lockedText, { color: isDark ? '#FECACA' : '#991B1B' }]}>
-            {isReturnedToClient
-              ? 'Returned to Client (Awaiting Applicant Update & Resubmission): '
-              : 'Returned Application Notice: '}
-            <Text style={{ fontWeight: '700' }}>{app.note || 'Returned to applicant with notice of discrepancy.'}</Text>
+            Returned to Client: <Text style={{ fontWeight: '700' }}>{app.note || 'Awaiting applicant update and resubmission.'}</Text>
+          </Text>
+        </View>
+      )}
+      {isReturnedForEvaluation && (
+        <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#451A03' : '#FFFBEB', borderBottomColor: isDark ? '#B45309' : '#F59E0B' }]}>
+          <Lucide name="rotate-ccw" size={14} color={isDark ? '#FBBF24' : '#D97706'} />
+          <Text style={[sc.lockedText, { color: isDark ? '#FDE68A' : '#92400E' }]}>
+            Returned for Evaluation: <Text style={{ fontWeight: '700' }}>{app.note || 'Returned for re-evaluation and SOA revision.'}</Text>
+          </Text>
+        </View>
+      )}
+      {isReturnedForOp && (
+        <View style={[sc.lockedBanner, { backgroundColor: isDark ? '#2E1065' : '#F5F3FF', borderBottomColor: isDark ? '#7C3AED' : '#C4B5FD' }]}>
+          <Lucide name="rotate-ccw" size={14} color={isDark ? '#C4B5FD' : '#7C3AED'} />
+          <Text style={[sc.lockedText, { color: isDark ? '#EDE9FE' : '#5B21B6' }]}>
+            Returned for OP: <Text style={{ fontWeight: '700' }}>{app.note || 'Returned by Cashier for Order of Payment revision.'}</Text>
           </Text>
         </View>
       )}
@@ -1426,12 +1826,25 @@ export function ApplicationReviewScreenContent({
         </View>
       )}
 
+      {/* Previous Officer Handoff Note Banner (internal staff only) */}
+      {!isReturnedToClient &&
+        app.latestOfficerHandoff !== null &&
+        app.latestOfficerHandoff !== undefined &&
+        !((isReturnedForEvaluation || isReturnedForOp) &&
+          (app.latestOfficerHandoff.remarks ?? '').trim() === (app.note ?? '').trim()) && (
+          <PreviousOfficerNoteBanner handoff={app.latestOfficerHandoff} />
+        )}
+
       {/* Tab Content */}
       {innerTab === "details" && (
         <ApplicationDetailsTab
           key={app.id}
           app={app}
           isEditable={isEditable}
+          canAmendServiceNotes={
+            isAdmin ||
+            /chief|director|\brd\b|super\s*admin/i.test(currentRole || '')
+          }
           updateApplication={updateApplication}
           selectedApplicantIndex={selectedApplicantIndex}
           onSelectApplicantIndex={(idx) => setSelectedApplicantIndex(idx)}
@@ -1475,6 +1888,7 @@ export function ApplicationReviewScreenContent({
           (showForwardBtn && (!hasSoa ? allApplicantsIncomplete : hasIncompleteApplicants))
         }
         isReturnDisabled={isReturnDisabled}
+        isLoading={isWorkflowBusy}
         approveLabel={approveButtonLabel}
         approveIcon={approveButtonIcon}
         isCompleted={app.status === 'Completed' || app.status === 'Approved' || app.queueTab === 'history'}
@@ -1529,6 +1943,7 @@ export function ApplicationReviewScreenContent({
                     : `Approve application requirements and SOA fee calculations for ${app.applicant}, then forward to Accountant.`)
                 : undefined
         }
+        isLoading={isWorkflowBusy}
         onConfirm={
           showCashierBtn ? () => { /* handled by CashierModal */ } :
           showAccountantBtn ? handleAccountantApprove :
@@ -1537,7 +1952,7 @@ export function ApplicationReviewScreenContent({
           isAdmin ? handleAdminDirectApprove :
           (isAssessmentOnly ? handleApproveAssessmentSoa : handleForwardToAccountant)
         }
-        onCancel={() => setShowApprove(false)}
+        onCancel={() => { if (!isWorkflowBusy) setShowApprove(false); }}
       />
       <DeclineModal
         visible={showDecline}
@@ -1546,30 +1961,39 @@ export function ApplicationReviewScreenContent({
           isEndorsedToMe && app.endorsedBy
             ? `Return to ${app.endorsedBy}`
             : app.status === 'PendingPayment'
-              ? 'Return to Accountant'
-              : app.status === 'ForAccountant'
-                ? 'Return to Evaluator'
-                : 'Return Application'
+              ? 'Return Order of Payment'
+              : isForAccountant
+                ? 'Return for Evaluation'
+                : 'Return to Client'
         }
         confirmText="Confirm Return"
         reasonLabel={
           isEndorsedToMe && app.endorsedBy
-            ? `Return Reason for ${app.endorsedBy}`
+            ? `Reason`
             : app.status === 'PendingPayment'
-              ? 'Return Reason for Accountant'
-              : app.status === 'ForAccountant'
-                ? 'Return Reason for Evaluator'
-                : 'Reason / Notice of Discrepancy'
+              ? 'Reason'
+              : isForAccountant
+                ? 'Reason'
+                : 'Notice of Discrepancy'
         }
         placeholder={
           isEndorsedToMe && app.endorsedBy
-            ? `Describe findings, reasons, or remarks for returning to ${app.endorsedBy}...`
+            ? `Describe findings or remarks for ${app.endorsedBy}...`
             : app.status === 'PendingPayment'
-              ? 'Describe fee adjustments or discrepancy for the Accountant...'
-              : app.status === 'ForAccountant'
-                ? 'Describe findings or missing details for the Evaluator...'
-                : 'Describe the discrepancy or reason for returning this application...'
+              ? 'Describe the OP or fee discrepancy...'
+              : isForAccountant
+                ? 'Describe findings or SOA corrections needed...'
+                : 'Describe the discrepancy for the applicant...'
         }
+        returnTargetOptions={
+          !isEndorsedToMe && app.status === 'PendingPayment'
+            ? ([
+                { value: 'Accountant', label: 'Accountant', statusLabel: 'Returned for OP' },
+                { value: 'Evaluator', label: 'Evaluator', statusLabel: 'Returned for Evaluation' },
+              ] satisfies DeclineReturnTargetOption[])
+            : undefined
+        }
+        defaultReturnTarget="Accountant"
         onConfirm={handleDecline}
         onCancel={() => setShowDecline(false)}
       />
@@ -1589,55 +2013,76 @@ export function ApplicationReviewScreenContent({
         onClose={() => setShowCashier(false)}
         onSuccess={handleCashierReceiptSuccess}
       />
-      <IssueDocumentModal
-        visible={showIssueDoc}
-        app={app}
-        currentOfficerName={officerName}
-        onClose={() => setShowIssueDoc(false)}
-        onSuccess={async () => {
-          await updateApplication(app.id, {
-            issuingOfficer: officerName,
-            status: 'Completed',
-          });
-          await mutateApplications(app.id);
-          await refetch();
-          onClose();
-        }}
-      />
-      <GenerateSoaModal
-        visible={showGenerateSoa}
-        app={app}
-        onClose={() => setShowGenerateSoa(false)}
-        onSuccess={() => {
-          setInnerTab("soa");
-        }}
-      />
-      <SoaReportPreviewModal
-        visible={showReportPreview}
-        app={app}
-        initialDocType={reportPreviewInitialDoc}
-        onClose={() => setShowReportPreview(false)}
-        onOpenGenerateSoa={() => setShowGenerateSoa(true)}
-        updateApplication={updateApplication}
-        onApproveOp={showAccountantBtn ? () => {
-          setHasPreviewedOp(true);
-          setShowApprove(true);
-        } : undefined}
-      />
-      <IssuedDocumentPrintModal
-        visible={showIssuedPrintModal}
-        app={app}
-        initialOptions={issuedPrintInitialOptions}
-        onClose={() => setShowIssuedPrintModal(false)}
-      />
+      {showIssueDoc && (
+        <IssueDocumentModal
+          visible={showIssueDoc}
+          app={app}
+          currentOfficerName={officerName}
+          requireIssuanceApprovalChain={requireIssuanceApprovalChain}
+          returnToEvaluatorAfterRdApproval={returnToEvaluatorAfterRdApproval}
+          currentRole={currentRole}
+          currentUserRoles={user?.roles}
+          isAdmin={isAdmin}
+          canApproveApplication={canApprove}
+          onClose={() => setShowIssueDoc(false)}
+          onSuccess={async (keepOpenForPrint?: boolean) => {
+            await mutateApplications(app.id);
+            if (!keepOpenForPrint) {
+              setShowIssueDoc(false);
+              onClose();
+            }
+          }}
+        />
+      )}
+      {showLicenseVerify && (
+        <LicenseVerificationModal
+          visible={showLicenseVerify}
+          initialQuery={licenseVerifyContext.initialQuery}
+          compareContext={licenseVerifyContext.compareContext}
+          onClose={() => setShowLicenseVerify(false)}
+        />
+      )}
+      {showGenerateSoa && (
+        <GenerateSoaModal
+          visible={showGenerateSoa}
+          app={app}
+          onClose={() => setShowGenerateSoa(false)}
+          onSuccess={() => {
+            setInnerTab("soa");
+          }}
+        />
+      )}
+      {showReportPreview && (
+        <SoaReportPreviewModal
+          visible={showReportPreview}
+          app={app}
+          initialDocType={reportPreviewInitialDoc}
+          onClose={() => setShowReportPreview(false)}
+          onOpenGenerateSoa={() => setShowGenerateSoa(true)}
+          updateApplication={updateApplication}
+          onApproveOp={showAccountantBtn ? () => {
+            setHasPreviewedOp(true);
+            setShowApprove(true);
+          } : undefined}
+        />
+      )}
+      {showIssuedPrintModal && (
+        <IssuedDocumentPrintModal
+          visible={showIssuedPrintModal}
+          app={app}
+          initialOptions={issuedPrintInitialOptions}
+          onClose={() => setShowIssuedPrintModal(false)}
+        />
+      )}
       <ReleaseApplicationModal
         visible={showReleaseModal}
         applicationNumber={app.applicationNumber || app.referenceNumber || app.id.slice(0, 8).toUpperCase()}
         stageLabel={stageLabel}
         isOtherOfficer={isStageClaimedByOther && isAdmin}
         officerName={currentStageOfficer || evaluatingOfficer}
+        isLoading={isWorkflowBusy}
         onConfirm={handleReleaseApplication}
-        onCancel={() => setShowReleaseModal(false)}
+        onCancel={() => { if (!isWorkflowBusy) setShowReleaseModal(false); }}
       />
     </Animated.View>
   );
@@ -1655,6 +2100,7 @@ interface WorkflowActionBarProps {
   canRelease?: boolean;
   isApproveDisabled: boolean;
   isReturnDisabled?: boolean;
+  isLoading?: boolean;
   approveLabel: string;
   approveIcon: 'check-circle' | 'credit-card' | 'play-circle';
   isCompleted?: boolean;
@@ -1678,6 +2124,7 @@ function WorkflowActionBar({
   canRelease = false,
   isApproveDisabled,
   isReturnDisabled = false,
+  isLoading = false,
   approveLabel,
   approveIcon,
   isCompleted = false,
@@ -1708,13 +2155,17 @@ function WorkflowActionBar({
     approveLabel.includes('Take') ||
     approveLabel.includes('Verify') ||
     approveLabel.includes('Issue') ||
+    approveLabel.includes('Issuance') ||
+    approveLabel.includes('Prepare') ||
+    approveLabel.includes('Review') ||
     approveLabel.includes('Approve') ||
     approveLabel.includes('Release') ||
     approveLabel.includes('Resolve') ||
     approveLabel.includes('Complete');
-  const approveEnabled = canApprove && !isApproveDisabled && (isEditable || isClaimOrSpecial);
-  const returnEnabled = canDecline && !isReturnDisabled;
+  const approveEnabled = !isLoading && canApprove && !isApproveDisabled && (isEditable || isClaimOrSpecial);
+  const returnEnabled = !isLoading && canDecline && !isReturnDisabled;
   const endorseEnabled = canEndorse;
+  const actionUnlocked = !isLoading;
 
   if (!canApprove && !canDecline && !endorseEnabled) {
     if (isCompleted) {
@@ -1823,7 +2274,8 @@ function WorkflowActionBar({
             },
             Platform.select({ web: { cursor: 'pointer' } }),
           ]}
-          onPress={onRelease}
+          onPress={actionUnlocked ? onRelease : undefined}
+          disabled={!actionUnlocked}
         >
           <Lucide name="unlock" size={14} color={isDark ? '#FBBF24' : '#B45309'} />
           <Text
@@ -1851,7 +2303,8 @@ function WorkflowActionBar({
             },
             Platform.select({ web: { cursor: 'pointer' } }),
           ]}
-          onPress={onEndorse}
+          onPress={actionUnlocked ? onEndorse : undefined}
+          disabled={!actionUnlocked}
         >
           <Lucide name="share-2" size={14} color={isDark ? colors.brand[400] : colors.brand[600]} />
           <Text
@@ -1941,19 +2394,23 @@ function WorkflowActionBar({
           onPress={onApprove}
           disabled={!approveEnabled}
         >
-          <Lucide
-            name={approveIcon}
-            size={15}
-            color={approveEnabled ? COLORS.neutral.white : disabledText}
-          />
+          {isLoading ? (
+            <ActivityIndicator size="small" color={COLORS.neutral.white} />
+          ) : (
+            <Lucide
+              name={approveIcon}
+              size={15}
+              color={approveEnabled ? COLORS.neutral.white : disabledText}
+            />
+          )}
           <Text
             style={[
               sc.actionBtnPrimaryText,
               isCompactMobile && sc.actionBtnTextCompact,
-              { color: approveEnabled ? COLORS.neutral.white : disabledText },
+              { color: approveEnabled || isLoading ? COLORS.neutral.white : disabledText },
             ]}
           >
-            {approveLabel}
+            {isLoading ? 'Processing...' : approveLabel}
           </Text>
         </Pressable>
       )}

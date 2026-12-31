@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import {
   StyleSheet,
   View,
@@ -21,6 +21,9 @@ import {
   useTheme,
   toast,
   StatusBadge,
+  ActionPopoverMenu,
+  ActionPopoverAnchorRect,
+  measureViewAnchor,
 } from '@edge/ui';
 import { User, CATEGORIES_LIST, STATUS_LIST } from '../types';
 import { mapTenantClientToUser } from '../mappers/userMapper';
@@ -36,67 +39,43 @@ type SubViewMode = 'list' | 'details';
 
 const ITEMS_PER_PAGE = 10;
 
+function deferNextFrame(fn: () => void): void {
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => fn());
+  } else {
+    setTimeout(fn, 0);
+  }
+}
+
 function TableActionCell({
   user,
-  activePopoverId,
-  setActivePopoverId,
-  onView,
-  onEdit,
-  onDelete,
+  isActive,
+  onOpenMenu,
 }: {
   user: User;
-  activePopoverId: string | null;
-  setActivePopoverId: (id: string | null) => void;
-  onView: (u: User) => void;
-  onEdit: (u: User) => void;
-  onDelete: (u: User) => void;
+  isActive: boolean;
+  onOpenMenu: (u: User, rect: ActionPopoverAnchorRect) => void;
 }) {
-  const isPopoverOpen = activePopoverId === user.id;
-
-  const handleAction = (action: 'view' | 'edit' | 'delete') => {
-    setActivePopoverId(null);
-    if (action === 'view') {
-      onView(user);
-    } else if (action === 'edit') {
-      onEdit(user);
-    } else if (action === 'delete') {
-      onDelete(user);
-    }
-  };
+  const triggerRef = useRef<View | null>(null);
 
   return (
-    <View style={[styles.tableActionWrapper, isPopoverOpen && { zIndex: 99999 }]}>
-      {isPopoverOpen && (
-        <Pressable style={styles.popoverBackdrop} onPress={() => setActivePopoverId(null)} />
-      )}
-      <Pressable
-        style={[styles.tableThreeDotsBtn, isPopoverOpen && styles.tableThreeDotsBtnActive]}
-        onPress={() => setActivePopoverId(isPopoverOpen ? null : user.id)}
-        accessibilityLabel="Actions Menu"
-      >
-        <Lucide name="more-vertical" size={16} color={COLORS.neutral[700]} />
-      </Pressable>
-
-      {isPopoverOpen && (
-        <View style={[styles.tablePopoverMenu, SHADOWS.modal]}>
-          <Pressable style={styles.popoverItem} onPress={() => handleAction('view')}>
-            <Lucide name="eye" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
-            <Text style={styles.popoverItemText}>View Dossier</Text>
-          </Pressable>
-
-          <Pressable style={styles.popoverItem} onPress={() => handleAction('edit')}>
-            <Lucide name="edit-2" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
-            <Text style={styles.popoverItemText}>Edit Permittee</Text>
-          </Pressable>
-
-          <View style={styles.popoverDivider} />
-
-          <Pressable style={styles.popoverItemDanger} onPress={() => handleAction('delete')}>
-            <Lucide name="trash-2" size={14} color={COLORS.semantic.error} style={styles.popoverIcon} />
-            <Text style={styles.popoverItemTextDanger}>Archive Record</Text>
-          </Pressable>
-        </View>
-      )}
+    <View style={styles.tableActionWrapper}>
+      <View ref={triggerRef} collapsable={false}>
+        <Pressable
+          style={[styles.tableThreeDotsBtn, isActive && styles.tableThreeDotsBtnActive]}
+          onPress={(e) => {
+            if ('stopPropagation' in e && typeof e.stopPropagation === 'function') {
+              e.stopPropagation();
+            }
+            measureViewAnchor(triggerRef, (rect) => {
+              onOpenMenu(user, rect);
+            });
+          }}
+          accessibilityLabel="Actions Menu"
+        >
+          <Lucide name="more-vertical" size={16} color={COLORS.neutral[700]} />
+        </Pressable>
+      </View>
     </View>
   );
 }
@@ -164,7 +143,37 @@ export function UsersScreenContent({
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [deletingUser, setDeletingUser] = useState<User | null>(null);
 
-  const [activePopoverId, setActivePopoverId] = useState<string | null>(null);
+  const [activeTableMenu, setActiveTableMenu] = useState<{
+    user: User;
+    anchor: ActionPopoverAnchorRect;
+  } | null>(null);
+
+  const typeFilterTriggerRef = useRef<View>(null);
+  const statusFilterTriggerRef = useRef<View>(null);
+  const [openFilterDropdown, setOpenFilterDropdown] = useState<{
+    kind: 'type' | 'status';
+    anchor: ActionPopoverAnchorRect;
+  } | null>(null);
+
+  const handleToggleFilterDropdown = useCallback((kind: 'type' | 'status') => {
+    if (openFilterDropdown?.kind === kind) {
+      setOpenFilterDropdown(null);
+      return;
+    }
+    const targetRef = kind === 'type' ? typeFilterTriggerRef : statusFilterTriggerRef;
+    measureViewAnchor(targetRef, (rect) => {
+      setOpenFilterDropdown({ kind, anchor: rect });
+    });
+  }, [openFilterDropdown]);
+
+  const handleOpenTableMenu = useCallback((user: User, anchor: ActionPopoverAnchorRect) => {
+    setActiveTableMenu((prev) => {
+      if (prev !== null && prev.user.id === user.id) {
+        return null;
+      }
+      return { user, anchor };
+    });
+  }, []);
 
   const showToast = (msg: string, variant: 'success' | 'error' | 'info' = 'success') => {
     if (variant === 'error') {
@@ -232,20 +241,36 @@ export function UsersScreenContent({
     setIsFormModalOpen(true);
   };
 
-  const handleOpenEditModal = (user: User) => {
+  const handleOpenEditModal = useCallback((user: User) => {
     setEditingUser(user);
     setIsFormModalOpen(true);
-  };
+  }, []);
 
-  const handleOpenDetailsPage = (user: User) => {
+  const handleOpenDetailsPage = useCallback((user: User) => {
     setViewingUser(user);
     setSubView('details');
-  };
+  }, []);
 
-  const handleOpenDeleteModal = (user: User) => {
+  const handleOpenDeleteModal = useCallback((user: User) => {
     setDeletingUser(user);
     setIsDeleteModalOpen(true);
-  };
+  }, []);
+
+  const handleTableMenuAction = useCallback(
+    (action: 'view' | 'edit' | 'delete') => {
+      if (activeTableMenu === null) return;
+      const targetUser = activeTableMenu.user;
+      setActiveTableMenu(null);
+      if (action === 'view') {
+        handleOpenDetailsPage(targetUser);
+      } else if (action === 'edit') {
+        deferNextFrame(() => handleOpenEditModal(targetUser));
+      } else if (action === 'delete') {
+        deferNextFrame(() => handleOpenDeleteModal(targetUser));
+      }
+    },
+    [activeTableMenu, handleOpenDetailsPage, handleOpenEditModal, handleOpenDeleteModal]
+  );
 
   const handleSaveUser = (data: Omit<User, 'id'> & { id?: string }) => {
     if (editingUser) {
@@ -282,8 +307,10 @@ export function UsersScreenContent({
         accessorKey: 'id',
         header: 'Permittee ID',
         cell: (info) => (
-          <View style={styles.tableIdBadge}>
-            <Text style={styles.tableIdText}>{String(info.getValue() || '').slice(0, 10)}</Text>
+          <View style={styles.tableCellPad}>
+            <View style={styles.tableIdBadge}>
+              <Text style={styles.tableIdText} numberOfLines={1}>{String(info.getValue() || '').slice(0, 10)}</Text>
+            </View>
           </View>
         ),
         meta: { flex: 0.9 },
@@ -294,14 +321,16 @@ export function UsersScreenContent({
         cell: (info) => {
           const type = String(info.getValue() || 'Individual');
           return (
-            <View style={type === 'Company' ? styles.companyBadge : styles.individualBadge}>
-              <Text style={type === 'Company' ? styles.companyBadgeText : styles.individualBadgeText}>
-                {type}
-              </Text>
+            <View style={styles.tableCellPad}>
+              <View style={type === 'Company' ? styles.companyBadge : styles.individualBadge}>
+                <Text style={type === 'Company' ? styles.companyBadgeText : styles.individualBadgeText} numberOfLines={1}>
+                  {type}
+                </Text>
+              </View>
             </View>
           );
         },
-        meta: { flex: 0.9 },
+        meta: { flex: 0.95 },
       },
       {
         accessorKey: 'name',
@@ -311,7 +340,7 @@ export function UsersScreenContent({
           const uName = user.name || 'Permittee';
           const initials = user.avatarInitials || (uName.slice(0, 2).toUpperCase() || 'NT');
           return (
-            <View style={styles.tableClientCell}>
+            <View style={[styles.tableClientCell, styles.tableCellPad]}>
               {user.avatarType === 'icon' ? (
                 <View style={styles.tableAvatarIconCircle}>
                   <Lucide name="user" size={16} color={COLORS.neutral[500]} />
@@ -330,7 +359,7 @@ export function UsersScreenContent({
             </View>
           );
         },
-        meta: { flex: 2.2 },
+        meta: { flex: 2.3 },
       },
       {
         accessorKey: 'email',
@@ -338,41 +367,39 @@ export function UsersScreenContent({
         cell: (info) => {
           const user = info.row.original;
           return (
-            <View style={styles.tableContactGroup}>
+            <View style={[styles.tableContactGroup, styles.tableCellPad]}>
               <Text style={styles.tableEmailText} numberOfLines={1}>{user.email || '—'}</Text>
               <Text style={styles.tablePhoneText} numberOfLines={1}>{user.phone || '+63 (88) 856-4200'}</Text>
             </View>
           );
         },
-        meta: { flex: 1.8 },
+        meta: { flex: 2.0 },
       },
       {
         accessorKey: 'licenseCategory',
         header: 'Service Category',
         cell: (info) => (
-          <View style={styles.tableCategoryChip}>
-            <Lucide name="radio" size={11} color={COLORS.brand[700]} style={styles.chipIcon} />
-            <Text style={styles.tableCategoryText} numberOfLines={1}>{String(info.getValue() || 'Fixed & Land Mobile Radio Network')}</Text>
+          <View style={styles.tableCellPad}>
+            <View style={styles.tableCategoryChip}>
+              <Lucide name="radio" size={11} color={COLORS.brand[700]} style={styles.chipIcon} />
+              <Text style={styles.tableCategoryText} numberOfLines={1}>{String(info.getValue() || 'Fixed & Land Mobile Radio Network')}</Text>
+            </View>
           </View>
         ),
-        meta: { flex: 1.7 },
+        meta: { flex: 1.9 },
       },
       {
         accessorKey: 'applicationsCount',
         header: 'Regional Filings',
         cell: (info) => (
-          <View style={styles.tableFilingsPill}>
-            <Lucide name="file-text" size={12} color={COLORS.brand[700]} style={styles.chipIcon} />
-            <Text style={styles.tableFilingsText}>{String(info.getValue() ?? '0')} Filings</Text>
+          <View style={styles.tableCellPad}>
+            <View style={styles.tableFilingsPill}>
+              <Lucide name="file-text" size={12} color={COLORS.brand[700]} style={styles.chipIcon} />
+              <Text style={styles.tableFilingsText} numberOfLines={1}>{String(info.getValue() ?? '0')} Filings</Text>
+            </View>
           </View>
         ),
-        meta: { flex: 1.1 },
-      },
-      {
-        accessorKey: 'status',
-        header: 'Regulatory Status',
-        cell: (info) => <StatusBadge status={String(info.getValue() || 'Under Review')} />,
-        meta: { flex: 1.2 },
+        meta: { flex: 1.05 },
       },
       {
         id: 'actions',
@@ -380,32 +407,27 @@ export function UsersScreenContent({
         cell: (info) => (
           <TableActionCell
             user={info.row.original}
-            activePopoverId={activePopoverId}
-            setActivePopoverId={setActivePopoverId}
-            onView={handleOpenDetailsPage}
-            onEdit={handleOpenEditModal}
-            onDelete={handleOpenDeleteModal}
+            isActive={false}
+            onOpenMenu={handleOpenTableMenu}
           />
         ),
-        meta: { flex: 0.7 },
+        meta: { flex: 0.65 },
       },
     ],
-    [activePopoverId]
+    [handleOpenTableMenu]
   );
 
-  if (subView === 'details' && viewingUser) {
-    return (
-      <UserDetailsScreen
-        user={viewingUser}
-        onBack={() => { setSubView('list'); setViewingUser(null); }}
-        onEdit={handleOpenEditModal}
-        onDelete={handleOpenDeleteModal}
-      />
-    );
-  }
-
   return (
-    <View style={styles.screenContainer}>
+    <>
+      {subView === 'details' && viewingUser ? (
+        <UserDetailsScreen
+          user={viewingUser}
+          onBack={() => { setSubView('list'); setViewingUser(null); }}
+          onEdit={handleOpenEditModal}
+          onDelete={handleOpenDeleteModal}
+        />
+      ) : (
+        <View style={styles.screenContainer}>
       <View style={[styles.headerSection, isMobile && styles.headerSectionMobile]}>
         <View style={styles.headerTitleGroup}>
           <View style={styles.tenantTagRow}>
@@ -489,24 +511,38 @@ export function UsersScreenContent({
         </View>
 
         <View style={styles.filtersWrapper}>
-          <View style={styles.chipFilterRow}>
-            <Text style={styles.filterGroupLabel}>Type:</Text>
-            {['All', 'Individual', 'Company'].map((type) => (
-              <Pressable key={type} style={[styles.filterChip, selectedAccountType === type && styles.filterChipActive]} onPress={() => setSelectedAccountType(type)}>
-                <Text style={[styles.filterChipText, selectedAccountType === type && styles.filterChipTextActive]}>{type}</Text>
-              </Pressable>
-            ))}
+          <View ref={typeFilterTriggerRef} collapsable={false}>
+            <Pressable
+              style={[
+                styles.filterDropdownBtn,
+                selectedAccountType !== 'All' && styles.filterDropdownBtnActive,
+              ]}
+              onPress={() => handleToggleFilterDropdown('type')}
+            >
+              <Text style={styles.filterDropdownLabel}>Type:</Text>
+              <Text style={[styles.filterDropdownValue, selectedAccountType !== 'All' && styles.filterDropdownValueActive]}>
+                {selectedAccountType}
+              </Text>
+              <Lucide name="chevron-down" size={14} color={selectedAccountType !== 'All' ? COLORS.brand[700] : COLORS.neutral[500]} />
+            </Pressable>
           </View>
-          <View style={styles.chipFilterRow}>
-            <Text style={styles.filterGroupLabel}>Status:</Text>
-            {['All', 'Active License', 'Under Review', 'Returned for Correction'].map((st) => (
-              <Pressable key={st} style={[styles.filterChip, selectedStatus === st && styles.filterChipActive]} onPress={() => setSelectedStatus(st)}>
-                <Text style={[styles.filterChipText, selectedStatus === st && styles.filterChipTextActive]}>
-                  {st === 'Returned for Correction' ? 'Returned' : st}
-                </Text>
-              </Pressable>
-            ))}
+
+          <View ref={statusFilterTriggerRef} collapsable={false}>
+            <Pressable
+              style={[
+                styles.filterDropdownBtn,
+                selectedStatus !== 'All' && styles.filterDropdownBtnActive,
+              ]}
+              onPress={() => handleToggleFilterDropdown('status')}
+            >
+              <Text style={styles.filterDropdownLabel}>Status:</Text>
+              <Text style={[styles.filterDropdownValue, selectedStatus !== 'All' && styles.filterDropdownValueActive]}>
+                {selectedStatus === 'Returned for Correction' ? 'Returned' : selectedStatus}
+              </Text>
+              <Lucide name="chevron-down" size={14} color={selectedStatus !== 'All' ? COLORS.brand[700] : COLORS.neutral[500]} />
+            </Pressable>
           </View>
+
           <View style={styles.viewModeToggle}>
             <Pressable style={[styles.toggleBtn, viewMode === 'table' && styles.toggleBtnActive]} onPress={() => setViewMode('table')}>
               <Lucide name="list" size={16} color={viewMode === 'table' ? COLORS.brand[700] : COLORS.neutral[500]} />
@@ -528,9 +564,75 @@ export function UsersScreenContent({
         <View style={styles.cardsGrid}>{paginatedUsers.map((u) => <UserCard key={u.id} user={u} onView={handleOpenDetailsPage} onEdit={handleOpenEditModal} onDelete={handleOpenDeleteModal} />)}</View>
       )}
 
+        </View>
+      )}
+
+      <ActionPopoverMenu
+        visible={openFilterDropdown !== null}
+        anchor={openFilterDropdown?.anchor ?? null}
+        onClose={() => setOpenFilterDropdown(null)}
+        menuWidth={200}
+        estimatedMenuHeight={180}
+      >
+        {openFilterDropdown?.kind === 'type'
+          ? ['All', 'Individual', 'Company'].map((type) => (
+              <Pressable
+                key={type}
+                style={[styles.popoverItem, selectedAccountType === type && styles.popoverItemSelected]}
+                onPress={() => {
+                  setSelectedAccountType(type);
+                  setOpenFilterDropdown(null);
+                }}
+              >
+                <Text style={[styles.popoverItemText, selectedAccountType === type && styles.popoverItemTextSelected]}>
+                  {type}
+                </Text>
+              </Pressable>
+            ))
+          : ['All', 'Active License', 'Under Review', 'Returned for Correction'].map((st) => (
+              <Pressable
+                key={st}
+                style={[styles.popoverItem, selectedStatus === st && styles.popoverItemSelected]}
+                onPress={() => {
+                  setSelectedStatus(st);
+                  setOpenFilterDropdown(null);
+                }}
+              >
+                <Text style={[styles.popoverItemText, selectedStatus === st && styles.popoverItemTextSelected]}>
+                  {st === 'Returned for Correction' ? 'Returned' : st}
+                </Text>
+              </Pressable>
+            ))}
+      </ActionPopoverMenu>
+
+      <ActionPopoverMenu
+        visible={activeTableMenu !== null}
+        anchor={activeTableMenu?.anchor ?? null}
+        onClose={() => setActiveTableMenu(null)}
+        menuWidth={185}
+        estimatedMenuHeight={150}
+      >
+        <Pressable style={styles.popoverItem} onPress={() => handleTableMenuAction('view')}>
+          <Lucide name="eye" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemText}>View Details</Text>
+        </Pressable>
+
+        <Pressable style={styles.popoverItem} onPress={() => handleTableMenuAction('edit')}>
+          <Lucide name="edit-2" size={14} color={COLORS.brand[700]} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemText}>Edit Permittee</Text>
+        </Pressable>
+
+        <View style={styles.popoverDivider} />
+
+        <Pressable style={styles.popoverItemDanger} onPress={() => handleTableMenuAction('delete')}>
+          <Lucide name="trash-2" size={14} color={COLORS.semantic.error} style={styles.popoverIcon} />
+          <Text style={styles.popoverItemTextDanger}>Archive Record</Text>
+        </Pressable>
+      </ActionPopoverMenu>
+
       <UserFormModal isOpen={isFormModalOpen} onClose={() => setIsFormModalOpen(false)} onSubmit={handleSaveUser} userToEdit={editingUser} />
       <DeleteUserConfirmModal isOpen={isDeleteModalOpen} onClose={() => setIsDeleteModalOpen(false)} onConfirm={handleConfirmDelete} user={deletingUser} />
-    </View>
+    </>
   );
 }
 
@@ -809,6 +911,48 @@ const styles = StyleSheet.create({
     ...SHADOWS.card,
   },
 
+  filterDropdownBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    height: 36,
+    paddingHorizontal: 10,
+    borderRadius: RADIUS.input,
+    borderWidth: 1,
+    borderColor: COLORS.neutral[300],
+    backgroundColor: COLORS.neutral[50],
+  },
+  filterDropdownBtnActive: {
+    backgroundColor: COLORS.brand.light,
+    borderColor: COLORS.brand.blueSoft,
+  },
+  filterDropdownLabel: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    color: COLORS.neutral[500],
+  },
+  filterDropdownValue: {
+    fontFamily: TYPOGRAPHY.fonts.primary,
+    fontSize: 12,
+    fontWeight: TYPOGRAPHY.weights.semibold,
+    color: COLORS.neutral[800],
+  },
+  filterDropdownValueActive: {
+    color: COLORS.brand[700],
+  },
+  popoverItemSelected: {
+    backgroundColor: COLORS.brand.light,
+  },
+  popoverItemTextSelected: {
+    color: COLORS.brand[700],
+    fontWeight: TYPOGRAPHY.weights.semibold,
+  },
+  tableCellPad: {
+    paddingRight: 10,
+    minWidth: 0,
+    maxWidth: '100%',
+    flexShrink: 1,
+  },
   tableContainer: {
     backgroundColor: COLORS.neutral.white,
     borderRadius: RADIUS.card,
@@ -888,6 +1032,7 @@ const styles = StyleSheet.create({
   },
   tableClientTextGroup: {
     flex: 1,
+    minWidth: 0,
   },
   tableNameText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -904,6 +1049,7 @@ const styles = StyleSheet.create({
 
   tableContactGroup: {
     gap: 1,
+    minWidth: 0,
   },
   tableEmailText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
@@ -924,15 +1070,18 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
     borderRadius: RADIUS.button,
     alignSelf: 'flex-start',
+    maxWidth: '100%',
   },
   chipIcon: {
     marginRight: 4,
+    flexShrink: 0,
   },
   tableCategoryText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 11,
     color: COLORS.neutral[700],
     fontWeight: TYPOGRAPHY.weights.medium,
+    flexShrink: 1,
   },
 
   tableFilingsPill: {

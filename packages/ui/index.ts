@@ -22,15 +22,22 @@ export * from './client/ServiceFormModal';
 
 // New Shared UI Components (Milestone 1)
 export * from './components/SkeletonLoader';
+export * from './components/EdgeCircleSpinner';
+export * from './components/GlobalLoadingModal';
+export * from './components/edgeLogoDataUri';
 export * from './components/AnimatedCard';
 export * from './components/ThemeToggle';
 export * from './components/PageHeader';
 export * from './components/EmptyState';
 export * from './components/SearchBar';
 export * from './components/ConfirmationModal';
+export * from './components/ActionPopoverMenu';
 export * from './components/ModalDialog';
 export * from './components/ImageCropRotateModal';
 export * from './components/imageCropUtils';
+export * from './components/photoRequirementUtils';
+export * from './components/RichSoaNoteText';
+export * from './components/RichSoaNoteEditor';
 
 // Navigation & Integrations
 export { Feather as Icon } from '@expo/vector-icons';

@@ -11,7 +11,7 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Loader2 } from "lucide-react";
-import { Municipality, Province } from "@edge/api";
+import { Municipality, parseApiError, Province } from "@edge/api";
 
 export interface CreateMunicipalityDialogProps {
   open: boolean;
@@ -34,12 +34,12 @@ export function CreateMunicipalityDialog({
 
   useEffect(() => {
     if (open) {
-      setProvinceId(provinces[0]?.id ?? "");
+      setProvinceId("");
       setCode("");
       setName("");
       setError(null);
     }
-  }, [open, provinces]);
+  }, [open]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -55,8 +55,9 @@ export function CreateMunicipalityDialog({
     setError(null);
     try {
       await onSubmit({ provinceId, code: code.trim(), name: name.trim() });
-    } catch (err: any) {
-      setError(err?.message || "Failed to create municipality.");
+    } catch (err: unknown) {
+      console.error("[MunicipalityDialogs] Create failed:", err);
+      setError(parseApiError(err, "Failed to create municipality."));
     } finally {
       setLoading(false);
     }
@@ -78,8 +79,12 @@ export function CreateMunicipalityDialog({
             <select
               value={provinceId}
               onChange={(e) => setProvinceId(e.target.value)}
+              required
               className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
             >
+              <option value="" disabled className="bg-white dark:bg-slate-950 text-slate-400">
+                Select Province...
+              </option>
               {provinces.map((p) => (
                 <option key={p.id} value={p.id} className="bg-white dark:bg-slate-950 text-slate-900 dark:text-white">
                   {p.code} - {p.name}
@@ -180,8 +185,9 @@ export function EditMunicipalityDialog({
     setError(null);
     try {
       await onSubmit(selectedMunicipality.id, { provinceId, code: code.trim(), name: name.trim() });
-    } catch (err: any) {
-      setError(err?.message || "Failed to update municipality.");
+    } catch (err: unknown) {
+      console.error("[MunicipalityDialogs] Update failed:", err);
+      setError(parseApiError(err, "Failed to update municipality."));
     } finally {
       setLoading(false);
     }
@@ -203,8 +209,12 @@ export function EditMunicipalityDialog({
             <select
               value={provinceId}
               onChange={(e) => setProvinceId(e.target.value)}
+              required
               className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-indigo-500 text-sm"
             >
+              <option value="" disabled className="bg-white dark:bg-slate-950 text-slate-400">
+                Select Province...
+              </option>
               {provinces.map((p) => (
                 <option key={p.id} value={p.id} className="bg-white dark:bg-slate-950 text-slate-900 dark:text-white">
                   {p.code} - {p.name}

@@ -168,7 +168,7 @@ public static class Permissions
 
         // Users
         new(ReadUsers, "Users Management", "Read Users", PermissionScope.Internal, "Allows searching and viewing user directory"),
-        new(CreateUsers, "Users Management", "Create Users", PermissionScope.Internal, "Allows creating new staff and system user accounts via Clerk"),
+        new(CreateUsers, "Users Management", "Create Users", PermissionScope.Internal, "Allows creating new staff and system user accounts"),
         new(UpdateUsers, "Users Management", "Update Users", PermissionScope.Internal, "Allows updating user profile information"),
         new(DeleteUsers, "Users Management", "Delete Users", PermissionScope.Internal, "Allows deactivating or removing user accounts"),
         new(ManageUsers, "Users Management", "Manage Users", PermissionScope.Internal, "Allows full administrative user management within the regional office"),

@@ -5,6 +5,7 @@ import { Plus, Edit2, Trash2, Home, Loader2, Search, CheckCircle, XCircle } from
 import { useBarangayService } from "@/services/barangayService";
 import { useMunicipalityService } from "@/services/municipalityService";
 import { Button } from "@/components/ui/button";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import { DataTable, ColumnDef } from "@/components/ui/data-table";
 import { 
   Dialog, 
@@ -70,7 +71,7 @@ export default function BarangaysPage() {
 
   // Handlers
   const handleOpenCreate = () => {
-    setMunicipalityId(municipalities[0]?.id ?? "");
+    setMunicipalityId("");
     setCode("");
     setName("");
     setFormError(null);
@@ -177,19 +178,22 @@ export default function BarangaysPage() {
   };
 
   return (
-    <div className="space-y-6">
-      {/* Header Bar */}
-      <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 p-5 md:p-6 rounded-2xl bg-white dark:bg-gradient-to-r dark:from-slate-900 dark:via-slate-900/90 dark:to-indigo-950/60 border border-slate-200 dark:border-slate-800 shadow-md dark:shadow-xl transition-colors duration-200">
-        <div>
-          <h2 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Home className="h-6 w-6 text-indigo-600 dark:text-indigo-400" /> Barangays Directory
-          </h2>
-          <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5">Configure local barangay boundaries and reference records.</p>
-        </div>
-        <Button onClick={handleOpenCreate} className="flex items-center gap-2 font-semibold bg-indigo-600 hover:bg-indigo-500 text-white">
-          <Plus className="h-4 w-4" /> Add Barangay
-        </Button>
-      </div>
+    <div className="w-full space-y-6">
+      <AdminPageHeader
+        title="Barangays Directory"
+        description="Configure local barangay boundaries and reference records."
+        icon={Home}
+        accent="indigo"
+        actions={
+          <Button
+            onClick={handleOpenCreate}
+            className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-2 shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Add Barangay</span>
+          </Button>
+        }
+      />
 
       {/* Filter Toolbar */}
       <div className="flex flex-col md:flex-row items-center gap-4 bg-white dark:bg-slate-900/40 p-4 rounded-xl border border-slate-200 dark:border-slate-800/80 shadow-sm transition-colors duration-200">

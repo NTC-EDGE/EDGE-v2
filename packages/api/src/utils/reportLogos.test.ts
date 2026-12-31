@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { normalizeApiBaseUrl } from '../apiClient';
 import {
   buildReportLogoConfig,
   buildReportLogoUrl,
@@ -7,6 +8,21 @@ import {
 import { parsePublicSystemConfig } from '../hooks/usePublicSystemConfig';
 
 describe('reportLogos utilities & public system config parsing', () => {
+  test('normalizeApiBaseUrl strips trailing slashes and /api/v2 suffix to prevent 404 double-prefixing', () => {
+    expect(normalizeApiBaseUrl('https://api.ntc-edge.gov.ph/')).toBe(
+      'https://api.ntc-edge.gov.ph'
+    );
+    expect(normalizeApiBaseUrl('https://api.ntc-edge.gov.ph/api/v2')).toBe(
+      'https://api.ntc-edge.gov.ph'
+    );
+    expect(normalizeApiBaseUrl('https://api.ntc-edge.gov.ph/API/V2/')).toBe(
+      'https://api.ntc-edge.gov.ph'
+    );
+    expect(normalizeApiBaseUrl('  https://localhost:7096/api/v2///  ')).toBe(
+      'https://localhost:7096'
+    );
+  });
+
   test('normalizeReportLogoBaseUrl strips trailing slashes and /api/v2 suffix', () => {
     expect(normalizeReportLogoBaseUrl('https://api.ntc-edge.gov.ph/')).toBe(
       'https://api.ntc-edge.gov.ph'

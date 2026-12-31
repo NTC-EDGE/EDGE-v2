@@ -6,6 +6,7 @@ using MediatR;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Domain.Entities;
+using EDGE.Domain.Enums;
 
 namespace EDGE.Application.Applications.Commands.UpdateSoaNumber;
 
@@ -63,6 +64,11 @@ public class UpdateSoaNumberCommandHandler : IRequestHandler<UpdateSoaNumberComm
         }
 
         var app = soa.Application ?? await _repository.GetByIdAsync(soa.ApplicationId, cancellationToken);
+        if (app != null && app.Intent == ApplicationIntent.AssessmentOnly)
+        {
+            return ApiResponse<string>.Fail("SOA number cannot be assigned to an Assessment-Only application. An official SOA number is only issued once the client submits an Official Application.");
+        }
+
         var tenantId = app?.TenantId ?? Guid.Empty;
 
         var regionalConfig = await _regionalConfigService.GetConfigurationAsync(tenantId, cancellationToken);

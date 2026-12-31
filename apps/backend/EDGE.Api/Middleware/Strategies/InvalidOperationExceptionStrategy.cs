@@ -11,6 +11,10 @@ public class InvalidOperationExceptionStrategy : IExceptionStrategy
 
     public (HttpStatusCode StatusCode, string Message, Dictionary<string, string[]>? Errors) Handle(Exception exception)
     {
-        return (HttpStatusCode.BadRequest, exception.Message, null);
+        var safeMessage = ErrorMessageSanitizer.SanitizeForClient(
+            exception.Message,
+            "The operation could not be completed. Please try again later.");
+
+        return (HttpStatusCode.BadRequest, safeMessage, null);
     }
 }

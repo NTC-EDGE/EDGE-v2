@@ -19,8 +19,10 @@ using EDGE.Application.Meetings.Commands.InviteMeetingParticipants;
 using EDGE.Application.Meetings.Commands.RemoveMeetingParticipant;
 using EDGE.Application.Meetings.Commands.UpdateMeeting;
 using EDGE.Application.Meetings.Commands.VoteMeetingPoll;
+using EDGE.Application.Meetings.Queries.GetEligibleColleagues;
 using EDGE.Application.Meetings.Queries.GetMeetings;
 using EDGE.Application.Meetings.Queries.GetMeetingByCode;
+using EDGE.Domain.Enums;
 
 namespace EDGE.Api.Endpoints;
 
@@ -77,6 +79,34 @@ public static class MeetingEndpoints
 
             return Results.Ok(new { iceServers = servers });
         }).WithName("GetMeetingIceServers").RequireAuthorization();
+
+        meet.MapGet("/eligible-members", async (
+            [FromQuery] string? scope,
+            [FromQuery] Guid? targetTenantId,
+            [FromQuery] Guid? regionId,
+            [FromQuery] string? role,
+            [FromQuery] string? search,
+            [FromQuery] bool? excludeSelf,
+            [FromQuery] int? pageNumber,
+            [FromQuery] int? pageSize,
+            IMediator mediator) =>
+        {
+            var parsedScope = string.Equals(scope, "InterRegional", StringComparison.OrdinalIgnoreCase)
+                ? ConversationScope.InterRegional
+                : ConversationScope.IntraRegional;
+
+            var result = await mediator.Send(new GetEligibleColleaguesQuery(
+                Scope: parsedScope,
+                TargetTenantId: targetTenantId,
+                RegionId: regionId,
+                Role: role,
+                Search: search,
+                ExcludeSelf: excludeSelf ?? true,
+                PageNumber: pageNumber ?? 1,
+                PageSize: pageSize ?? 100));
+
+            return Results.Ok(result);
+        }).WithName("GetEligibleColleagues").RequireAuthorization();
 
         meet.MapGet("/", async ([FromQuery] Guid? tenantId, [FromQuery] string? filter, IMediator mediator) =>
         {

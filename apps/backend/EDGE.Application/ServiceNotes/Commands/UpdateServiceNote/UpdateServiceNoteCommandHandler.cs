@@ -23,7 +23,10 @@ public class UpdateServiceNoteCommandHandler : IRequestHandler<UpdateServiceNote
             throw new KeyNotFoundException($"Service note with ID '{request.Id}' was not found.");
         }
 
+        note.Title = string.IsNullOrWhiteSpace(request.Title) ? null : request.Title.Trim();
         note.Notes = request.Notes;
+        note.IsDefault = request.IsDefault;
+        note.TenantId = request.TenantId;
         note.ServiceId = request.ServiceId;
         note.ServiceVariantId = request.ServiceVariantId;
 
@@ -34,7 +37,11 @@ public class UpdateServiceNoteCommandHandler : IRequestHandler<UpdateServiceNote
         return new ServiceNoteDto
         {
             Id = loadedNote.Id,
+            Title = loadedNote.Title,
             Notes = loadedNote.Notes,
+            IsDefault = loadedNote.IsDefault,
+            TenantId = loadedNote.TenantId,
+            TenantName = loadedNote.Tenant?.Name,
             ServiceId = loadedNote.ServiceId,
             ServiceVariantId = loadedNote.ServiceVariantId,
             ServiceName = loadedNote.Service?.Name,

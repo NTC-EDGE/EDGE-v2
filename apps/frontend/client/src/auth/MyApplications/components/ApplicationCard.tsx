@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { Icon } from '@edge/ui';
 import { COLORS, SPACING, TYPOGRAPHY } from '@edge/ui';
+import { formatDisplayScalar, formatElementsDisplayValue, isUuidString } from '@edge/api';
 import {
   Application,
   ApplicationStatus,
@@ -30,6 +31,7 @@ interface ApplicationCardProps {
   app: Application;
   onPress: () => void;
   onRenew?: (app: Application) => void;
+  renewalWindowDays?: number;
   style?: object;
 }
 
@@ -37,6 +39,7 @@ export function ApplicationCard({
   app,
   onPress,
   onRenew,
+  renewalWindowDays,
   style,
 }: ApplicationCardProps) {
   const isBulk = app.mode === 'BULK';
@@ -46,7 +49,7 @@ export function ApplicationCard({
   const statusColor = getStatusColor(effectiveStatus);
   const statusBg = getStatusBgColor(effectiveStatus);
   const totalApplicants = isBulk ? app.applicants.length : 1;
-  const eligibleForRenewal = isEligibleForRenewal(app);
+  const eligibleForRenewal = isEligibleForRenewal(app, renewalWindowDays);
   const daysRemaining = getRenewalDaysRemaining(app);
   const hasActiveRenewal = Boolean(app.hasActiveRenewal);
 
@@ -56,7 +59,7 @@ export function ApplicationCard({
     Boolean(app.secondaryServiceVariantId) ||
     Boolean(app.combinationLabel && app.combinationLabel.includes('+'));
 
-  const resolvedVariant =
+  const rawVariantCandidate =
     (isCombinedTransaction && app.combinationLabel ? app.combinationLabel : undefined) ||
     app.serviceVariantName ||
     app.variant ||
@@ -74,7 +77,11 @@ export function ApplicationCard({
         ))
     )?.value) ||
     (!isBulk && Array.isArray(app.applicants) && app.applicants.length > 0 && app.applicants[0].applicationType && app.applicants[0].applicationType !== 'Individual' ? app.applicants[0].applicationType : undefined) ||
-    (app.element !== 'New' ? app.element : '');
+    (app.element !== 'New' ? formatElementsDisplayValue(app.element) ?? '' : '');
+
+  const formattedVariant = formatDisplayScalar(rawVariantCandidate);
+  const resolvedVariant =
+    formattedVariant.length > 0 && !isUuidString(formattedVariant) ? formattedVariant : '';
 
   const orNumber = app.officialReceiptNumber || app.op?.officialReceiptNumber || null;
   const isPaid = Boolean(orNumber && orNumber.trim().length > 0);

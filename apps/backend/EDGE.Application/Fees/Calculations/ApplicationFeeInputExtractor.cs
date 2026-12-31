@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using EDGE.Application.Common.Helpers;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 
@@ -30,7 +31,8 @@ public record ExtractedParticularGroup(
     string HeaderLabel,
     string ElementHint,
     int NoOfUnits,
-    int? NoOfChannels = null
+    int? NoOfChannels = null,
+    ExtractedTechnicalContext? TechnicalContext = null
 );
 
 public record ExtractedApplicationFeeInputs(
@@ -52,7 +54,8 @@ public record ExtractedApplicationFeeInputs(
     bool IsRenewalVariant,
     string? PaymentStage,
     IReadOnlyDictionary<string, string> ExtractedParameters,
-    IReadOnlyList<string> Advisories
+    IReadOnlyList<string> Advisories,
+    ExtractedTechnicalContext? TechnicalContext = null
 );
 
 /// <summary>
@@ -70,7 +73,8 @@ public static class ApplicationFeeInputExtractor
         ServiceVariant? primaryVariant,
         Form? activeServiceForm,
         ApplicationFeeExtractOverrides? overrides = null,
-        DateTime? asOfDate = null)
+        DateTime? asOfDate = null,
+        DateTime? priorIssuedExpiryDate = null)
     {
         var opts = overrides ?? new ApplicationFeeExtractOverrides();
         var evalDate = asOfDate ?? DateTime.UtcNow;
@@ -82,11 +86,20 @@ public static class ApplicationFeeInputExtractor
             : null;
 
         var submissions = CollectRelevantSubmissions(app, targetApplicant);
-        var fieldValues = submissions
+        var rawFieldValues = submissions
             .Where(s => s.FieldValues != null)
             .SelectMany(s => s.FieldValues)
             .Where(fv => fv != null && !string.IsNullOrWhiteSpace(fv.Value))
             .ToList();
+
+        // Branch-aware filter: ignore submitted values from sections/fields hidden by active Form Builder conditions
+        var visibleFieldIds = FormConditionRuntimeEvaluator.ResolveVisibleFieldIds(
+            activeServiceForm ?? submissions.FirstOrDefault(s => s.Form != null)?.Form,
+            primaryVariant,
+            rawFieldValues);
+        var fieldValues = visibleFieldIds != null && visibleFieldIds.Count > 0
+            ? rawFieldValues.Where(fv => fv.FieldId == Guid.Empty || visibleFieldIds.Contains(fv.FieldId)).ToList()
+            : rawFieldValues;
 
         // 1. Resolve selected Element from explicit override or FormFieldValues before falling back to FirstOrDefault
         var (elementId, elementCode, elementName, elementSource) = ResolveElement(primaryVariant, fieldValues, opts.Element);
@@ -94,6 +107,9 @@ public static class ApplicationFeeInputExtractor
         {
             parameters["Element"] = $"{elementCode ?? elementName} ({elementSource})";
         }
+
+        // 1b. Extract structured multi-dimensional technical signals (Station Class, Power Watts/Tier, Mode, Band, Amateur Class, Mod Scope)
+        var technicalContext = ExtractTechnicalContext(fieldValues, elementCode ?? elementName, parameters);
 
         // 2. Resolve Validity Years via FormBuilderYearsHelper
         var (asksForYears, years) = FormBuilderYearsHelper.ResolveFormBuilderYears(
@@ -142,8 +158,13 @@ public static class ApplicationFeeInputExtractor
             parameters["AdditionalServicesCount"] = $"{additionalServices}";
         }
 
-        // 7. Resolve Expiration Date
+        // 7. Resolve Expiration Date (Explicit override -> Form submission -> Prior renewed license ExpiryDate)
         var (expirationDate, expSource) = ResolveExpirationDate(fieldValues, opts.ExpirationDate);
+        if (!expirationDate.HasValue && priorIssuedExpiryDate.HasValue)
+        {
+            expirationDate = priorIssuedExpiryDate.Value;
+            expSource = "prior issued license";
+        }
         if (expirationDate.HasValue)
         {
             parameters["ExpirationDate"] = $"{expirationDate.Value:yyyy-MM-dd} ({expSource})";
@@ -221,8 +242,172 @@ public static class ApplicationFeeInputExtractor
             IsRenewalVariant: isRenewal,
             PaymentStage: opts.PaymentStage,
             ExtractedParameters: parameters,
-            Advisories: advisories
+            Advisories: advisories,
+            TechnicalContext: technicalContext
         );
+    }
+
+    public static ExtractedTechnicalContext ExtractTechnicalContext(
+        IReadOnlyCollection<FormFieldValue> fieldValues,
+        string? elementHint,
+        IDictionary<string, string>? auditParameters = null)
+    {
+        var rawById = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var rawByKey = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        string? stationClass = null;
+        decimal? powerWatts = null;
+        string? powerTier = null;
+        string? operationMode = null;
+        string? transmissionMode = null;
+        string? amateurClass = null;
+        string? modificationScope = null;
+        bool? hasOrigEquip = null;
+
+        foreach (var fv in fieldValues)
+        {
+            if (fv == null || string.IsNullOrWhiteSpace(fv.Value)) continue;
+            var val = fv.Value.Trim();
+            if (fv.FieldId != Guid.Empty && !rawById.ContainsKey(fv.FieldId.ToString()))
+            {
+                rawById[fv.FieldId.ToString()] = val;
+            }
+
+            var label = (fv.Field?.Label ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(label) && !rawByKey.ContainsKey(label))
+            {
+                rawByKey[label] = val;
+            }
+
+            if (val.StartsWith("[") || val.StartsWith("{")) continue;
+
+            var l = label.ToLowerInvariant();
+            if (stationClass == null && (l.Contains("station class") || l.Contains("class of station") || l.Contains("type of station") || l.Contains("station type")))
+            {
+                stationClass = NormalizeStationClassCode(val);
+            }
+            else if (powerWatts == null && powerTier == null && (l.Contains("power") || l.Contains("erp") || l.Contains("watt")))
+            {
+                var parsedW = TryParsePowerWatts(val);
+                if (parsedW.HasValue)
+                {
+                    powerWatts = parsedW.Value;
+                    powerTier = parsedW.Value <= 25m ? "Low" : (parsedW.Value <= 100m ? "Medium" : "High");
+                }
+                else
+                {
+                    powerTier = ConditionalComputationRuleEvaluator.InferPowerTierFromContext(null, val);
+                }
+            }
+            else if (operationMode == null && (l.Contains("configuration") || l.Contains("operation mode") || l.Contains("simplex") || l.Contains("duplex") || l == "mode"))
+            {
+                operationMode = ConditionalComputationRuleEvaluator.InferOperationModeFromElement(val) ?? val;
+            }
+            else if (transmissionMode == null && (l.Contains("transmission") || l.Contains("emission") || l.Contains("coastal") || l.Contains("telephony") || l.Contains("telegraphy") || l.Contains("hf/vhf")))
+            {
+                transmissionMode = ConditionalComputationRuleEvaluator.InferTransmissionModeFromElement(val) ?? val;
+            }
+            else if (amateurClass == null && (l.Contains("amateur class") || l.Contains("operator class") || l == "class"))
+            {
+                amateurClass = ConditionalComputationRuleEvaluator.InferAmateurClassFromElement(val);
+            }
+            else if (modificationScope == null && (l.Contains("modification") && (l.Contains("due to") || l.Contains("type") || l.Contains("scope") || l.Contains("reason") || l.Contains("nature"))))
+            {
+                modificationScope = NormalizeModificationScope(val);
+            }
+            else if (!hasOrigEquip.HasValue && l.Contains("originally installed"))
+            {
+                hasOrigEquip = val.Contains("with", StringComparison.OrdinalIgnoreCase) && !val.Contains("without", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        // Fallback inference from elementHint when dedicated fields weren't filled
+        stationClass ??= ConditionalComputationRuleEvaluator.InferStationClassFromElement(elementHint);
+        if (powerWatts == null && string.IsNullOrWhiteSpace(powerTier))
+        {
+            var hintW = TryParsePowerWatts(elementHint);
+            if (hintW.HasValue)
+            {
+                powerWatts = hintW.Value;
+                powerTier = hintW.Value <= 25m ? "Low" : (hintW.Value <= 100m ? "Medium" : "High");
+            }
+            else
+            {
+                powerTier = ConditionalComputationRuleEvaluator.InferPowerTierFromContext(null, elementHint);
+            }
+        }
+        operationMode ??= ConditionalComputationRuleEvaluator.InferOperationModeFromElement(elementHint);
+        transmissionMode ??= ConditionalComputationRuleEvaluator.InferTransmissionModeFromElement(elementHint);
+        amateurClass ??= ConditionalComputationRuleEvaluator.InferAmateurClassFromElement(elementHint);
+
+        if (auditParameters != null)
+        {
+            if (!string.IsNullOrWhiteSpace(stationClass)) auditParameters["StationClass"] = stationClass;
+            if (powerWatts.HasValue) auditParameters["PowerOutput"] = $"{powerWatts.Value:0.##}W ({powerTier})";
+            else if (!string.IsNullOrWhiteSpace(powerTier)) auditParameters["PowerTier"] = powerTier;
+            if (!string.IsNullOrWhiteSpace(operationMode)) auditParameters["OperationMode"] = operationMode;
+            if (!string.IsNullOrWhiteSpace(transmissionMode)) auditParameters["TransmissionMode"] = transmissionMode;
+            if (!string.IsNullOrWhiteSpace(amateurClass)) auditParameters["AmateurClass"] = amateurClass;
+            if (!string.IsNullOrWhiteSpace(modificationScope)) auditParameters["ModificationScope"] = modificationScope;
+        }
+
+        return new ExtractedTechnicalContext(
+            StationClassCode: stationClass,
+            PowerWatts: powerWatts,
+            PowerTier: powerTier,
+            OperationMode: operationMode,
+            TransmissionMode: transmissionMode,
+            AmateurClass: amateurClass,
+            ModificationScope: modificationScope,
+            HasOriginalEquipment: hasOrigEquip,
+            RawFieldValuesById: rawById,
+            RawFieldValuesByKey: rawByKey
+        );
+    }
+
+    public static string? NormalizeStationClassCode(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var inferred = ConditionalComputationRuleEvaluator.InferStationClassFromElement(raw);
+        return inferred ?? raw.Trim().ToUpperInvariant();
+    }
+
+    public static decimal? TryParsePowerWatts(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var trimmed = raw.Trim();
+        // Skip range strings like "25W-100W" or ">100W" so they fall through to keyword tier matching
+        if (trimmed.Contains('-') || trimmed.Contains('>') || trimmed.Contains('<') || trimmed.Contains('–'))
+        {
+            return null;
+        }
+        if (decimal.TryParse(trimmed, NumberStyles.Any, CultureInfo.InvariantCulture, out var direct) && direct > 0m)
+        {
+            return direct;
+        }
+        var match = Regex.Match(trimmed, @"^(\d+(?:\.\d+)?)\s*(?:w|watt|watts)?$", RegexOptions.IgnoreCase);
+        if (match.Success && decimal.TryParse(match.Groups[1].Value, NumberStyles.Any, CultureInfo.InvariantCulture, out var watts) && watts > 0m)
+        {
+            return watts;
+        }
+        return null;
+    }
+
+    public static string NormalizeModificationScope(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "Technical";
+        var up = raw.Trim().ToUpperInvariant();
+        if (up.Contains("ADMIN") ||
+            (up.Contains("NAME") && !up.Contains("LOCATION") && !up.Contains("EQUIPMENT") && !up.Contains("FREQUENCY")) ||
+            (up.Contains("OWNERSHIP") && !up.Contains("LOCATION") && !up.Contains("EQUIPMENT")) ||
+            up.Contains("ADDRESS ONLY") ||
+            up.Contains("CLERICAL") ||
+            up.Contains("NO CPF") ||
+            up.Contains("WITHOUT CPF"))
+        {
+            return "Administrative";
+        }
+        return "Technical";
     }
 
     private static List<FormSubmission> CollectRelevantSubmissions(Domain.Entities.Application app, Applicant? targetApplicant)
@@ -401,16 +586,31 @@ public static class ApplicationFeeInputExtractor
                 }
             }
 
-            // 2. Count rows in equipment/radio/device repeater JSON arrays
+            // 2. Count rows in equipment/radio/device repeater arrays OR bulk spreadsheet envelopes
             var maxRepeaterRows = 0;
             string? repeaterLabel = null;
             foreach (var fv in fieldValues)
             {
                 var val = (fv.Value ?? string.Empty).Trim();
-                if (!val.StartsWith("[") || !val.EndsWith("]")) continue;
-                if (!IsEquipmentRepeaterLabel(fv.Field?.Label)) continue;
+                var isSpreadsheet = TabularFieldPayloadHelper.IsSpreadsheetEnvelope(val);
+                var isJsonArray = val.StartsWith("[") && val.EndsWith("]");
+                if (!isSpreadsheet && !isJsonArray) continue;
 
-                var count = TryCountNonEmptyJsonArrayItems(val);
+                var feeTarget = TabularFieldPayloadHelper.ExtractFeeCountTarget(fv.Field?.ValidationRules);
+                if (feeTarget == TabularFieldPayloadHelper.FeeTargetNone ||
+                    feeTarget == TabularFieldPayloadHelper.FeeTargetChannels)
+                {
+                    continue;
+                }
+
+                var eligibleForUnits =
+                    feeTarget == TabularFieldPayloadHelper.FeeTargetUnits ||
+                    IsEquipmentRepeaterLabel(fv.Field?.Label, fv.FieldId);
+                if (!eligibleForUnits) continue;
+
+                var count = isSpreadsheet
+                    ? (TabularFieldPayloadHelper.TryCountNonEmptyRows(val, out var sheetCount) ? sheetCount : 0)
+                    : TryCountNonEmptyJsonArrayItems(val);
                 if (count > maxRepeaterRows)
                 {
                     maxRepeaterRows = count;
@@ -420,7 +620,7 @@ public static class ApplicationFeeInputExtractor
 
             if (maxRepeaterRows > 0)
             {
-                return (maxRepeaterRows, $"Equipment Repeater: {repeaterLabel ?? "Units"}");
+                return (maxRepeaterRows, $"Equipment / Bulk Table: {repeaterLabel ?? "Units"}");
             }
 
             // 3. Count distinct repeatable section instances on equipment-labeled fields (if present)
@@ -481,6 +681,40 @@ public static class ApplicationFeeInputExtractor
                     return (parsed.Value, $"Form: {fv.Field?.Label}");
                 }
             }
+        }
+
+        // Fallback: count rows in Bulk Spreadsheet (or repeater) fields explicitly configured as Channels/Frequencies
+        var maxChannelRows = 0;
+        string? channelFieldLabel = null;
+        foreach (var fv in fieldValues)
+        {
+            var val = (fv.Value ?? string.Empty).Trim();
+            var isSpreadsheet = TabularFieldPayloadHelper.IsSpreadsheetEnvelope(val);
+            var isJsonArray = val.StartsWith("[") && val.EndsWith("]");
+            if (!isSpreadsheet && !isJsonArray) continue;
+
+            var feeTarget = TabularFieldPayloadHelper.ExtractFeeCountTarget(fv.Field?.ValidationRules);
+            if (feeTarget == TabularFieldPayloadHelper.FeeTargetNone ||
+                feeTarget == TabularFieldPayloadHelper.FeeTargetUnits)
+            {
+                continue;
+            }
+
+            var eligibleForChannels =
+                feeTarget == TabularFieldPayloadHelper.FeeTargetChannels ||
+                (isSpreadsheet && IsFrequencyOrChannelSpreadsheetLabel(fv.Field?.Label));
+            if (!eligibleForChannels) continue;
+
+            if (TabularFieldPayloadHelper.TryCountNonEmptyRows(val, out var rowCount) && rowCount > maxChannelRows)
+            {
+                maxChannelRows = rowCount;
+                channelFieldLabel = fv.Field?.Label;
+            }
+        }
+
+        if (maxChannelRows > 0)
+        {
+            return (maxChannelRows, $"Bulk Spreadsheet: {channelFieldLabel ?? "Channels"}");
         }
 
         return (1, "Default");
@@ -642,11 +876,16 @@ public static class ApplicationFeeInputExtractor
                l.Contains("total units");
     }
 
-    private static bool IsEquipmentRepeaterLabel(string? label)
+    private static bool IsEquipmentRepeaterLabel(string? label, Guid? fieldId = null)
     {
+        if (fieldId.HasValue && fieldId.Value == Guid.Parse("fd000000-0000-0000-0000-000000000340"))
+        {
+            return true;
+        }
         if (string.IsNullOrWhiteSpace(label)) return false;
         var l = label.Trim().ToLowerInvariant();
-        return l.Contains("equipment") ||
+        return l == "particulars" ||
+               l.Contains("equipment") ||
                l.Contains("transceiver") ||
                l.Contains("radio") ||
                l.Contains("device") ||
@@ -694,6 +933,13 @@ public static class ApplicationFeeInputExtractor
                l.Contains("no. of channels") ||
                l.Contains("no of channels") ||
                l.Contains("number of channels");
+    }
+
+    private static bool IsFrequencyOrChannelSpreadsheetLabel(string? label)
+    {
+        if (string.IsNullOrWhiteSpace(label)) return false;
+        var l = label.Trim().ToLowerInvariant();
+        return l.Contains("frequenc") || l.Contains("channel");
     }
 
     private static bool IsExpirationDateFieldLabel(string? label)
@@ -768,7 +1014,9 @@ public static class ApplicationFeeInputExtractor
     public static IReadOnlyList<ExtractedParticularGroup> ExtractMultiParticularGroups(
         Domain.Entities.Application app,
         Guid? targetApplicantId,
-        Service? primaryService)
+        Service? primaryService,
+        ServiceVariant? primaryVariant = null,
+        Form? activeServiceForm = null)
     {
         if (primaryService?.ServiceCategory?.Type != ServiceCategoryType.License)
         {
@@ -780,20 +1028,28 @@ public static class ApplicationFeeInputExtractor
             : null;
 
         var submissions = CollectRelevantSubmissions(app, targetApplicant);
-        var fieldValues = submissions
+        var rawFieldValues = submissions
             .Where(s => s.FieldValues != null)
             .SelectMany(s => s.FieldValues)
             .Where(fv => fv != null && !string.IsNullOrWhiteSpace(fv.Value))
             .ToList();
 
-        var groups = new List<(string Key, string Label, string ElementHint, int Units, int? Channels)>();
+        var visibleFieldIds = FormConditionRuntimeEvaluator.ResolveVisibleFieldIds(
+            activeServiceForm ?? submissions.FirstOrDefault(s => s.Form != null)?.Form,
+            primaryVariant,
+            rawFieldValues);
+        var fieldValues = visibleFieldIds != null && visibleFieldIds.Count > 0
+            ? rawFieldValues.Where(fv => fv.FieldId == Guid.Empty || visibleFieldIds.Contains(fv.FieldId)).ToList()
+            : rawFieldValues;
+
+        var groups = new List<(string Key, string Label, string ElementHint, int Units, int? Channels, ExtractedTechnicalContext TechCtx)>();
         var groupIndex = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var fv in fieldValues)
         {
             var raw = (fv.Value ?? string.Empty).Trim();
             if (!raw.StartsWith("[") || !raw.EndsWith("]")) continue;
-            if (!IsEquipmentRepeaterLabel(fv.Field?.Label)) continue;
+            if (!IsEquipmentRepeaterLabel(fv.Field?.Label, fv.FieldId)) continue;
 
             try
             {
@@ -806,6 +1062,7 @@ public static class ApplicationFeeInputExtractor
 
                     string? stationClass = null;
                     string? powerClass = null;
+                    string? configMode = null;
                     string? callSign = null;
                     int rowUnits = 1;
                     int? rowChannels = null;
@@ -813,6 +1070,15 @@ public static class ApplicationFeeInputExtractor
                     foreach (var prop in item.EnumerateObject())
                     {
                         var k = prop.Name.Trim().ToLowerInvariant();
+
+                        // Nested equipments array inside NTC 1-11 Particulars repeater
+                        if (prop.Value.ValueKind == JsonValueKind.Array && (k == "equipments" || k.Contains("serial")))
+                        {
+                            var nestedCount = prop.Value.GetArrayLength();
+                            if (nestedCount > 0) rowUnits = Math.Max(rowUnits, nestedCount);
+                            continue;
+                        }
+
                         var v = prop.Value.ValueKind == JsonValueKind.String
                             ? prop.Value.GetString()?.Trim()
                             : (prop.Value.ValueKind != JsonValueKind.Null && prop.Value.ValueKind != JsonValueKind.Undefined
@@ -824,9 +1090,13 @@ public static class ApplicationFeeInputExtractor
                         {
                             stationClass = v;
                         }
-                        else if (powerClass == null && (k.Contains("power") || k.Contains("watt") || k.Contains("erp") || k.Contains("mode")))
+                        else if (powerClass == null && (k.Contains("power") || k.Contains("watt") || k.Contains("erp")))
                         {
                             powerClass = v;
+                        }
+                        else if (configMode == null && (k.Contains("configuration") || k.Contains("mode") || k.Contains("simplex") || k.Contains("duplex")))
+                        {
+                            configMode = v;
                         }
                         else if (callSign == null && (k.Contains("callsign") || k.Contains("call_sign")))
                         {
@@ -846,23 +1116,43 @@ public static class ApplicationFeeInputExtractor
 
                     if (string.IsNullOrWhiteSpace(stationClass)) continue;
 
-                    var label = !string.IsNullOrWhiteSpace(powerClass)
-                        ? $"{stationClass} ({powerClass})"
-                        : (!string.IsNullOrWhiteSpace(callSign) ? $"{stationClass} - {callSign}" : stationClass);
-                    var elementHint = !string.IsNullOrWhiteSpace(powerClass)
-                        ? $"{stationClass} {powerClass}"
-                        : stationClass;
+                    var normStationClass = NormalizeStationClassCode(stationClass) ?? stationClass;
+                    var parsedWatts = TryParsePowerWatts(powerClass);
+                    var resolvedTier = parsedWatts.HasValue
+                        ? (parsedWatts.Value <= 25m ? "Low" : (parsedWatts.Value <= 100m ? "Medium" : "High"))
+                        : ConditionalComputationRuleEvaluator.InferPowerTierFromContext(null, powerClass);
+                    var resolvedMode = ConditionalComputationRuleEvaluator.InferOperationModeFromElement(configMode)
+                        ?? ConditionalComputationRuleEvaluator.InferOperationModeFromElement(powerClass);
+
+                    var descriptorParts = new List<string>();
+                    if (!string.IsNullOrWhiteSpace(resolvedTier)) descriptorParts.Add($"{resolvedTier} Power");
+                    else if (!string.IsNullOrWhiteSpace(powerClass)) descriptorParts.Add(powerClass);
+                    if (!string.IsNullOrWhiteSpace(resolvedMode)) descriptorParts.Add(resolvedMode);
+
+                    var label = descriptorParts.Count > 0
+                        ? $"{normStationClass} ({string.Join(", ", descriptorParts)})"
+                        : (!string.IsNullOrWhiteSpace(callSign) ? $"{normStationClass} - {callSign}" : normStationClass);
+                    var elementHint = descriptorParts.Count > 0
+                        ? $"{normStationClass} {string.Join(" ", descriptorParts)}"
+                        : normStationClass;
                     var key = label.Trim();
+
+                    var groupTechCtx = new ExtractedTechnicalContext(
+                        StationClassCode: normStationClass,
+                        PowerWatts: parsedWatts,
+                        PowerTier: resolvedTier,
+                        OperationMode: resolvedMode
+                    );
 
                     if (groupIndex.TryGetValue(key, out var idx))
                     {
                         var cur = groups[idx];
-                        groups[idx] = (cur.Key, cur.Label, cur.ElementHint, cur.Units + rowUnits, cur.Channels ?? rowChannels);
+                        groups[idx] = (cur.Key, cur.Label, cur.ElementHint, cur.Units + rowUnits, cur.Channels ?? rowChannels, cur.TechCtx);
                     }
                     else
                     {
                         groupIndex[key] = groups.Count;
-                        groups.Add((key, label, elementHint, rowUnits, rowChannels));
+                        groups.Add((key, label, elementHint, rowUnits, rowChannels, groupTechCtx));
                     }
                 }
             }
@@ -883,7 +1173,8 @@ public static class ApplicationFeeInputExtractor
                 HeaderLabel: g.Label.Length > 200 ? g.Label[..200] : g.Label,
                 ElementHint: g.ElementHint,
                 NoOfUnits: Math.Max(1, g.Units),
-                NoOfChannels: g.Channels))
+                NoOfChannels: g.Channels,
+                TechnicalContext: g.TechCtx))
             .ToList();
     }
 }

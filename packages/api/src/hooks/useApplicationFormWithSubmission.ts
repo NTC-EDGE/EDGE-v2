@@ -17,7 +17,12 @@ export function useApplicationFormWithSubmission(
   const { data, error, isLoading, mutate } = useSWR<ApiResponse<ApplicationFormSubmissionDto>>(
     key,
     async (url: string) => {
-      const res = await apiClient.get<ApiResponse<ApplicationFormSubmissionDto>>(url);
+      const res = await apiClient.get<ApiResponse<ApplicationFormSubmissionDto>>(url, {
+        headers: {
+          'Cache-Control': 'no-cache',
+          Pragma: 'no-cache',
+        },
+      });
       return res.data;
     },
     { revalidateOnFocus: false }

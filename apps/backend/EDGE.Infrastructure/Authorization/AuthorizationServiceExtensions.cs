@@ -19,6 +19,11 @@ public static class AuthorizationServiceExtensions
 
         services.AddAuthorization(options =>
         {
+            // Default-deny policy: every endpoint requires an authenticated user unless explicitly marked [AllowAnonymous] / .AllowAnonymous().
+            options.FallbackPolicy = new AuthorizationPolicyBuilder()
+                .RequireAuthenticatedUser()
+                .Build();
+
             options.AddPolicy(Policies.CanSubmitApplication, policy =>
                 policy.AddRequirements(new PermissionRequirement(Permissions.SubmitApplication)));
 

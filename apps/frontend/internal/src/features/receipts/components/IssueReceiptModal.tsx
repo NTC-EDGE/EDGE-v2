@@ -10,7 +10,7 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
-import { NextAvailableOrDto, PendingPaymentDto, OfficialReceiptDto, useReceiptFeeCatalog, applicationService, storageService } from '@edge/api';
+import { NextAvailableOrDto, PendingPaymentDto, OfficialReceiptDto, useReceiptFeeCatalog, applicationService, buildAuthenticatedPrintUrl, storageService } from '@edge/api';
 import { DocumentPreviewModal, DocumentPreviewFile } from '../../../shared/components/DocumentPreviewModal';
 import { styles } from './issueReceipt/issueReceiptStyles';
 import { PreferredPaymentBanner } from './issueReceipt/PreferredPaymentBanner';
@@ -151,19 +151,42 @@ export function IssueReceiptModal({
           : useManualOr
             ? manualOrNumber.trim()
             : (nextOr?.formattedOrNumber ?? '');
-      const url = applicationService.getOrPrintUrl(
-        pendingPayment.applicationId,
-        currentOr || undefined,
-        'landscape',
-        payorName.trim() || undefined,
-        issueDate || undefined
-      );
-      if (typeof window !== 'undefined') {
-        const win = window.open(url, '_blank');
-        if (win !== null) {
-          win.focus();
+      const appId = pendingPayment.applicationId;
+      const resolvedPayor = payorName.trim() || undefined;
+      const resolvedDate = issueDate || undefined;
+      void (async () => {
+        if (typeof window !== 'undefined') {
+          const [pdfBlob, pdfErr] = await applicationService.previewOrPdf(
+            appId,
+            currentOr || undefined,
+            'landscape',
+            resolvedPayor,
+            resolvedDate
+          );
+          if (pdfBlob !== null && pdfErr === null && typeof URL !== 'undefined') {
+            const blobUrl = URL.createObjectURL(new Blob([pdfBlob], { type: 'application/pdf' }));
+            const win = window.open(blobUrl, '_blank');
+            if (win !== null) {
+              win.focus();
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+              return;
+            }
+          }
+          const url = await buildAuthenticatedPrintUrl(
+            applicationService.getOrPrintUrl(
+              appId,
+              currentOr || undefined,
+              'landscape',
+              resolvedPayor,
+              resolvedDate
+            )
+          );
+          const win = window.open(url, '_blank');
+          if (win !== null) {
+            win.focus();
+          }
         }
-      }
+      })();
     }
   };
 

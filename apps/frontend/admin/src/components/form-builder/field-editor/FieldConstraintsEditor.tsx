@@ -74,7 +74,10 @@ export function FieldConstraintsEditor({
         </LabeledSection>
       )}
 
-      {field.type !== "divider" && field.type !== "section-header" && field.type !== "repeater" && (
+      {field.type !== "divider" &&
+        field.type !== "section-header" &&
+        field.type !== "repeater" &&
+        field.type !== "spreadsheet" && (
         <LabeledSection
           title="Grid Column Span"
           icon={Layout}

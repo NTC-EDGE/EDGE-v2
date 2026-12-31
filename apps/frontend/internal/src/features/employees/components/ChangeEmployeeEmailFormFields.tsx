@@ -45,7 +45,7 @@ export function ChangeEmployeeEmailFormFields({
         />
         <Text style={styles.warningText}>
           Changing this email will immediately update the staff member&apos;s
-          Clerk login username and invalidate login with the previous address.
+          login email and invalidate sign-in with the previous address.
         </Text>
       </View>
 

@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Helpers;
+using EDGE.Application.Common.Interfaces;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
 using EDGE.Infrastructure.Printing.Models;
@@ -23,7 +25,9 @@ public static class OrderOfPaymentPrintMapper
         OfficialReceipt? receipt = null,
         string? overrideOrNumber = null,
         IEnumerable<OfficialReceipt>? receipts = null,
-        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories = null)
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories = null,
+        ReportSignatoriesDto? configuredSignatories = null,
+        string? signingOfficerTitle = null)
     {
         var model = new OrderOfPaymentModel();
 
@@ -303,6 +307,8 @@ public static class OrderOfPaymentPrintMapper
             model.OrBy = cashierStaff;
         }
 
+        var mergedSignatories = SignatoryTitleResolver.MergeWithConfigured(regionalSignatories, configuredSignatories);
+
         var regionalOfficeLabel = !string.IsNullOrWhiteSpace(app?.Office)
             ? app.Office
             : (!string.IsNullOrWhiteSpace(app?.Region?.Name) ? $"NTC {app.Region.Name}" : null);
@@ -322,7 +328,7 @@ public static class OrderOfPaymentPrintMapper
 
         var resolvedOfficerName = opAccountantHistory?.StaffName
             ?? appAccountantHistory?.StaffName
-            ?? regionalSignatories?.AccountantName;
+            ?? mergedSignatories.AccountantName;
 
         model.CollectingOfficerUserId = opAccountantHistory?.PerformedByUserId
             ?? appAccountantHistory?.PerformedByUserId;
@@ -330,24 +336,52 @@ public static class OrderOfPaymentPrintMapper
         if (!string.IsNullOrWhiteSpace(resolvedOfficerName))
         {
             model.CollectingOfficer = resolvedOfficerName.Trim();
-            model.CollectingOfficerPosition = !string.IsNullOrWhiteSpace(regionalSignatories?.AccountantTitle)
-                ? regionalSignatories.AccountantTitle.Trim()
-                : (!string.IsNullOrWhiteSpace(regionalOfficeLabel)
+
+            var configuredMatchTitle = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
+                model.CollectingOfficer,
+                configuredSignatories);
+
+            if (!string.IsNullOrWhiteSpace(configuredMatchTitle))
+            {
+                model.CollectingOfficerPosition = configuredMatchTitle;
+            }
+            else if (!string.IsNullOrWhiteSpace(signingOfficerTitle))
+            {
+                model.CollectingOfficerPosition = signingOfficerTitle.Trim();
+            }
+            else if (!string.IsNullOrWhiteSpace(mergedSignatories.AccountantTitle))
+            {
+                model.CollectingOfficerPosition = mergedSignatories.AccountantTitle.Trim();
+            }
+            else if (!string.IsNullOrWhiteSpace(opAccountantHistory?.StaffRole))
+            {
+                model.CollectingOfficerPosition = opAccountantHistory.StaffRole.Trim();
+            }
+            else if (!string.IsNullOrWhiteSpace(appAccountantHistory?.StaffRole))
+            {
+                model.CollectingOfficerPosition = appAccountantHistory.StaffRole.Trim();
+            }
+            else
+            {
+                model.CollectingOfficerPosition = !string.IsNullOrWhiteSpace(regionalOfficeLabel)
                     ? $"Special Collecting Officer, {regionalOfficeLabel}"
-                    : "Special Collecting Officer");
+                    : "Special Collecting Officer";
+            }
         }
         else
         {
             model.CollectingOfficer = !string.IsNullOrWhiteSpace(regionalOfficeLabel)
                 ? $"Special Collecting Officer, {regionalOfficeLabel}"
                 : "Special Collecting Officer";
-            model.CollectingOfficerPosition = "Special Collecting Officer";
+            model.CollectingOfficerPosition = !string.IsNullOrWhiteSpace(mergedSignatories.AccountantTitle)
+                ? mergedSignatories.AccountantTitle.Trim()
+                : "Special Collecting Officer";
         }
 
-        if (!string.IsNullOrWhiteSpace(regionalSignatories?.AccountantSignature))
+        if (!string.IsNullOrWhiteSpace(mergedSignatories.AccountantSignature))
         {
-            model.CollectingOfficerSignature = regionalSignatories.AccountantSignature;
-            model.CollectingOfficerSignatureBytes = AcroForm.SignatoryImageHelper.TryDecodeInlineSignatureBytes(regionalSignatories.AccountantSignature);
+            model.CollectingOfficerSignature = mergedSignatories.AccountantSignature;
+            model.CollectingOfficerSignatureBytes = AcroForm.SignatoryImageHelper.TryDecodeInlineSignatureBytes(mergedSignatories.AccountantSignature);
         }
 
         return model;

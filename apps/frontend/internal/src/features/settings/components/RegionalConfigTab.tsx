@@ -11,8 +11,8 @@ import {
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide, useTheme } from '@edge/ui';
 import {
-  DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES,
   ReportSignatoriesDto,
+  SoaApprovalSignatoryMode,
   useAdminRoles,
 } from '@edge/api';
 import { RegionalConfigCard, BranchOffice, BranchOfficeStats } from '../types/adminSettingsTypes';
@@ -20,6 +20,12 @@ import { ConfirmConfigSaveModal } from './ConfirmConfigSaveModal';
 import { ReportSignatoriesCard } from './ReportSignatoriesCard';
 import { CollapsibleConfigSection } from './CollapsibleConfigSection';
 import { normalizeRoleToken } from '../../queue/utils/evaluationTakePolicy';
+import {
+  EndorsementRoleOption,
+  buildTenantEndorsementRoleOptions,
+  resolveRealSelectedEndorsementTokens,
+  resolveTenantDefaultEndorsementTokens,
+} from '../utils/endorsementRoleOptions';
 
 type RegionalConfigGroupKey =
   | 'profile'
@@ -36,28 +42,6 @@ interface PendingConfigConfirmation {
   variant: 'primary' | 'warning';
   onConfirm: () => Promise<void>;
 }
-
-interface EndorsementRoleOption {
-  token: string;
-  label: string;
-}
-
-const EXCLUDED_ENDORSEMENT_ROLE_TOKENS = new Set<string>([
-  'admin',
-  'tenant_admin',
-  'system_admin',
-  'superadmin',
-  'super_admin',
-  'client',
-  'applicant',
-]);
-
-const FALLBACK_ENDORSEMENT_ROLE_OPTIONS: readonly EndorsementRoleOption[] = [
-  { token: 'regional_director', label: 'Regional Director' },
-  { token: 'chief_eod', label: 'Chief of EOD' },
-  { token: 'legal', label: 'Legal' },
-  { token: 'evaluator', label: 'Evaluator' },
-];
 
 interface RegionalConfigTabProps {
   configs: RegionalConfigCard[];
@@ -78,10 +62,20 @@ interface RegionalConfigTabProps {
   onUpdateEndorsementOnlyEvaluationRoles?: (roles: string[]) => Promise<boolean | void> | boolean | void;
   allowCombinationApplications?: boolean;
   onToggleAllowCombinationApplications?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
+  allowAssessmentApplications?: boolean;
+  onToggleAllowAssessmentApplications?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
   chargeDuplicateFeeOnCombinedRenewal?: boolean;
   onToggleChargeDuplicateFeeOnCombinedRenewal?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
+  requireIssuanceApprovalChain?: boolean;
+  onToggleRequireIssuanceApprovalChain?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
+  returnToEvaluatorAfterRdApproval?: boolean;
+  onToggleReturnToEvaluatorAfterRdApproval?: (enabled: boolean) => Promise<boolean | void> | boolean | void;
+  soaApprovalSignatoryMode?: SoaApprovalSignatoryMode;
   reportSignatories?: ReportSignatoriesDto;
-  onSaveReportSignatories?: (signatories: ReportSignatoriesDto) => Promise<void> | void;
+  onSaveReportSignatories?: (
+    signatories: ReportSignatoriesDto,
+    soaApprovalSignatoryMode: SoaApprovalSignatoryMode
+  ) => Promise<void> | void;
   onEditConfig: (config: RegionalConfigCard) => void;
   onDeleteConfig: (id: string, name: string) => void;
   onAddBranchOffice: () => void;
@@ -116,8 +110,15 @@ export function RegionalConfigTab({
   onUpdateEndorsementOnlyEvaluationRoles,
   allowCombinationApplications = false,
   onToggleAllowCombinationApplications,
+  allowAssessmentApplications = true,
+  onToggleAllowAssessmentApplications,
   chargeDuplicateFeeOnCombinedRenewal = true,
   onToggleChargeDuplicateFeeOnCombinedRenewal,
+  requireIssuanceApprovalChain = false,
+  onToggleRequireIssuanceApprovalChain,
+  returnToEvaluatorAfterRdApproval = true,
+  onToggleReturnToEvaluatorAfterRdApproval,
+  soaApprovalSignatoryMode = 'ApprovingOfficer',
   reportSignatories,
   onSaveReportSignatories,
   onEditConfig,
@@ -129,7 +130,12 @@ export function RegionalConfigTab({
   const { colors, isDark } = useTheme();
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
-  const { roles: tenantRoles } = useAdminRoles(tenantId);
+  const {
+    roles: tenantRoles,
+    isLoading: isLoadingTenantRoles,
+    isError: isTenantRolesError,
+    refetch: refetchTenantRoles,
+  } = useAdminRoles(tenantId);
 
   const [isEmailNotificationActive, setIsEmailNotificationActive] = useState(
     enableInternalEmailNotifications !== false
@@ -149,20 +155,43 @@ export function RegionalConfigTab({
     allowSystemAdminDataVisibility !== false
   );
   const [isSavingSystemAdminVisibility, setIsSavingSystemAdminVisibility] = useState(false);
+  const endorsementRoleOptions = useMemo<EndorsementRoleOption[]>(
+    () => buildTenantEndorsementRoleOptions(tenantRoles, tenantId),
+    [tenantRoles, tenantId]
+  );
+
+  const defaultEndorsementRoleTokens = useMemo<string[]>(
+    () => resolveTenantDefaultEndorsementTokens(endorsementRoleOptions),
+    [endorsementRoleOptions]
+  );
+
   const [selectedEndorsementOnlyRoles, setSelectedEndorsementOnlyRoles] = useState<string[]>(
+    endorsementOnlyEvaluationRoles !== undefined ? endorsementOnlyEvaluationRoles : []
+  );
+  const [hasInitializedEndorsementDefaults, setHasInitializedEndorsementDefaults] = useState(
     endorsementOnlyEvaluationRoles !== undefined
-      ? endorsementOnlyEvaluationRoles
-      : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES]
   );
   const [isSavingEndorsementRoles, setIsSavingEndorsementRoles] = useState(false);
   const [isAllowCombinationApplicationsEnabled, setIsAllowCombinationApplicationsEnabled] = useState(
     allowCombinationApplications === true
   );
   const [isSavingCombinationPolicy, setIsSavingCombinationPolicy] = useState(false);
+  const [isAllowAssessmentApplicationsEnabled, setIsAllowAssessmentApplicationsEnabled] = useState(
+    allowAssessmentApplications !== false
+  );
+  const [isSavingAssessmentPolicy, setIsSavingAssessmentPolicy] = useState(false);
   const [isChargeDuplicateOnRenewalEnabled, setIsChargeDuplicateOnRenewalEnabled] = useState(
     chargeDuplicateFeeOnCombinedRenewal !== false
   );
   const [isSavingDuplicateFeePolicy, setIsSavingDuplicateFeePolicy] = useState(false);
+  const [isIssuanceApprovalChainEnabled, setIsIssuanceApprovalChainEnabled] = useState(
+    requireIssuanceApprovalChain === true
+  );
+  const [isSavingIssuanceApprovalChain, setIsSavingIssuanceApprovalChain] = useState(false);
+  const [isReturnToEvaluatorAfterRdEnabled, setIsReturnToEvaluatorAfterRdEnabled] = useState(
+    returnToEvaluatorAfterRdApproval !== false
+  );
+  const [isSavingReturnToEvaluatorAfterRd, setIsSavingReturnToEvaluatorAfterRd] = useState(false);
 
   useEffect(() => {
     setIsEmailNotificationActive(enableInternalEmailNotifications !== false);
@@ -185,78 +214,62 @@ export function RegionalConfigTab({
   }, [allowSystemAdminDataVisibility]);
 
   useEffect(() => {
-    setSelectedEndorsementOnlyRoles(
-      endorsementOnlyEvaluationRoles !== undefined
-        ? endorsementOnlyEvaluationRoles
-        : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES]
-    );
-  }, [endorsementOnlyEvaluationRoles]);
+    if (endorsementOnlyEvaluationRoles !== undefined) {
+      setSelectedEndorsementOnlyRoles(endorsementOnlyEvaluationRoles);
+      setHasInitializedEndorsementDefaults(true);
+    } else if (!hasInitializedEndorsementDefaults && endorsementRoleOptions.length > 0) {
+      setSelectedEndorsementOnlyRoles(defaultEndorsementRoleTokens);
+      setHasInitializedEndorsementDefaults(true);
+    }
+  }, [
+    endorsementOnlyEvaluationRoles,
+    hasInitializedEndorsementDefaults,
+    endorsementRoleOptions.length,
+    defaultEndorsementRoleTokens,
+  ]);
 
   useEffect(() => {
     setIsAllowCombinationApplicationsEnabled(allowCombinationApplications === true);
   }, [allowCombinationApplications]);
 
   useEffect(() => {
+    setIsAllowAssessmentApplicationsEnabled(allowAssessmentApplications !== false);
+  }, [allowAssessmentApplications]);
+
+  useEffect(() => {
     setIsChargeDuplicateOnRenewalEnabled(chargeDuplicateFeeOnCombinedRenewal !== false);
   }, [chargeDuplicateFeeOnCombinedRenewal]);
 
-  const normalizedSelectedEndorsementRoles = useMemo(() => {
-    const tokens = new Set<string>();
-    for (const role of selectedEndorsementOnlyRoles) {
-      const normalized = normalizeRoleToken(role);
-      if (normalized.length > 0) {
-        tokens.add(normalized);
-      }
-    }
-    return tokens;
-  }, [selectedEndorsementOnlyRoles]);
+  useEffect(() => {
+    setIsIssuanceApprovalChainEnabled(requireIssuanceApprovalChain === true);
+  }, [requireIssuanceApprovalChain]);
 
-  const endorsementRoleOptions = useMemo<EndorsementRoleOption[]>(() => {
-    const optionMap = new Map<string, string>();
+  useEffect(() => {
+    setIsReturnToEvaluatorAfterRdEnabled(returnToEvaluatorAfterRdApproval !== false);
+  }, [returnToEvaluatorAfterRdApproval]);
 
-    for (const fallback of FALLBACK_ENDORSEMENT_ROLE_OPTIONS) {
-      optionMap.set(fallback.token, fallback.label);
-    }
+  const resolvedSelectedEndorsementTokens = useMemo<string[]>(
+    () => resolveRealSelectedEndorsementTokens(selectedEndorsementOnlyRoles, endorsementRoleOptions),
+    [selectedEndorsementOnlyRoles, endorsementRoleOptions]
+  );
 
-    for (const role of tenantRoles) {
-      const rawToken = role.key && role.key.trim().length > 0 ? role.key : role.name;
-      const normalized = normalizeRoleToken(rawToken);
-      if (normalized.length === 0 || EXCLUDED_ENDORSEMENT_ROLE_TOKENS.has(normalized)) {
-        continue;
-      }
-      const displayLabel = role.name && role.name.trim().length > 0 ? role.name.trim() : normalized;
-      optionMap.set(normalized, displayLabel);
-    }
-
-    for (const selected of selectedEndorsementOnlyRoles) {
-      const normalized = normalizeRoleToken(selected);
-      if (normalized.length === 0 || EXCLUDED_ENDORSEMENT_ROLE_TOKENS.has(normalized)) {
-        continue;
-      }
-      if (!optionMap.has(normalized)) {
-        optionMap.set(normalized, selected.trim() || normalized);
-      }
-    }
-
-    return Array.from(optionMap.entries()).map(([token, label]) => ({ token, label }));
-  }, [tenantRoles, selectedEndorsementOnlyRoles]);
+  const normalizedSelectedEndorsementRoles = useMemo(
+    () => new Set<string>(resolvedSelectedEndorsementTokens),
+    [resolvedSelectedEndorsementTokens]
+  );
 
   const baselineEndorsementOnlyRoles = useMemo<string[]>(() => {
-    return endorsementOnlyEvaluationRoles !== undefined
-      ? endorsementOnlyEvaluationRoles
-      : [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES];
-  }, [endorsementOnlyEvaluationRoles]);
+    const rawBaseline =
+      endorsementOnlyEvaluationRoles !== undefined
+        ? endorsementOnlyEvaluationRoles
+        : defaultEndorsementRoleTokens;
+    return resolveRealSelectedEndorsementTokens(rawBaseline, endorsementRoleOptions);
+  }, [endorsementOnlyEvaluationRoles, defaultEndorsementRoleTokens, endorsementRoleOptions]);
 
-  const normalizedBaselineEndorsementRoles = useMemo(() => {
-    const tokens = new Set<string>();
-    for (const role of baselineEndorsementOnlyRoles) {
-      const normalized = normalizeRoleToken(role);
-      if (normalized.length > 0) {
-        tokens.add(normalized);
-      }
-    }
-    return tokens;
-  }, [baselineEndorsementOnlyRoles]);
+  const normalizedBaselineEndorsementRoles = useMemo(
+    () => new Set<string>(baselineEndorsementOnlyRoles),
+    [baselineEndorsementOnlyRoles]
+  );
 
   const isEndorsementRolesDirty = useMemo(() => {
     if (normalizedSelectedEndorsementRoles.size !== normalizedBaselineEndorsementRoles.size) {
@@ -271,13 +284,13 @@ export function RegionalConfigTab({
   }, [normalizedSelectedEndorsementRoles, normalizedBaselineEndorsementRoles]);
 
   const isDefaultEndorsementSelection = useMemo(() => {
-    if (normalizedSelectedEndorsementRoles.size !== DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES.length) {
+    if (normalizedSelectedEndorsementRoles.size !== defaultEndorsementRoleTokens.length) {
       return false;
     }
-    return DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES.every((role) =>
-      normalizedSelectedEndorsementRoles.has(normalizeRoleToken(role))
+    return defaultEndorsementRoleTokens.every((token) =>
+      normalizedSelectedEndorsementRoles.has(token)
     );
-  }, [normalizedSelectedEndorsementRoles]);
+  }, [normalizedSelectedEndorsementRoles, defaultEndorsementRoleTokens]);
 
   const [pendingConfigConfirm, setPendingConfigConfirm] = useState<PendingConfigConfirmation | null>(null);
   const [isConfirmingConfig, setIsConfirmingConfig] = useState(false);
@@ -323,15 +336,15 @@ export function RegionalConfigTab({
 
     const exists = normalizedSelectedEndorsementRoles.has(normalized);
     const nextRoles = exists
-      ? selectedEndorsementOnlyRoles.filter((role) => normalizeRoleToken(role) !== normalized)
-      : [...selectedEndorsementOnlyRoles.filter((role) => normalizeRoleToken(role) !== normalized), normalized];
+      ? resolvedSelectedEndorsementTokens.filter((role) => role !== normalized)
+      : [...resolvedSelectedEndorsementTokens, normalized];
 
     setSelectedEndorsementOnlyRoles(nextRoles);
   };
 
   const requestSaveEndorsementOnlyRoles = () => {
     if (isSavingEndorsementRoles || !isEndorsementRolesDirty) return;
-    const rolesToSave = [...selectedEndorsementOnlyRoles];
+    const rolesToSave = [...resolvedSelectedEndorsementTokens];
     setPendingConfigConfirm({
       title: 'Confirm Endorsement-Only Roles',
       description:
@@ -347,7 +360,7 @@ export function RegionalConfigTab({
 
   const requestResetEndorsementOnlyRoles = () => {
     if (isSavingEndorsementRoles) return;
-    const defaultRoles = [...DEFAULT_ENDORSEMENT_ONLY_EVALUATION_ROLES];
+    const defaultRoles = [...defaultEndorsementRoleTokens];
     setPendingConfigConfirm({
       title: 'Reset Endorsement-Only Roles to Default',
       description:
@@ -464,6 +477,43 @@ export function RegionalConfigTab({
     });
   };
 
+  const handleToggleAllowAssessmentApplications = async (nextValue: boolean) => {
+    if (isSavingAssessmentPolicy) return;
+    const previousValue = isAllowAssessmentApplicationsEnabled;
+    setIsSavingAssessmentPolicy(true);
+    setIsAllowAssessmentApplicationsEnabled(nextValue);
+    try {
+      if (onToggleAllowAssessmentApplications !== undefined) {
+        const result = await onToggleAllowAssessmentApplications(nextValue);
+        if (result === false) {
+          setIsAllowAssessmentApplicationsEnabled(previousValue);
+        }
+      }
+    } catch {
+      setIsAllowAssessmentApplicationsEnabled(previousValue);
+    } finally {
+      setIsSavingAssessmentPolicy(false);
+    }
+  };
+
+  const requestToggleAllowAssessmentApplications = (nextValue: boolean) => {
+    if (isSavingAssessmentPolicy) return;
+    setPendingConfigConfirm({
+      title: nextValue
+        ? 'Enable Applications for Assessment'
+        : 'Disable Applications for Assessment',
+      description: nextValue
+        ? 'Offer the "For Assessment Only" option to clients filing under this regional office?'
+        : 'Hide the "For Assessment Only" option on the Client Portal for this regional office so new filings proceed directly as Official Applications?',
+      changeSummary: `Applications for Assessment: ${isAllowAssessmentApplicationsEnabled ? 'ENABLED' : 'DISABLED'} → ${nextValue ? 'ENABLED' : 'DISABLED'}`,
+      confirmLabel: 'Confirm & Save',
+      variant: nextValue ? 'primary' : 'warning',
+      onConfirm: async () => {
+        await handleToggleAllowAssessmentApplications(nextValue);
+      },
+    });
+  };
+
   const handleToggleChargeDuplicateFee = async (nextValue: boolean) => {
     if (isSavingDuplicateFeePolicy) return;
     const previousValue = isChargeDuplicateOnRenewalEnabled;
@@ -481,6 +531,78 @@ export function RegionalConfigTab({
     } finally {
       setIsSavingDuplicateFeePolicy(false);
     }
+  };
+
+  const handleToggleIssuanceApprovalChain = async (nextValue: boolean) => {
+    if (isSavingIssuanceApprovalChain) return;
+    const previousValue = isIssuanceApprovalChainEnabled;
+    setIsSavingIssuanceApprovalChain(true);
+    setIsIssuanceApprovalChainEnabled(nextValue);
+    try {
+      if (onToggleRequireIssuanceApprovalChain !== undefined) {
+        const result = await onToggleRequireIssuanceApprovalChain(nextValue);
+        if (result === false) {
+          setIsIssuanceApprovalChainEnabled(previousValue);
+        }
+      }
+    } catch {
+      setIsIssuanceApprovalChainEnabled(previousValue);
+    } finally {
+      setIsSavingIssuanceApprovalChain(false);
+    }
+  };
+
+  const requestToggleIssuanceApprovalChain = (nextValue: boolean) => {
+    if (isSavingIssuanceApprovalChain) return;
+    setPendingConfigConfirm({
+      title: nextValue
+        ? 'Enable Post-Payment Issuance Approval Chain'
+        : 'Disable Post-Payment Issuance Approval Chain',
+      description: nextValue
+        ? 'Require Evaluator draft -> Chief of EOD review -> Regional Director approval before final release?'
+        : 'Allow Evaluators to issue and print accountable forms directly in one step after payment?',
+      changeSummary: `Issuance Approval Chain: ${isIssuanceApprovalChainEnabled ? 'ENABLED (MULTI-STEP)' : 'DISABLED (1-STEP)'} → ${nextValue ? 'ENABLED (MULTI-STEP)' : 'DISABLED (1-STEP)'}`,
+      confirmLabel: 'Confirm & Save',
+      variant: nextValue ? 'primary' : 'warning',
+      onConfirm: async () => {
+        await handleToggleIssuanceApprovalChain(nextValue);
+      },
+    });
+  };
+
+  const handleToggleReturnToEvaluatorAfterRd = async (nextValue: boolean) => {
+    if (isSavingReturnToEvaluatorAfterRd) return;
+    const previousValue = isReturnToEvaluatorAfterRdEnabled;
+    setIsSavingReturnToEvaluatorAfterRd(true);
+    setIsReturnToEvaluatorAfterRdEnabled(nextValue);
+    try {
+      if (onToggleReturnToEvaluatorAfterRdApproval !== undefined) {
+        const result = await onToggleReturnToEvaluatorAfterRdApproval(nextValue);
+        if (result === false) {
+          setIsReturnToEvaluatorAfterRdEnabled(previousValue);
+        }
+      }
+    } catch {
+      setIsReturnToEvaluatorAfterRdEnabled(previousValue);
+    } finally {
+      setIsSavingReturnToEvaluatorAfterRd(false);
+    }
+  };
+
+  const requestToggleReturnToEvaluatorAfterRd = (nextValue: boolean) => {
+    if (isSavingReturnToEvaluatorAfterRd) return;
+    setPendingConfigConfirm({
+      title: 'Confirm Post-RD Release Handoff',
+      description: nextValue
+        ? 'Route RD-approved issuances back to the Evaluator for printing and final release?'
+        : 'Allow the Regional Director to either return to the Evaluator or release directly upon approval?',
+      changeSummary: `Post-RD Handoff: ${isReturnToEvaluatorAfterRdEnabled ? 'RETURN TO EVALUATOR' : 'ALLOW RD DIRECT RELEASE'} → ${nextValue ? 'RETURN TO EVALUATOR' : 'ALLOW RD DIRECT RELEASE'}`,
+      confirmLabel: 'Confirm & Save',
+      variant: 'primary',
+      onConfirm: async () => {
+        await handleToggleReturnToEvaluatorAfterRd(nextValue);
+      },
+    });
   };
 
   const requestToggleChargeDuplicateFee = (nextValue: boolean) => {
@@ -620,35 +742,6 @@ export function RegionalConfigTab({
     });
   };
 
-  const primaryConfigSummary = useMemo(() => {
-    const primary = configs[0];
-    if (primary === undefined) return 'Not Configured';
-    if (typeof primary.rcCode === 'string' && primary.rcCode.trim().length > 0) {
-      return `RC ${primary.rcCode.trim()}`;
-    }
-    if (typeof primary.tenantCode === 'string' && primary.tenantCode.trim().length > 0) {
-      return primary.tenantCode.trim();
-    }
-    return `${configs.length} Configured`;
-  }, [configs]);
-
-  const configuredSignatoriesSummary = useMemo(() => {
-    if (reportSignatories === undefined) return { label: 'Default', configured: 0 };
-    const names = [
-      reportSignatories.regionalDirectorName,
-      reportSignatories.chiefEodName,
-      reportSignatories.examProctorName,
-      reportSignatories.regionalAccountantName,
-      reportSignatories.collectingOfficerName,
-      reportSignatories.misOfficerName,
-    ];
-    const configured = names.filter((n) => typeof n === 'string' && n.trim().length > 0).length;
-    return {
-      label: configured > 0 ? `${configured}/6 Set` : 'Default',
-      configured,
-    };
-  }, [reportSignatories]);
-
   return (
     <View style={[styles.container, { backgroundColor: colors.bg }]}>
       <View style={[mode === 'all' ? styles.twoColumnContainer : styles.fullWidthContainer, isMobile && styles.twoColumnContainerMobile]}>
@@ -695,8 +788,6 @@ export function RegionalConfigTab({
           <CollapsibleConfigSection
             title="Regional Office Profile & Numbering"
             icon="home"
-            summaryText={primaryConfigSummary}
-            summaryTone={configs.length > 0 ? 'primary' : 'neutral'}
             isExpanded={expandedSections.profile}
             onToggle={() => toggleSection('profile')}
           >
@@ -857,8 +948,10 @@ export function RegionalConfigTab({
                       <View style={styles.commissionerRow}>
                         <Lucide name="user-check" size={13} color={colors.textMuted} />
                         <Text style={[styles.commissionerText, { color: colors.text }]}>
-                          {card.commissionerName || 'Comm. Ella Blanca B. Lopez'}{' '}
-                          <Text style={{ color: colors.textMuted, fontSize: 11 }}>(NTC Commissioner)</Text>
+                          {(reportSignatories?.commissionerName?.trim() || card.commissionerName?.trim() || 'Not configured')}{' '}
+                          <Text style={{ color: colors.textMuted, fontSize: 11 }}>
+                            ({reportSignatories?.commissionerTitle?.trim() || 'NTC Commissioner'})
+                          </Text>
                         </Text>
                       </View>
 
@@ -906,8 +999,6 @@ export function RegionalConfigTab({
           <CollapsibleConfigSection
             title="Application & Workflow Policies"
             icon="sliders"
-            summaryText={`Feedback: ${isFeedbackGateEnabled ? 'Required' : 'Optional'}`}
-            summaryTone={isFeedbackGateEnabled ? 'success' : 'neutral'}
             badgeText={isEndorsementRolesDirty ? 'Unsaved' : undefined}
             isExpanded={expandedSections.workflow}
             onToggle={() => toggleSection('workflow')}
@@ -1006,6 +1097,106 @@ export function RegionalConfigTab({
                       name={isAllowCombinationApplicationsEnabled ? 'check' : 'x'}
                       size={11}
                       color={isAllowCombinationApplicationsEnabled ? '#059669' : colors.neutral[500]}
+                    />
+                  </View>
+                </View>
+              </Pressable>
+            </View>
+
+            {/* 1f-b. Offer Applications for Assessment on Client Portal (default enabled) */}
+            <View
+              style={[
+                styles.notificationBanner,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: colors.border,
+                },
+                SHADOWS.card,
+              ]}
+            >
+              <View style={styles.bannerLeft}>
+                <View
+                  style={[
+                    styles.bannerIconWrapper,
+                    {
+                      backgroundColor: isAllowAssessmentApplicationsEnabled
+                        ? (isDark ? 'rgba(124, 58, 237, 0.16)' : '#F5F3FF')
+                        : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
+                    },
+                  ]}
+                >
+                  <Lucide
+                    name="search"
+                    size={20}
+                    color={isAllowAssessmentApplicationsEnabled ? '#7C3AED' : colors.textMuted}
+                  />
+                </View>
+                <View style={styles.bannerTextWrapper}>
+                  <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                    Offer Applications for Assessment on Client Portal
+                  </Text>
+                  <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                    Allow clients to file preliminary &quot;For Assessment Only&quot; applications before formal processing.
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  requestToggleAllowAssessmentApplications(!isAllowAssessmentApplicationsEnabled);
+                }}
+                disabled={isSavingAssessmentPolicy}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 12,
+                  backgroundColor: isAllowAssessmentApplicationsEnabled
+                    ? (isDark ? 'rgba(124, 58, 237, 0.18)' : '#F5F3FF')
+                    : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
+                  borderWidth: 1,
+                  borderColor: isAllowAssessmentApplicationsEnabled ? '#8B5CF6' : colors.border,
+                  opacity: isSavingAssessmentPolicy ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    {
+                      color: isAllowAssessmentApplicationsEnabled ? '#6D28D9' : colors.textMuted,
+                    },
+                  ]}
+                >
+                  {isAllowAssessmentApplicationsEnabled ? 'ENABLED' : 'DISABLED'}
+                </Text>
+                <View
+                  style={{
+                    width: 48,
+                    height: 26,
+                    borderRadius: 13,
+                    padding: 3,
+                    backgroundColor: isAllowAssessmentApplicationsEnabled ? '#7C3AED' : colors.neutral[400],
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: isAllowAssessmentApplicationsEnabled ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      backgroundColor: COLORS.neutral.white,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Lucide
+                      name={isAllowAssessmentApplicationsEnabled ? 'check' : 'x'}
+                      size={11}
+                      color={isAllowAssessmentApplicationsEnabled ? '#7C3AED' : colors.neutral[500]}
                     />
                   </View>
                 </View>
@@ -1111,6 +1302,216 @@ export function RegionalConfigTab({
                         name={isChargeDuplicateOnRenewalEnabled ? 'check' : 'minus'}
                         size={11}
                         color={isChargeDuplicateOnRenewalEnabled ? COLORS.brand.indigo : '#059669'}
+                      />
+                    </View>
+                  </View>
+                </Pressable>
+              </View>
+            )}
+
+            {/* 1h. Post-Payment Issuance Approval Chain (Evaluator -> Chief -> RD -> Release) */}
+            <View
+              style={[
+                styles.notificationBanner,
+                {
+                  backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                  borderColor: colors.border,
+                  flexDirection: isMobile ? 'column' : 'row',
+                  alignItems: isMobile ? 'flex-start' : 'center',
+                  justifyContent: 'space-between',
+                  gap: SPACING[12],
+                },
+                SHADOWS.card,
+              ]}
+            >
+              <View style={styles.bannerLeft}>
+                <View
+                  style={[
+                    styles.bannerIconWrapper,
+                    {
+                      backgroundColor: isIssuanceApprovalChainEnabled
+                        ? (isDark ? 'rgba(37, 99, 235, 0.16)' : '#EFF6FF')
+                        : (isDark ? 'rgba(100, 116, 139, 0.14)' : '#F1F5F9'),
+                    },
+                  ]}
+                >
+                  <Lucide
+                    name="git-branch"
+                    size={20}
+                    color={isIssuanceApprovalChainEnabled ? '#2563EB' : colors.textMuted}
+                  />
+                </View>
+                <View style={styles.bannerTextWrapper}>
+                  <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                    Post-Payment Issuance Approval Chain
+                  </Text>
+                  <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                    Route paid applications through Evaluator draft, Chief of EOD, and Regional Director before release.
+                  </Text>
+                </View>
+              </View>
+
+              <Pressable
+                onPress={() => {
+                  requestToggleIssuanceApprovalChain(!isIssuanceApprovalChainEnabled);
+                }}
+                disabled={isSavingIssuanceApprovalChain}
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: 10,
+                  paddingHorizontal: 12,
+                  paddingVertical: 7,
+                  borderRadius: 12,
+                  backgroundColor: isIssuanceApprovalChainEnabled
+                    ? (isDark ? 'rgba(37, 99, 235, 0.18)' : '#EFF6FF')
+                    : (isDark ? 'rgba(100, 116, 139, 0.18)' : '#F1F5F9'),
+                  borderWidth: 1,
+                  borderColor: isIssuanceApprovalChainEnabled ? '#3B82F6' : colors.border,
+                  opacity: isSavingIssuanceApprovalChain ? 0.6 : 1,
+                }}
+              >
+                <Text
+                  style={[
+                    styles.statusText,
+                    {
+                      color: isIssuanceApprovalChainEnabled ? '#1D4ED8' : colors.textMuted,
+                    },
+                  ]}
+                >
+                  {isIssuanceApprovalChainEnabled ? 'ENABLED' : 'DISABLED'}
+                </Text>
+                <View
+                  style={{
+                    width: 48,
+                    height: 26,
+                    borderRadius: 13,
+                    padding: 3,
+                    backgroundColor: isIssuanceApprovalChainEnabled ? '#2563EB' : colors.neutral[400],
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    justifyContent: isIssuanceApprovalChainEnabled ? 'flex-end' : 'flex-start',
+                  }}
+                >
+                  <View
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: 10,
+                      backgroundColor: COLORS.neutral.white,
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                    }}
+                  >
+                    <Lucide
+                      name={isIssuanceApprovalChainEnabled ? 'check' : 'x'}
+                      size={11}
+                      color={isIssuanceApprovalChainEnabled ? '#2563EB' : colors.neutral[500]}
+                    />
+                  </View>
+                </View>
+              </Pressable>
+            </View>
+
+            {/* 1i. Nested Post-RD Handoff Mode (shown only when Issuance Approval Chain is enabled) */}
+            {isIssuanceApprovalChainEnabled && (
+              <View
+                style={[
+                  styles.notificationBanner,
+                  {
+                    backgroundColor: isDark ? colors.neutral[900] : colors.cardBg,
+                    borderColor: colors.border,
+                    flexDirection: isMobile ? 'column' : 'row',
+                    alignItems: isMobile ? 'flex-start' : 'center',
+                    justifyContent: 'space-between',
+                    gap: SPACING[12],
+                  },
+                  SHADOWS.card,
+                ]}
+              >
+                <View style={styles.bannerLeft}>
+                  <View
+                    style={[
+                      styles.bannerIconWrapper,
+                      {
+                        backgroundColor: isReturnToEvaluatorAfterRdEnabled
+                          ? (isDark ? 'rgba(16, 185, 129, 0.14)' : '#ECFDF5')
+                          : (isDark ? 'rgba(79, 70, 229, 0.14)' : '#EEF2FF'),
+                      },
+                    ]}
+                  >
+                    <Lucide
+                      name="printer"
+                      size={20}
+                      color={isReturnToEvaluatorAfterRdEnabled ? '#059669' : colors.brand.primary}
+                    />
+                  </View>
+                  <View style={styles.bannerTextWrapper}>
+                    <Text style={[styles.bannerTitle, { color: colors.text }]}>
+                      Return to Evaluator After RD Approval
+                    </Text>
+                    <Text style={[styles.bannerDescription, { color: colors.textMuted }]}>
+                      Send RD-approved documents back to the Evaluator for printing and final release.
+                    </Text>
+                  </View>
+                </View>
+
+                <Pressable
+                  onPress={() => {
+                    requestToggleReturnToEvaluatorAfterRd(!isReturnToEvaluatorAfterRdEnabled);
+                  }}
+                  disabled={isSavingReturnToEvaluatorAfterRd}
+                  style={{
+                    flexDirection: 'row',
+                    alignItems: 'center',
+                    gap: 10,
+                    paddingHorizontal: 12,
+                    paddingVertical: 7,
+                    borderRadius: 12,
+                    backgroundColor: isReturnToEvaluatorAfterRdEnabled
+                      ? (isDark ? 'rgba(16, 185, 129, 0.18)' : '#ECFDF5')
+                      : (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF'),
+                    borderWidth: 1,
+                    borderColor: isReturnToEvaluatorAfterRdEnabled ? '#10B981' : colors.brand.primary,
+                    opacity: isSavingReturnToEvaluatorAfterRd ? 0.6 : 1,
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.statusText,
+                      {
+                        color: isReturnToEvaluatorAfterRdEnabled ? '#047857' : colors.brand.primary,
+                      },
+                    ]}
+                  >
+                    {isReturnToEvaluatorAfterRdEnabled ? 'EVALUATOR PRINTS' : 'RD MAY RELEASE'}
+                  </Text>
+                  <View
+                    style={{
+                      width: 48,
+                      height: 26,
+                      borderRadius: 13,
+                      padding: 3,
+                      backgroundColor: isReturnToEvaluatorAfterRdEnabled ? '#10B981' : COLORS.brand.indigo,
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      justifyContent: isReturnToEvaluatorAfterRdEnabled ? 'flex-end' : 'flex-start',
+                    }}
+                  >
+                    <View
+                      style={{
+                        width: 20,
+                        height: 20,
+                        borderRadius: 10,
+                        backgroundColor: COLORS.neutral.white,
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
+                    >
+                      <Lucide
+                        name={isReturnToEvaluatorAfterRdEnabled ? 'check' : 'minus'}
+                        size={11}
+                        color={isReturnToEvaluatorAfterRdEnabled ? '#059669' : COLORS.brand.indigo}
                       />
                     </View>
                   </View>
@@ -1359,70 +1760,143 @@ export function RegionalConfigTab({
                 </View>
               </View>
 
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING[8] }}>
-                {endorsementRoleOptions.map((option) => {
-                  const isSelected = normalizedSelectedEndorsementRoles.has(option.token);
+              {isLoadingTenantRoles ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted }}>
+                  Loading available roles...
+                </Text>
+              ) : isTenantRolesError ? (
+                <View style={{ flexDirection: 'row', alignItems: 'center', gap: SPACING[8] }}>
+                  <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.semantic.error }}>
+                    Unable to load roles for this office.
+                  </Text>
+                  <Pressable
+                    onPress={refetchTenantRoles}
+                    style={{
+                      paddingHorizontal: 10,
+                      paddingVertical: 5,
+                      borderRadius: RADIUS.sm,
+                      borderWidth: 1,
+                      borderColor: colors.border,
+                    }}
+                  >
+                    <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: colors.text }}>
+                      Retry
+                    </Text>
+                  </Pressable>
+                </View>
+              ) : endorsementRoleOptions.length === 0 ? (
+                <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: colors.textMuted }}>
+                  No eligible roles found for this regional office.
+                </Text>
+              ) : (
+                (() => {
+                  const standardOptions = endorsementRoleOptions.filter((opt) => opt.scope === 'standard');
+                  const tenantOptions = endorsementRoleOptions.filter((opt) => opt.scope === 'tenant');
+                  const renderRoleChip = (option: EndorsementRoleOption) => {
+                    const isSelected = normalizedSelectedEndorsementRoles.has(option.token);
+                    return (
+                      <Pressable
+                        key={option.id || option.token}
+                        onPress={() => {
+                          handleToggleEndorsementOnlyRoleDraft(option.token);
+                        }}
+                        disabled={isSavingEndorsementRoles}
+                        style={({ pressed }) => [
+                          {
+                            flexDirection: 'row',
+                            alignItems: 'center',
+                            gap: 8,
+                            paddingHorizontal: 12,
+                            paddingVertical: 8,
+                            borderRadius: RADIUS.button,
+                            borderWidth: 1,
+                            borderColor: isSelected
+                              ? (isDark ? colors.brand[500] : colors.brand.primary)
+                              : colors.border,
+                            backgroundColor: isSelected
+                              ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
+                              : (isDark ? colors.neutral[800] : colors.neutral[50]),
+                            opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.85 : 1,
+                          },
+                          Platform.select({ web: { cursor: 'pointer' } }),
+                        ]}
+                      >
+                        <View
+                          style={{
+                            width: 16,
+                            height: 16,
+                            borderRadius: 4,
+                            borderWidth: 1.5,
+                            borderColor: isSelected
+                              ? (isDark ? colors.brand[400] : colors.brand.primary)
+                              : colors.border,
+                            backgroundColor: isSelected
+                              ? (isDark ? colors.brand[500] : colors.brand.primary)
+                              : 'transparent',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                          }}
+                        >
+                          {isSelected && <Lucide name="check" size={10} color={COLORS.neutral.white} />}
+                        </View>
+                        <Text
+                          style={{
+                            fontFamily: TYPOGRAPHY.fonts.primary,
+                            fontSize: 12,
+                            fontWeight: isSelected ? TYPOGRAPHY.weights.semibold : TYPOGRAPHY.weights.medium,
+                            color: isSelected
+                              ? (isDark ? colors.brand[300] : colors.brand.primary)
+                              : colors.text,
+                          }}
+                        >
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  };
+
                   return (
-                    <Pressable
-                      key={option.token}
-                      onPress={() => {
-                        handleToggleEndorsementOnlyRoleDraft(option.token);
-                      }}
-                      disabled={isSavingEndorsementRoles}
-                      style={({ pressed }) => [
-                        {
-                          flexDirection: 'row',
-                          alignItems: 'center',
-                          gap: 8,
-                          paddingHorizontal: 12,
-                          paddingVertical: 8,
-                          borderRadius: RADIUS.button,
-                          borderWidth: 1,
-                          borderColor: isSelected
-                            ? (isDark ? colors.brand[500] : colors.brand.primary)
-                            : colors.border,
-                          backgroundColor: isSelected
-                            ? (isDark ? 'rgba(79, 70, 229, 0.18)' : '#EEF2FF')
-                            : (isDark ? colors.neutral[800] : colors.neutral[50]),
-                          opacity: isSavingEndorsementRoles ? 0.6 : pressed ? 0.85 : 1,
-                        },
-                        Platform.select({ web: { cursor: 'pointer' } }),
-                      ]}
-                    >
-                      <View
-                        style={{
-                          width: 16,
-                          height: 16,
-                          borderRadius: 4,
-                          borderWidth: 1.5,
-                          borderColor: isSelected
-                            ? (isDark ? colors.brand[400] : colors.brand.primary)
-                            : colors.border,
-                          backgroundColor: isSelected
-                            ? (isDark ? colors.brand[500] : colors.brand.primary)
-                            : 'transparent',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                        }}
-                      >
-                        {isSelected && <Lucide name="check" size={10} color={COLORS.neutral.white} />}
-                      </View>
-                      <Text
-                        style={{
-                          fontFamily: TYPOGRAPHY.fonts.primary,
-                          fontSize: 12,
-                          fontWeight: isSelected ? TYPOGRAPHY.weights.semibold : TYPOGRAPHY.weights.medium,
-                          color: isSelected
-                            ? (isDark ? colors.brand[300] : colors.brand.primary)
-                            : colors.text,
-                        }}
-                      >
-                        {option.label}
-                      </Text>
-                    </Pressable>
+                    <View style={{ gap: SPACING[10] }}>
+                      {standardOptions.length > 0 && (
+                        <View style={{ gap: 6 }}>
+                          {tenantOptions.length > 0 && (
+                            <Text
+                              style={{
+                                fontFamily: TYPOGRAPHY.fonts.primary,
+                                fontSize: 11,
+                                fontWeight: TYPOGRAPHY.weights.semibold,
+                                color: colors.textMuted,
+                              }}
+                            >
+                              Standard Roles
+                            </Text>
+                          )}
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING[8] }}>
+                            {standardOptions.map(renderRoleChip)}
+                          </View>
+                        </View>
+                      )}
+                      {tenantOptions.length > 0 && (
+                        <View style={{ gap: 6 }}>
+                          <Text
+                            style={{
+                              fontFamily: TYPOGRAPHY.fonts.primary,
+                              fontSize: 11,
+                              fontWeight: TYPOGRAPHY.weights.semibold,
+                              color: colors.textMuted,
+                            }}
+                          >
+                            Tenant Roles
+                          </Text>
+                          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: SPACING[8] }}>
+                            {tenantOptions.map(renderRoleChip)}
+                          </View>
+                        </View>
+                      )}
+                    </View>
                   );
-                })}
-              </View>
+                })()
+              )}
             </View>
           </CollapsibleConfigSection>
 
@@ -1430,8 +1904,6 @@ export function RegionalConfigTab({
           <CollapsibleConfigSection
             title="Access & Privacy Controls"
             icon="shield"
-            summaryText={`Admin Access: ${isSystemAdminDataVisible ? 'Allowed' : 'Restricted'}`}
-            summaryTone={isSystemAdminDataVisible ? 'primary' : 'warning'}
             isExpanded={expandedSections.access}
             onToggle={() => toggleSection('access')}
           >
@@ -1759,8 +2231,6 @@ export function RegionalConfigTab({
           <CollapsibleConfigSection
             title="Email & Notifications"
             icon="mail"
-            summaryText={isEmailNotificationActive ? 'Active' : 'Inactive'}
-            summaryTone={isEmailNotificationActive ? 'success' : 'warning'}
             isExpanded={expandedSections.notifications}
             onToggle={() => toggleSection('notifications')}
           >
@@ -1861,14 +2331,13 @@ export function RegionalConfigTab({
             <CollapsibleConfigSection
               title="Report Signatories"
               icon="pen-tool"
-              summaryText={configuredSignatoriesSummary.label}
-              summaryTone={configuredSignatoriesSummary.configured > 0 ? 'primary' : 'neutral'}
               isExpanded={expandedSections.signatories}
               onToggle={() => toggleSection('signatories')}
             >
               <ReportSignatoriesCard
                 tenantId={tenantId}
                 signatories={reportSignatories}
+                soaApprovalSignatoryMode={soaApprovalSignatoryMode}
                 onSave={onSaveReportSignatories}
               />
             </CollapsibleConfigSection>

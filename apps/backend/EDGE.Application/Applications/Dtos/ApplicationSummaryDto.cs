@@ -80,7 +80,12 @@ public class ApplicationSummaryDto
     public Guid? ActiveRenewalApplicationId { get; set; }
     public string? ActiveRenewalReferenceNumber { get; set; }
 
-    // Issued document details
+    // Issued document details & post-payment issuance approval summary
+    public string? IssuanceApprovalStage { get; set; }
+    public Guid? IssuanceEndorsedToUserId { get; set; }
+    public string? IssuanceEndorsedToName { get; set; }
+    public string? IssuanceEndorsedToRole { get; set; }
+    public OfficerHandoffRemarkDto? LatestOfficerHandoff { get; set; }
     public List<IssuedDocumentDetailSummaryDto> IssuedDocumentDetails { get; set; } = new();
 }
 
@@ -148,5 +153,22 @@ public class IssuedDocumentDetailSummaryDto
     public string? OfficialReceiptNumber { get; set; }
     public string? QrVerificationCode { get; set; }
     public string? DocumentFileUrl { get; set; }
+    public Guid? ServiceNoteId { get; set; }
+    public string? ServiceNotes { get; set; }
+    public bool IsServiceNotesLocked { get; set; }
     public string? Remarks { get; set; }
+    public string ApprovalStage { get; set; } = "Released";
+    public Guid? PreparedByUserId { get; set; }
+    public string? PreparedByStaffName { get; set; }
+    public DateTime? PreparedAt { get; set; }
+    public Guid? EndorsedToUserId { get; set; }
+    public string? EndorsedToName { get; set; }
+    public string? EndorsedToRole { get; set; }
+    public Guid? ChiefApprovedByUserId { get; set; }
+    public string? ChiefApprovedByName { get; set; }
+    public DateTime? ChiefApprovedAt { get; set; }
+    public Guid? RdApprovedByUserId { get; set; }
+    public string? RdApprovedByName { get; set; }
+    public DateTime? RdApprovedAt { get; set; }
+    public string? IssuanceReturnRemarks { get; set; }
 }

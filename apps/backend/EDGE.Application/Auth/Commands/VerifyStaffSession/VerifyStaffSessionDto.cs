@@ -18,5 +18,6 @@ public record VerifyStaffSessionDto(
     string? FirstName = null,
     string? MiddleName = null,
     string? LastName = null,
-    string? Suffix = null
+    string? Suffix = null,
+    List<string>? AssignedRoleKeys = null
 );

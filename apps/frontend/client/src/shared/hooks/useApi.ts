@@ -21,8 +21,11 @@ export function useApi() {
     return response.data;
   }, [getHeaders]);
 
-  const post = useCallback(async <T, D = unknown>(url: string, data: D): Promise<T> => {
+  const post = useCallback(async <T, D = unknown>(url: string, data: D, options?: { silent?: boolean }): Promise<T> => {
     const headers = await getHeaders();
+    if (options?.silent) {
+      headers["X-EDGE-Silent"] = "true";
+    }
     const response = await apiClient.post<T>(url, data, { headers });
     return response.data;
   }, [getHeaders]);

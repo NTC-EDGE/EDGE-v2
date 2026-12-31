@@ -53,8 +53,14 @@ public static class ApplicationStatusHelper
         bool hasOp = false,
         string? remarks = null,
         bool hasAccountantHistory = false,
-        bool hasCashierHistory = false)
+        bool hasCashierHistory = false,
+        bool isArchived = false)
     {
+        if (isArchived || status == ApplicationStatus.Returned)
+        {
+            return "archived";
+        }
+
         if (status == ApplicationStatus.ForIssuance)
         {
             return "issuance";
@@ -62,11 +68,11 @@ public static class ApplicationStatusHelper
 
         if (TryParseMultiStageRole(role, out var canEval, out var canAcc, out var canCash))
         {
-            if (canEval && (status == ApplicationStatus.Submitted || status == ApplicationStatus.Evaluating || status == ApplicationStatus.Returned))
+            if (canEval && (status == ApplicationStatus.Submitted || status == ApplicationStatus.Evaluating || status == ApplicationStatus.ReturnedForEvaluation))
             {
                 return "pending";
             }
-            if (canAcc && status == ApplicationStatus.ForAccountant)
+            if (canAcc && (status == ApplicationStatus.ForAccountant || status == ApplicationStatus.ReturnedForOp))
             {
                 return "pending";
             }
@@ -78,9 +84,9 @@ public static class ApplicationStatusHelper
             if (status == ApplicationStatus.Approved ||
                 status == ApplicationStatus.Completed ||
                 status == ApplicationStatus.ForIssuance ||
-                (canEval && (status == ApplicationStatus.ForAccountant || status == ApplicationStatus.PendingPayment)) ||
-                (canAcc && (hasSoa || hasAccountantHistory || status == ApplicationStatus.PendingPayment || status == ApplicationStatus.Returned)) ||
-                (canCash && (hasOp || hasCashierHistory || status == ApplicationStatus.Returned)))
+                (canEval && (status == ApplicationStatus.ForAccountant || status == ApplicationStatus.ReturnedForOp || status == ApplicationStatus.PendingPayment)) ||
+                (canAcc && (hasSoa || hasAccountantHistory || status == ApplicationStatus.PendingPayment || status == ApplicationStatus.ReturnedForEvaluation)) ||
+                (canCash && (hasOp || hasCashierHistory)))
             {
                 return "history";
             }
@@ -90,7 +96,7 @@ public static class ApplicationStatusHelper
 
         if (IsAccountantRole(role))
         {
-            if (status == ApplicationStatus.ForAccountant) return "pending";
+            if (status == ApplicationStatus.ForAccountant || status == ApplicationStatus.ReturnedForOp) return "pending";
             bool hasPassedAccountant = hasSoa ||
                                        hasAccountantHistory ||
                                        (remarks != null && remarks.Contains("Accountant", StringComparison.OrdinalIgnoreCase)) ||
@@ -98,7 +104,7 @@ public static class ApplicationStatusHelper
                                        status == ApplicationStatus.ForIssuance ||
                                        status == ApplicationStatus.Approved ||
                                        status == ApplicationStatus.Completed ||
-                                       status == ApplicationStatus.Returned;
+                                       status == ApplicationStatus.ReturnedForEvaluation;
             if (hasPassedAccountant) return "history";
             return "activity";
         }
@@ -111,21 +117,25 @@ public static class ApplicationStatusHelper
                                     (remarks != null && remarks.Contains("Cashier", StringComparison.OrdinalIgnoreCase)) ||
                                     status == ApplicationStatus.ForIssuance ||
                                     status == ApplicationStatus.Completed ||
-                                    status == ApplicationStatus.Approved ||
-                                    status == ApplicationStatus.Returned;
+                                    status == ApplicationStatus.Approved;
             if (hasPassedCashier) return "history";
             return "activity";
         }
 
         if (IsEvaluatorOrSupervisorRole(role))
         {
-            if (status == ApplicationStatus.Submitted || status == ApplicationStatus.Evaluating || status == ApplicationStatus.Returned) return "pending";
-            if (status == ApplicationStatus.ForAccountant || status == ApplicationStatus.PendingPayment || status == ApplicationStatus.Approved || status == ApplicationStatus.Completed) return "history";
+            if (status == ApplicationStatus.Submitted || status == ApplicationStatus.Evaluating || status == ApplicationStatus.ReturnedForEvaluation) return "pending";
+            if (status == ApplicationStatus.ForAccountant || status == ApplicationStatus.ReturnedForOp || status == ApplicationStatus.PendingPayment || status == ApplicationStatus.Approved || status == ApplicationStatus.Completed) return "history";
             return "activity";
         }
 
         // Default / Admin
-        if (status == ApplicationStatus.Submitted || status == ApplicationStatus.Evaluating || status == ApplicationStatus.Returned || status == ApplicationStatus.ForAccountant || status == ApplicationStatus.PendingPayment)
+        if (status == ApplicationStatus.Submitted ||
+            status == ApplicationStatus.Evaluating ||
+            status == ApplicationStatus.ReturnedForEvaluation ||
+            status == ApplicationStatus.ForAccountant ||
+            status == ApplicationStatus.ReturnedForOp ||
+            status == ApplicationStatus.PendingPayment)
         {
             return "pending";
         }

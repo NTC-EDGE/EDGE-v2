@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from "react";
 import { Platform } from "react-native";
 import { useUser } from "@clerk/expo";
 import { useApi } from "../../../shared/hooks/useApi";
+import { clearAllLocalAutoSavedDrafts } from "../../Services/shared/helpers/localDraftAutoSave";
 
 export interface UserAddressSettings {
   street: string;
@@ -498,6 +499,7 @@ export function useClientSettings() {
       }
       keysToRemove.forEach((k) => window.localStorage.removeItem(k));
     }
+    void clearAllLocalAutoSavedDrafts();
     setSaveSuccess("Local application drafts and form cache cleared.");
     setTimeout(() => setSaveSuccess(null), 4000);
   }, []);

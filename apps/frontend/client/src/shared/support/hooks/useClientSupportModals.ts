@@ -351,34 +351,16 @@ export function useClientSupportModals() {
     }
   }, [isSignedIn, clerkUser, senderName, senderEmail]);
 
-  // Auto-preselect last-used NTC Regional Office from actual DB results
+  // Clear stale selection if the selected office is no longer in the directory;
+  // do not auto-pick a default office so the user explicitly chooses their Regional Office.
   useEffect(() => {
     if (regionalOffices.length === 0) return;
 
-    const currentMatches = regionalOffices.some(
-      (o) => o.id === selectedTenantId,
-    );
-    if (currentMatches) return;
-
-    const storedId = readStoredTenantId();
-    if (storedId) {
-      const storedMatch = regionalOffices.find((o) => o.id === storedId);
-      if (storedMatch) {
-        setSelectedTenantId(storedMatch.id);
-        return;
-      }
-    }
-
-    const ncrOffice =
-      regionalOffices.find(
-        (o) =>
-          o.code.toUpperCase().includes("NCR") ||
-          o.regionCode.toUpperCase().includes("NCR") ||
-          o.name.toUpperCase().includes("NCR"),
-      ) ?? regionalOffices[0];
-
-    if (ncrOffice) {
-      setSelectedTenantId(ncrOffice.id);
+    if (
+      selectedTenantId.length > 0 &&
+      !regionalOffices.some((o) => o.id === selectedTenantId)
+    ) {
+      setSelectedTenantId("");
     }
   }, [regionalOffices, selectedTenantId]);
 
@@ -389,11 +371,8 @@ export function useClientSupportModals() {
   }, []);
 
   const selectedOffice: PublicRegionalOfficeDto | null = useMemo(() => {
-    return (
-      regionalOffices.find((o) => o.id === selectedTenantId) ??
-      regionalOffices[0] ??
-      null
-    );
+    if (selectedTenantId.length === 0) return null;
+    return regionalOffices.find((o) => o.id === selectedTenantId) ?? null;
   }, [regionalOffices, selectedTenantId]);
 
   const openFeedbackModal = useCallback(

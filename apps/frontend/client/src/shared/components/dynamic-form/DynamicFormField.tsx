@@ -9,6 +9,7 @@ import { ValidatedInput } from "../ValidatedInput";
 import { Select } from "../Select";
 import { DatePickerInput } from "../DatePickerInput";
 import { FormRepeaterTable, FormRepeaterColumn } from "../FormRepeaterTable";
+import { FormSpreadsheetGrid } from "../FormSpreadsheetGrid";
 import { ApplicantNameField, StructuredNameData } from "../ApplicantNameField";
 import { DeclarationCheckbox } from "../DeclarationCheckbox";
 import { CheckboxGroup } from "../CheckboxGroup";
@@ -140,6 +141,7 @@ function parseRepeaterRules(
   addButtonLabel?: string;
   minRows?: number;
   maxRows?: number;
+  allowCsvImport?: boolean;
   helpText?: string;
 } {
   const result: {
@@ -147,6 +149,7 @@ function parseRepeaterRules(
     addButtonLabel?: string;
     minRows?: number;
     maxRows?: number;
+    allowCsvImport?: boolean;
     helpText?: string;
   } = {};
 
@@ -174,6 +177,7 @@ function parseRepeaterRules(
     }
     if (typeof parsed.minRows === "number") result.minRows = parsed.minRows;
     if (typeof parsed.maxRows === "number") result.maxRows = parsed.maxRows;
+    if (typeof parsed.allowCsvImport === "boolean") result.allowCsvImport = parsed.allowCsvImport;
 
     const rawCols = Array.isArray(parsed.repeaterColumns)
       ? parsed.repeaterColumns
@@ -222,6 +226,7 @@ export interface DynamicFormFieldProps {
   helpText?: string;
   maxLength?: number;
   isNameField: boolean;
+  isSpreadsheetField?: boolean;
   isRepeaterField: boolean;
   isBsdField: boolean;
   isVasRegField: boolean;
@@ -277,6 +282,7 @@ export const DynamicFormField: React.FC<DynamicFormFieldProps> = ({
   helpText,
   maxLength,
   isNameField,
+  isSpreadsheetField = false,
   isRepeaterField,
   isBsdField,
   isVasRegField,
@@ -317,7 +323,10 @@ export const DynamicFormField: React.FC<DynamicFormFieldProps> = ({
   onStructuredNameChange,
   onDropdownChange,
 }) => {
-  const repeaterRules = isRepeaterField ? parseRepeaterRules(field.validationRules, field.repeaterColumns) : undefined;
+  const repeaterRules =
+    isRepeaterField || isSpreadsheetField
+      ? parseRepeaterRules(field.validationRules, field.repeaterColumns)
+      : undefined;
 
   return (
     <FormCol key={targetId} span={span} compact={field.isCompact}>
@@ -338,6 +347,30 @@ export const DynamicFormField: React.FC<DynamicFormFieldProps> = ({
           onStructuredChange={onStructuredNameChange}
           error={err}
         />
+      ) : isSpreadsheetField ? (
+        <View style={{ width: "100%" }}>
+          <FormSpreadsheetGrid
+            label={displayLabel}
+            isRequired={isRequired}
+            value={val}
+            columns={(repeaterRules?.columns || customRepeaterColumns || []).map((c) => ({
+              key: c.key,
+              label: c.label,
+              type: c.type,
+              required: c.required,
+              placeholder: c.placeholder,
+              options: c.options,
+            }))}
+            instruction={repeaterRules?.helpText || helpText || field.placeholder || ""}
+            minRows={repeaterRules?.minRows}
+            maxRows={repeaterRules?.maxRows && repeaterRules.maxRows >= 100 ? repeaterRules.maxRows : 10000}
+            allowCsvImport={repeaterRules?.allowCsvImport !== false}
+            disabled={disabled}
+            disabledNotice={disabledNotice}
+            onChange={(serialized) => onChange(targetId, displayLabel, serialized)}
+            error={err}
+          />
+        </View>
       ) : isRepeaterField ? (
         <View style={{ width: "100%" }}>
           <FormRepeaterTable

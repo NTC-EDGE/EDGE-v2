@@ -88,6 +88,8 @@ interface StagedAuditTrailEntry {
   remarks?: string;
   fromStatus?: string;
   status?: string;
+  isInternalOnly?: boolean;
+  targetStage?: string;
   isoDate: string;
 }
 
@@ -134,6 +136,8 @@ export function buildAuditTrailList(
         remarks: h.remarks || undefined,
         fromStatus: h.fromStatus || undefined,
         status: h.toStatus || undefined,
+        isInternalOnly: h.isInternalOnly === true,
+        targetStage: typeof h.targetStage === 'string' && h.targetStage.trim().length > 0 ? h.targetStage.trim() : undefined,
         isoDate: h.timestamp || '',
       });
     }
@@ -195,6 +199,8 @@ export function buildAuditTrailList(
     remarks: e.remarks,
     fromStatus: e.fromStatus,
     status: e.status,
+    isInternalOnly: e.isInternalOnly,
+    targetStage: e.targetStage,
     timestamp: formatAuditTimestamp(e.isoDate),
   }));
 }

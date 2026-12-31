@@ -22,6 +22,9 @@ public class AdminCreateUserResultDto
     public Guid? FieldOfficeId { get; set; }
     public bool IsSuperAdmin { get; set; }
     public bool InvitationSent { get; set; }
+    public bool WelcomeEmailSent { get; set; }
+    public string? EmailDeliveryMessage { get; set; }
+    public string? TemporaryPassword { get; set; }
     public string? ResolvedRedirectUrl { get; set; }
     public DateTime CreatedAt { get; set; }
 }

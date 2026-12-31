@@ -211,29 +211,78 @@ public class UploadApplicantRequirementCommandHandler
         // 8. Auto-generate storage URL — never accepted from client
         var url = $"/api/v2/tenants/{app.TenantId}/storage/files/{request.StoredFileId}";
 
-        // 9. Check if an existing submission record exists for this requirement and applicant
+        // 9. Resolve existing submission records for this requirement and applicant
+        const int maxAttachmentsPerRequirement = 15;
         var applicantRequirements = await _applicationRepository.GetApplicantRequirementsAsync(
             request.ApplicationId, resolvedApplicantId, cancellationToken);
 
-        var existingRequirement = applicantRequirements.FirstOrDefault(ar =>
-            (request.ServiceVariantRequirementId.HasValue && ar.ServiceVariantRequirementId == request.ServiceVariantRequirementId.Value) ||
-             ar.RequirementId == resolvedRequirementId);
+        var matchingRequirements = applicantRequirements
+            .Where(ar =>
+                !ar.IsDeleted &&
+                ((request.ServiceVariantRequirementId.HasValue && ar.ServiceVariantRequirementId == request.ServiceVariantRequirementId.Value) ||
+                 ar.RequirementId == resolvedRequirementId))
+            .OrderBy(ar => ar.CreatedAt)
+            .ToList();
+
+        // Idempotent check in append mode: if exact same file is already linked to this requirement, return its ID
+        if (!request.ReplaceSubmittedRequirementId.HasValue && !request.ReplaceExisting)
+        {
+            var duplicateExisting = matchingRequirements.FirstOrDefault(ar =>
+                ar.StoredFileId.HasValue && ar.StoredFileId.Value == request.StoredFileId);
+            if (duplicateExisting != null)
+            {
+                return ApiResponse<Guid>.Success(
+                    duplicateExisting.Id,
+                    "Applicant requirement document is already attached.");
+            }
+
+            if (matchingRequirements.Count >= maxAttachmentsPerRequirement)
+            {
+                return ApiResponse<Guid>.Fail(
+                    $"Maximum of {maxAttachmentsPerRequirement} attachments per requirement reached. Remove an existing page before adding another.");
+            }
+        }
 
         Guid requirementEntityId;
 
         await _unitOfWork.BeginTransactionAsync(cancellationToken);
         try
         {
-            if (existingRequirement != null)
+            if (request.ReplaceSubmittedRequirementId.HasValue && request.ReplaceSubmittedRequirementId.Value != Guid.Empty)
             {
-                existingRequirement.ApplicantId = resolvedApplicantId;
-                existingRequirement.StoredFileId = request.StoredFileId;
-                existingRequirement.StoredFile = null;
-                existingRequirement.ServiceVariantRequirementId = request.ServiceVariantRequirementId ?? existingRequirement.ServiceVariantRequirementId;
-                existingRequirement.RequirementId = resolvedRequirementId;
-                existingRequirement.Url = url;
-                existingRequirement.IsApproved = false;
-                requirementEntityId = existingRequirement.Id;
+                var targetRow = applicantRequirements.FirstOrDefault(ar =>
+                    !ar.IsDeleted && ar.Id == request.ReplaceSubmittedRequirementId.Value);
+                if (targetRow == null)
+                {
+                    await _unitOfWork.RollbackTransactionAsync(cancellationToken);
+                    return ApiResponse<Guid>.Fail("The specified requirement attachment was not found.");
+                }
+
+                targetRow.ApplicantId = resolvedApplicantId;
+                targetRow.StoredFileId = request.StoredFileId;
+                targetRow.StoredFile = null;
+                targetRow.ServiceVariantRequirementId = request.ServiceVariantRequirementId ?? targetRow.ServiceVariantRequirementId;
+                targetRow.RequirementId = resolvedRequirementId;
+                targetRow.Url = url;
+                targetRow.IsApproved = false;
+                requirementEntityId = targetRow.Id;
+            }
+            else if (request.ReplaceExisting && matchingRequirements.Count > 0)
+            {
+                var primary = matchingRequirements[0];
+                primary.ApplicantId = resolvedApplicantId;
+                primary.StoredFileId = request.StoredFileId;
+                primary.StoredFile = null;
+                primary.ServiceVariantRequirementId = request.ServiceVariantRequirementId ?? primary.ServiceVariantRequirementId;
+                primary.RequirementId = resolvedRequirementId;
+                primary.Url = url;
+                primary.IsApproved = false;
+                requirementEntityId = primary.Id;
+
+                for (var i = 1; i < matchingRequirements.Count; i++)
+                {
+                    await _applicationRepository.DeleteApplicationRequirementAsync(matchingRequirements[i], cancellationToken);
+                }
             }
             else
             {

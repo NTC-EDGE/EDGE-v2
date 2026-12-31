@@ -119,7 +119,7 @@ export function DatePickerField<T extends FieldValues>({
                     outline: "none",
                     fontFamily: TYPOGRAPHY.fonts.primary,
                     fontSize: "14px",
-                    color: colors.text,
+                    color: stringValue ? colors.text : colors.placeholder,
                     cursor: "pointer",
                     colorScheme: isDark ? "dark" : "light",
                   }}
@@ -142,7 +142,7 @@ export function DatePickerField<T extends FieldValues>({
                 <Text
                   style={[
                     styles.textValue,
-                    { color: stringValue ? colors.text : colors.neutral[400] },
+                    { color: stringValue ? colors.text : colors.placeholder },
                   ]}
                 >
                   {stringValue || placeholder}

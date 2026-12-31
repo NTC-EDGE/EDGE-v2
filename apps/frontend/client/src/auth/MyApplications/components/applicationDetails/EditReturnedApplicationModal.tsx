@@ -20,6 +20,10 @@ import {
   initialGeneralApplicant,
 } from "../../../Services/shared/GeneralServiceWizard";
 import { NTCService } from "../../../Services/data/servicesData";
+import {
+  UploadedFileItem,
+  normalizeUploadSlot,
+} from "../../../../shared/utils/uploadSlotHelpers";
 
 interface EditReturnedApplicationModalProps {
   visible: boolean;
@@ -88,14 +92,8 @@ function buildExistingUploadsMap(
   app: Application,
   applicantObj: BulkApplicant | undefined,
   totalApplicants: number
-): Record<
-  string,
-  { name: string; uri: string; type?: string; storedFileId?: string }
-> {
-  const uploadsMap: Record<
-    string,
-    { name: string; uri: string; type?: string; storedFileId?: string }
-  > = {};
+): Record<string, UploadedFileItem | UploadedFileItem[]> {
+  const uploadsMap: Record<string, UploadedFileItem | UploadedFileItem[]> = {};
 
   const topReqs: RawRequirement[] =
     app.requirements ||
@@ -133,17 +131,76 @@ function buildExistingUploadsMap(
     const alreadyExists = combinedReqs.some(
       (existing) =>
         (r.id && existing.id === r.id) ||
-        (r.storedFileId && existing.storedFileId === r.storedFileId) ||
-        (r.requirementId && existing.requirementId === r.requirementId) ||
-        (r.serviceVariantRequirementId &&
-          existing.serviceVariantRequirementId === r.serviceVariantRequirementId)
+        (r.storedFileId && existing.storedFileId === r.storedFileId)
     );
     if (!alreadyExists) {
       combinedReqs.push(r);
     }
   }
 
+  const pushToSlot = (slotKey: string, descriptor: UploadedFileItem) => {
+    const existing = normalizeUploadSlot(uploadsMap[slotKey]);
+    const isDup = existing.some(
+      (e) =>
+        (descriptor.submittedRequirementId && e.submittedRequirementId === descriptor.submittedRequirementId) ||
+        (descriptor.storedFileId && e.storedFileId === descriptor.storedFileId)
+    );
+    if (isDup) return;
+    const next = [...existing, descriptor];
+    uploadsMap[slotKey] = next.length === 1 ? next[0] : next;
+  };
+
   combinedReqs.forEach((r, rIdx) => {
+    const reqName = (r.requirementName || r.name || "").replace(/\*$/, "").trim();
+    const reqId = (r.requirementId || "").trim();
+    const svrId = (r.serviceVariantRequirementId || "").trim();
+    const slotKey = reqId
+      ? `req-${reqId}`
+      : svrId
+      ? `req-${svrId}`
+      : reqName
+      ? reqName
+      : `req-${rIdx}`;
+
+    if (Array.isArray(r.attachments) && r.attachments.length > 0) {
+      r.attachments.forEach((att, attIdx) => {
+        const storedFileId =
+          typeof att.storedFileId === "string" &&
+          att.storedFileId.trim() !== "" &&
+          att.storedFileId.trim().toLowerCase() !== "none" &&
+          att.storedFileId.trim().toLowerCase() !== "null"
+            ? att.storedFileId.trim()
+            : undefined;
+        const rawUrl =
+          typeof att.url === "string" &&
+          att.url.trim() !== "" &&
+          att.url.trim().toLowerCase() !== "none" &&
+          att.url.trim().toLowerCase() !== "null"
+            ? att.url.trim()
+            : "";
+        if (!storedFileId && !rawUrl) return;
+
+        const fileName =
+          (att.fileName && att.fileName.trim() !== "" ? att.fileName.trim() : "") ||
+          reqName ||
+          `Attachment_${rIdx + 1}_${attIdx + 1}.pdf`;
+        const resolvedUri =
+          rawUrl ||
+          (storedFileId && app.tenantId
+            ? `/api/v2/tenants/${app.tenantId}/storage/files/${storedFileId}`
+            : "");
+
+        pushToSlot(slotKey, {
+          name: fileName,
+          uri: resolvedUri,
+          type: att.contentType || undefined,
+          storedFileId,
+          submittedRequirementId: att.submittedRequirementId || undefined,
+        });
+      });
+      return;
+    }
+
     const storedFileId =
       typeof r.storedFileId === "string" &&
       r.storedFileId.trim() !== "" &&
@@ -161,7 +218,6 @@ function buildExistingUploadsMap(
 
     if (!storedFileId && !rawUrl) return;
 
-    const reqName = (r.requirementName || r.name || "").replace(/\*$/, "").trim();
     const fileName =
       (r.fileName && r.fileName.trim() !== "" ? r.fileName.trim() : "") ||
       reqName ||
@@ -172,26 +228,13 @@ function buildExistingUploadsMap(
         ? `/api/v2/tenants/${app.tenantId}/storage/files/${storedFileId}`
         : "");
 
-    const descriptor = {
+    pushToSlot(slotKey, {
       name: fileName,
       uri: resolvedUri,
       type: r.contentType || undefined,
       storedFileId,
-    };
-
-    const reqId = (r.requirementId || "").trim();
-    const svrId = (r.serviceVariantRequirementId || "").trim();
-
-    // Store exactly ONE canonical key per requirement so Object.entries(uploads) has 1 entry per attachment
-    if (reqId) {
-      uploadsMap[`req-${reqId}`] = descriptor;
-    } else if (svrId) {
-      uploadsMap[`req-${svrId}`] = descriptor;
-    } else if (reqName) {
-      uploadsMap[reqName] = descriptor;
-    } else {
-      uploadsMap[`req-${rIdx}`] = descriptor;
-    }
+      submittedRequirementId: r.submittedRequirementId || r.id || undefined,
+    });
   });
 
   return uploadsMap;
@@ -541,64 +584,70 @@ export function EditReturnedApplicationModal({
         const entries = Object.entries(ap.uploads);
         for (const [uKey, uVal] of entries) {
           if (isCancelled) return;
-          if (!uVal || typeof uVal !== "object") continue;
-          const rawUri = (uVal.uri || "").trim();
-          const storedId =
-            "storedFileId" in uVal && typeof uVal.storedFileId === "string"
-              ? uVal.storedFileId.trim()
-              : "";
-          const downloadUrl =
-            rawUri.startsWith("/api/") || rawUri.includes("/storage/files/")
-              ? rawUri
-              : storedId
-              ? storageService.getFileDownloadUrl(storedId, app.tenantId || undefined)
-              : "";
-          if (!downloadUrl) continue;
-
-          try {
-            const [blobData, blobErr] = await storageService.downloadFileByUrl(downloadUrl);
+          const slotItems = normalizeUploadSlot(uVal);
+          for (const slotItem of slotItems) {
             if (isCancelled) return;
-            if (blobErr === null && blobData instanceof Blob && blobData.size > 0) {
-              let mime = blobData.type || uVal.type || "";
-              const fName = uVal.name || "Document";
-              if (!mime || mime === "application/octet-stream") {
-                const lowerN = fName.toLowerCase();
-                if (lowerN.endsWith(".pdf")) mime = "application/pdf";
-                else if (lowerN.endsWith(".png")) mime = "image/png";
-                else if (lowerN.endsWith(".jpg") || lowerN.endsWith(".jpeg")) mime = "image/jpeg";
-                else if (lowerN.endsWith(".webp")) mime = "image/webp";
-              }
-              const typedBlob = mime ? new Blob([blobData], { type: mime }) : blobData;
-              if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
-                const blobUrl = URL.createObjectURL(typedBlob);
-                setApplicants((prev) =>
-                  prev.map((item, idx) => {
-                    if (idx !== aIdx) return item;
-                    const currentEntry = item.uploads?.[uKey];
-                    if (!currentEntry || typeof currentEntry !== "object") return item;
-                    const currentStoredId =
-                      "storedFileId" in currentEntry && typeof currentEntry.storedFileId === "string"
-                        ? currentEntry.storedFileId.trim()
-                        : "";
-                    // Only update if user hasn't replaced this slot with a new local file
-                    if (currentStoredId !== storedId) return item;
-                    return {
-                      ...item,
-                      uploads: {
-                        ...item.uploads,
-                        [uKey]: {
-                          ...currentEntry,
+            const rawUri = (slotItem.uri || "").trim();
+            const storedId =
+              typeof slotItem.storedFileId === "string"
+                ? slotItem.storedFileId.trim()
+                : "";
+            const downloadUrl =
+              rawUri.startsWith("/api/") || rawUri.includes("/storage/files/")
+                ? rawUri
+                : storedId
+                ? storageService.getFileDownloadUrl(storedId, app.tenantId || undefined)
+                : "";
+            if (!downloadUrl) continue;
+
+            try {
+              const [blobData, blobErr] = await storageService.downloadFileByUrl(downloadUrl);
+              if (isCancelled) return;
+              if (blobErr === null && blobData instanceof Blob && blobData.size > 0) {
+                let mime = blobData.type || slotItem.type || "";
+                const fName = slotItem.name || "Document";
+                if (!mime || mime === "application/octet-stream") {
+                  const lowerN = fName.toLowerCase();
+                  if (lowerN.endsWith(".pdf")) mime = "application/pdf";
+                  else if (lowerN.endsWith(".png")) mime = "image/png";
+                  else if (lowerN.endsWith(".jpg") || lowerN.endsWith(".jpeg")) mime = "image/jpeg";
+                  else if (lowerN.endsWith(".webp")) mime = "image/webp";
+                }
+                const typedBlob = mime ? new Blob([blobData], { type: mime }) : blobData;
+                if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
+                  const blobUrl = URL.createObjectURL(typedBlob);
+                  setApplicants((prev) =>
+                    prev.map((item, idx) => {
+                      if (idx !== aIdx) return item;
+                      const currentItems = normalizeUploadSlot(item.uploads?.[uKey]);
+                      if (currentItems.length === 0) return item;
+                      let changed = false;
+                      const updatedItems = currentItems.map((entry) => {
+                        const entryStoredId =
+                          typeof entry.storedFileId === "string" ? entry.storedFileId.trim() : "";
+                        if (entryStoredId !== storedId) return entry;
+                        changed = true;
+                        return {
+                          ...entry,
                           uri: blobUrl,
-                          type: mime || currentEntry.type,
+                          type: mime || entry.type,
+                        };
+                      });
+                      if (!changed) return item;
+                      return {
+                        ...item,
+                        uploads: {
+                          ...item.uploads,
+                          [uKey]: updatedItems.length === 1 ? updatedItems[0] : updatedItems,
                         },
-                      },
-                    };
-                  })
-                );
+                      };
+                    })
+                  );
+                }
               }
+            } catch {
+              // keep original descriptor
             }
-          } catch {
-            // keep original descriptor
           }
         }
       }

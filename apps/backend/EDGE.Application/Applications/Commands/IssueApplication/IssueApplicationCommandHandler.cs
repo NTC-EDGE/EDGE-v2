@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using Microsoft.Extensions.Logging;
+using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Domain.Authorization;
@@ -22,6 +23,7 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
     private readonly ILogger<IssueApplicationCommandHandler> _logger;
     private readonly IApplicationEmailNotificationService? _emailNotificationService;
     private readonly ISystemConfigRepository? _systemConfigRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
 
     public IssueApplicationCommandHandler(
         IApplicationFullRepository repository,
@@ -31,7 +33,8 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
         IUserAuthorizationService userAuthService,
         ILogger<IssueApplicationCommandHandler> logger,
         IApplicationEmailNotificationService? emailNotificationService = null,
-        ISystemConfigRepository? systemConfigRepository = null)
+        ISystemConfigRepository? systemConfigRepository = null,
+        IRegionalConfigurationService? regionalConfigurationService = null)
     {
         _repository = repository;
         _unitOfWork = unitOfWork;
@@ -41,6 +44,7 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
         _logger = logger;
         _emailNotificationService = emailNotificationService;
         _systemConfigRepository = systemConfigRepository;
+        _regionalConfigurationService = regionalConfigurationService;
     }
 
     public async Task<ApiResponse<IssuedDocumentDto>> Handle(IssueApplicationCommand request, CancellationToken cancellationToken)
@@ -126,7 +130,60 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
         }
         var orNumber = paidOp?.OfficialReceiptNumber;
 
-        // 7. Construct IssuedDocumentDetail (for all applicants in bulk application, or single applicant)
+        var existingIssuedDocs = (app.IssuedDocumentDetails ?? Enumerable.Empty<IssuedDocumentDetail>())
+            .Where(d => !d.IsDeleted)
+            .ToList();
+
+        // 6. Enforce per-region Post-Payment Issuance Approval Chain when enabled
+        bool stampRdApprovalOnDirectRelease = false;
+        if (_regionalConfigurationService != null && app.TenantId != Guid.Empty)
+        {
+            var regionalConfig = await _regionalConfigurationService.GetConfigurationAsync(app.TenantId, cancellationToken);
+            if (regionalConfig.RequireIssuanceApprovalChain)
+            {
+                var primaryDraft = existingIssuedDocs.FirstOrDefault();
+                if (primaryDraft == null)
+                {
+                    return ApiResponse<IssuedDocumentDto>.Fail(
+                        "Cannot finalize release yet. Save the issuance draft and obtain Chief of EOD and Regional Director approval first.");
+                }
+
+                if (primaryDraft.ApprovalStage == IssuanceApprovalStage.ApprovedForRelease)
+                {
+                    // Ready for final release by Evaluator / authorized staff
+                }
+                else if (!regionalConfig.ReturnToEvaluatorAfterRdApproval &&
+                         primaryDraft.ApprovalStage == IssuanceApprovalStage.PendingRdApproval)
+                {
+                    var roleStr = userContext.StaffRole ?? string.Empty;
+                    var isRdOrAdmin = AdministrativeIdentityPolicy.IsRegionalDirectorRole(roleStr)
+                        || AdministrativeIdentityPolicy.IsAdministrativeRole(roleStr)
+                        || _currentUserService.IsAdminClaim
+                        || _currentUserService.IsSuperAdminClaim;
+
+                    if (!isRdOrAdmin)
+                    {
+                        return ApiResponse<IssuedDocumentDto>.Fail(
+                            "Cannot finalize release yet. This issuance is awaiting Regional Director approval.");
+                    }
+
+                    stampRdApprovalOnDirectRelease = true;
+                }
+                else if (primaryDraft.ApprovalStage != IssuanceApprovalStage.Released)
+                {
+                    var stageMsg = primaryDraft.ApprovalStage switch
+                    {
+                        IssuanceApprovalStage.Draft => "Draft must be endorsed to the Chief of EOD and approved by the Regional Director before release.",
+                        IssuanceApprovalStage.PendingChiefApproval => "This issuance is still awaiting Chief of EOD review and Regional Director approval.",
+                        IssuanceApprovalStage.PendingRdApproval => "This issuance is still awaiting Regional Director approval before release.",
+                        _ => "Regional issuance approval is incomplete."
+                    };
+                    return ApiResponse<IssuedDocumentDto>.Fail($"Cannot finalize release yet. {stageMsg}");
+                }
+            }
+        }
+
+        // 7. Construct or finalize IssuedDocumentDetail (for all applicants in bulk application, or single applicant)
         var orderedAppApplicants = (app.ApplicationApplicants ?? Enumerable.Empty<ApplicationApplicant>())
             .OrderBy(aa => aa.SequenceOrder)
             .ToList();
@@ -140,10 +197,28 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
         var baseLicNum = string.IsNullOrWhiteSpace(request.LicenseNumber) ? null : request.LicenseNumber.Trim();
 
         DateTime? effectiveExpiryDate = request.ExpiryDate;
-        if (!effectiveExpiryDate.HasValue && app.RenewedFromApplicationId.HasValue)
+        var primaryVariantForRenewal = orderedAppApplicants.FirstOrDefault()?.Applicant?.ServiceVariant;
+        var isRenewalIssuance = app.RenewedFromApplicationId.HasValue ||
+            primaryVariantForRenewal?.Type == ServiceVariantType.Renewal ||
+            (primaryVariantForRenewal?.Description?.Contains("Renew", StringComparison.OrdinalIgnoreCase) ?? false);
+
+        if (isRenewalIssuance &&
+            (!effectiveExpiryDate.HasValue || effectiveExpiryDate.Value.Year <= request.IssueDate.Year))
         {
             int defaultValidityYears = 1;
-            if (_systemConfigRepository != null)
+            var soaValidityYears = app.StatementsOfAccount?
+                .Where(s => !s.IsDeleted)
+                .SelectMany(s => s.LineItems ?? Enumerable.Empty<SoaLineItem>())
+                .Where(li => li.ValidityYears > 0)
+                .Select(li => (int)Math.Ceiling((decimal)li.ValidityYears))
+                .DefaultIfEmpty(0)
+                .Max() ?? 0;
+
+            if (soaValidityYears > 0)
+            {
+                defaultValidityYears = soaValidityYears;
+            }
+            else if (_systemConfigRepository != null)
             {
                 var validityCfg = await _systemConfigRepository.GetByKeyAsync("Renewal:DefaultValidityYears", cancellationToken);
                 if (validityCfg != null && int.TryParse(validityCfg.Value?.Trim(), out var parsedYears) && parsedYears > 0)
@@ -152,15 +227,20 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
                 }
             }
 
-            var prevApp = await _repository.GetByIdWithDetailsAsync(app.RenewedFromApplicationId.Value, cancellationToken);
-            var prevExpiry = prevApp?.IssuedDocumentDetails?
-                .Where(d => d.ExpiryDate.HasValue)
-                .OrderByDescending(d => d.ExpiryDate)
-                .FirstOrDefault()?.ExpiryDate;
+            DateTime? prevExpiry = null;
+            if (app.RenewedFromApplicationId.HasValue)
+            {
+                var prevApp = await _repository.GetByIdWithDetailsAsync(app.RenewedFromApplicationId.Value, cancellationToken);
+                prevExpiry = prevApp?.IssuedDocumentDetails?
+                    .Where(d => d.ExpiryDate.HasValue)
+                    .OrderByDescending(d => d.ExpiryDate)
+                    .FirstOrDefault()?.ExpiryDate;
+            }
 
-            var baseDateForRenewal = prevExpiry.HasValue && prevExpiry.Value > request.IssueDate
-                ? prevExpiry.Value
-                : request.IssueDate;
+            // Renewal expiry must always advance past the issue year (Row 114)
+            var baseDateForRenewal = prevExpiry.HasValue && prevExpiry.Value.Date >= request.IssueDate.Date
+                ? prevExpiry.Value.Date
+                : request.IssueDate.Date;
 
             effectiveExpiryDate = baseDateForRenewal.AddYears(defaultValidityYears);
         }
@@ -181,43 +261,140 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
                 : null;
             var itemOrNumber = matchedOp?.OfficialReceiptNumber ?? orNumber;
 
-            var issuedDocItem = new IssuedDocumentDetail
-            {
-                Id = Guid.NewGuid(),
-                ApplicationId = app.Id,
-                ApplicantId = appApplicantId,
-                DocumentType = string.IsNullOrWhiteSpace(request.DocumentType) ? "Certificate" : request.DocumentType.Trim(),
-                FormNumber = itemFormNum,
-                LicenseNumber = itemLicNum,
-                CallSign = string.IsNullOrWhiteSpace(request.CallSign) ? null : request.CallSign.Trim().ToUpper(),
-                StationClass = string.IsNullOrWhiteSpace(request.StationClass) ? null : request.StationClass.Trim(),
-                FrequencyBand = string.IsNullOrWhiteSpace(request.FrequencyBand) ? null : request.FrequencyBand.Trim(),
-                IssueDate = request.IssueDate,
-                ExpiryDate = effectiveExpiryDate,
-                OriginalEvaluatorUserId = originalEvaluatorUserId,
-                OriginalEvaluatorName = originalEvaluatorName,
-                IssuedByUserId = userContext.UserId,
-                IssuedByStaffName = userContext.StaffName,
-                IsAlternateIssuer = isAlternateIssuer,
-                OfficialReceiptNumber = itemOrNumber,
-                QrVerificationCode = $"NTC-VERIFY-{Guid.NewGuid().ToString("N")[..12].ToUpper()}",
-                Remarks = request.Remarks
-            };
+            var matchedApplicant = appApplicantId.HasValue
+                ? app.ApplicationApplicants?.FirstOrDefault(aa => aa.ApplicantId == appApplicantId.Value)?.Applicant
+                : app.ApplicationApplicants?.FirstOrDefault()?.Applicant;
+            var applicantService = matchedApplicant?.Service;
+            var applicantVariant = matchedApplicant?.ServiceVariant;
 
-            await _repository.AddIssuedDocumentDetailAsync(issuedDocItem, cancellationToken);
-            primaryIssuedDoc ??= issuedDocItem;
+            var hasServiceContext = applicantService != null &&
+                (!string.IsNullOrWhiteSpace(applicantService.Name) ||
+                 !string.IsNullOrWhiteSpace(applicantService.Code) ||
+                 !string.IsNullOrWhiteSpace(applicantService.ServiceCategory?.Name) ||
+                 !string.IsNullOrWhiteSpace(applicantService.Group));
+
+            var profile = hasServiceContext
+                ? IssuedDocumentTypeHelper.ResolveProfile(
+                    applicantService?.Code,
+                    applicantService?.Name,
+                    applicantService?.ServiceCategory?.Name ?? applicantService?.Group,
+                    applicantVariant?.Description ?? applicantVariant?.Type.ToString())
+                : IssuedDocumentTypeHelper.ResolveProfile(
+                    null,
+                    request.DocumentType,
+                    null,
+                    null);
+
+            if (hasServiceContext && !IssuedDocumentTypeHelper.IsAllowedForProfile(request.DocumentType, profile))
+            {
+                return ApiResponse<IssuedDocumentDto>.Fail(
+                    $"Document type '{request.DocumentType}' is not valid for this {profile.CanonicalDocumentType} application.");
+            }
+
+            var normalizedDocumentType = profile.CanonicalDocumentType;
+            var matchedExistingDoc = (appApplicantId.HasValue
+                ? existingIssuedDocs.FirstOrDefault(d => d.ApplicantId == appApplicantId.Value)
+                : null) ?? (idx < existingIssuedDocs.Count ? existingIssuedDocs[idx] : null);
+
+            if (matchedExistingDoc != null)
+            {
+                matchedExistingDoc.DocumentType = normalizedDocumentType;
+                matchedExistingDoc.FormNumber = itemFormNum;
+                matchedExistingDoc.LicenseNumber = profile.RequiresSecondaryNumber ? itemLicNum : null;
+                matchedExistingDoc.CallSign = profile.SupportsCallSign && !string.IsNullOrWhiteSpace(request.CallSign) ? request.CallSign.Trim().ToUpper() : null;
+                matchedExistingDoc.StationClass = profile.SupportsStationClass && !string.IsNullOrWhiteSpace(request.StationClass) ? request.StationClass.Trim() : null;
+                matchedExistingDoc.FrequencyBand = profile.SupportsFrequencyBand && !string.IsNullOrWhiteSpace(request.FrequencyBand) ? request.FrequencyBand.Trim() : null;
+                matchedExistingDoc.IssueDate = request.IssueDate;
+                matchedExistingDoc.ExpiryDate = profile.RequiresExpiryDate ? effectiveExpiryDate : null;
+                matchedExistingDoc.OriginalEvaluatorUserId ??= originalEvaluatorUserId;
+                matchedExistingDoc.OriginalEvaluatorName ??= originalEvaluatorName;
+                matchedExistingDoc.IssuedByUserId = userContext.UserId;
+                matchedExistingDoc.IssuedByStaffName = userContext.StaffName;
+                matchedExistingDoc.IsAlternateIssuer = isAlternateIssuer;
+                matchedExistingDoc.OfficialReceiptNumber = itemOrNumber ?? matchedExistingDoc.OfficialReceiptNumber;
+                matchedExistingDoc.QrVerificationCode ??= $"NTC-VERIFY-{Guid.NewGuid().ToString("N")[..12].ToUpper()}";
+                if (request.ServiceNotes != null && matchedExistingDoc.ApprovalStage == IssuanceApprovalStage.Draft)
+                {
+                    matchedExistingDoc.ServiceNotes = request.ServiceNotes.Trim();
+                    matchedExistingDoc.ServiceNoteId = request.ServiceNoteId;
+                }
+                else if (string.IsNullOrWhiteSpace(matchedExistingDoc.ServiceNotes) && !string.IsNullOrWhiteSpace(app.ServiceNotes))
+                {
+                    matchedExistingDoc.ServiceNotes = app.ServiceNotes;
+                    matchedExistingDoc.ServiceNoteId = app.ServiceNoteId;
+                }
+                matchedExistingDoc.IsServiceNotesLocked = true;
+                matchedExistingDoc.Remarks = request.Remarks;
+                matchedExistingDoc.ApprovalStage = IssuanceApprovalStage.Released;
+                matchedExistingDoc.EndorsedToUserId = null;
+                matchedExistingDoc.EndorsedToName = null;
+                matchedExistingDoc.EndorsedToRole = null;
+                matchedExistingDoc.IssuanceReturnRemarks = null;
+                if (stampRdApprovalOnDirectRelease)
+                {
+                    matchedExistingDoc.RdApprovedByUserId = userContext.UserId;
+                    matchedExistingDoc.RdApprovedByName = userContext.StaffName;
+                    matchedExistingDoc.RdApprovedAt = DateTime.UtcNow;
+                }
+                matchedExistingDoc.LastModifiedAt = DateTime.UtcNow;
+
+                primaryIssuedDoc ??= matchedExistingDoc;
+            }
+            else
+            {
+                var issuedDocItem = new IssuedDocumentDetail
+                {
+                    Id = Guid.NewGuid(),
+                    ApplicationId = app.Id,
+                    ApplicantId = appApplicantId,
+                    DocumentType = normalizedDocumentType,
+                    FormNumber = itemFormNum,
+                    LicenseNumber = profile.RequiresSecondaryNumber ? itemLicNum : null,
+                    CallSign = profile.SupportsCallSign && !string.IsNullOrWhiteSpace(request.CallSign) ? request.CallSign.Trim().ToUpper() : null,
+                    StationClass = profile.SupportsStationClass && !string.IsNullOrWhiteSpace(request.StationClass) ? request.StationClass.Trim() : null,
+                    FrequencyBand = profile.SupportsFrequencyBand && !string.IsNullOrWhiteSpace(request.FrequencyBand) ? request.FrequencyBand.Trim() : null,
+                    IssueDate = request.IssueDate,
+                    ExpiryDate = profile.RequiresExpiryDate ? effectiveExpiryDate : null,
+                    OriginalEvaluatorUserId = originalEvaluatorUserId,
+                    OriginalEvaluatorName = originalEvaluatorName,
+                    IssuedByUserId = userContext.UserId,
+                    IssuedByStaffName = userContext.StaffName,
+                    IsAlternateIssuer = isAlternateIssuer,
+                    ApprovalStage = IssuanceApprovalStage.Released,
+                    OfficialReceiptNumber = itemOrNumber,
+                    QrVerificationCode = $"NTC-VERIFY-{Guid.NewGuid().ToString("N")[..12].ToUpper()}",
+                    ServiceNoteId = request.ServiceNotes != null ? request.ServiceNoteId : app.ServiceNoteId,
+                    ServiceNotes = request.ServiceNotes != null ? request.ServiceNotes.Trim() : app.ServiceNotes,
+                    IsServiceNotesLocked = true,
+                    Remarks = request.Remarks
+                };
+
+                await _repository.AddIssuedDocumentDetailAsync(issuedDocItem, cancellationToken);
+                primaryIssuedDoc ??= issuedDocItem;
+            }
         }
 
         var issuedDoc = primaryIssuedDoc!;
 
-        // 8. Transition Application Status to Completed
+        // 8. Transition Application Status to Completed & lock Service Notes permanently
         var prevAppStatus = app.Status;
         app.Status = ApplicationStatus.Completed;
+        if (!string.IsNullOrWhiteSpace(issuedDoc.ServiceNotes))
+        {
+            app.ServiceNotes = issuedDoc.ServiceNotes;
+            app.ServiceNoteId = issuedDoc.ServiceNoteId;
+        }
+        app.IsServiceNotesLocked = true;
         app.LastModifiedAt = DateTime.UtcNow;
 
+        var docLabel = issuedDoc.DocumentType;
         var historyAction = isAlternateIssuer
-            ? $"Document & License issued by {userContext.StaffName} (Alternate Issuing Officer) on behalf of {originalEvaluatorName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", License: {issuedDoc.LicenseNumber}" : "")}"
-            : $"Document & License issued by {userContext.StaffName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", License: {issuedDoc.LicenseNumber}" : "")}";
+            ? $"{docLabel} issued by {userContext.StaffName} (Alternate Issuing Officer) on behalf of {originalEvaluatorName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", No.: {issuedDoc.LicenseNumber}" : "")}"
+            : $"{docLabel} issued by {userContext.StaffName}. Form No: {issuedDoc.FormNumber}{(issuedDoc.LicenseNumber != null ? $", No.: {issuedDoc.LicenseNumber}" : "")}";
+
+        var releaseRemark = !string.IsNullOrWhiteSpace(request.HandoffRemarks)
+            ? request.HandoffRemarks.Trim()
+            : (!string.IsNullOrWhiteSpace(request.Remarks) ? request.Remarks.Trim() : null);
 
         await _repository.AddApplicationHistoryAsync(new ApplicationHistory
         {
@@ -229,6 +406,8 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
             PerformedByUserId = userContext.UserId,
             StaffName = userContext.StaffName,
             StaffRole = userContext.StaffRole,
+            Remarks = releaseRemark,
+            IsInternalOnly = false,
             Timestamp = DateTime.UtcNow
         }, cancellationToken);
 
@@ -264,9 +443,23 @@ public class IssueApplicationCommandHandler : IRequestHandler<IssueApplicationCo
             IsAlternateIssuer = issuedDoc.IsAlternateIssuer,
             OfficialReceiptNumber = issuedDoc.OfficialReceiptNumber,
             QrVerificationCode = issuedDoc.QrVerificationCode,
-            Remarks = issuedDoc.Remarks
+            Remarks = issuedDoc.Remarks,
+            ApprovalStage = issuedDoc.ApprovalStage.ToString(),
+            PreparedByUserId = issuedDoc.PreparedByUserId,
+            PreparedByStaffName = issuedDoc.PreparedByStaffName,
+            PreparedAt = issuedDoc.PreparedAt,
+            EndorsedToUserId = issuedDoc.EndorsedToUserId,
+            EndorsedToName = issuedDoc.EndorsedToName,
+            EndorsedToRole = issuedDoc.EndorsedToRole,
+            ChiefApprovedByUserId = issuedDoc.ChiefApprovedByUserId,
+            ChiefApprovedByName = issuedDoc.ChiefApprovedByName,
+            ChiefApprovedAt = issuedDoc.ChiefApprovedAt,
+            RdApprovedByUserId = issuedDoc.RdApprovedByUserId,
+            RdApprovedByName = issuedDoc.RdApprovedByName,
+            RdApprovedAt = issuedDoc.RdApprovedAt,
+            IssuanceReturnRemarks = issuedDoc.IssuanceReturnRemarks
         };
 
-        return ApiResponse<IssuedDocumentDto>.Success(dto, "Document and License issued successfully.");
+        return ApiResponse<IssuedDocumentDto>.Success(dto, $"{issuedDoc.DocumentType} issued successfully.");
     }
 }

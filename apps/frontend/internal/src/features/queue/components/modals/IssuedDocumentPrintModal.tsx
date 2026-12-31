@@ -9,12 +9,11 @@ import {
   TextInput,
   useWindowDimensions,
   Platform,
-  ActivityIndicator,
-  Animated,
   Linking,
 } from 'react-native';
 import {
   COLORS,
+  EdgeCircleSpinner,
   useTheme,
   Icon as Lucide,
   SPACING,
@@ -25,10 +24,13 @@ import {
 } from '@edge/ui';
 import {
   applicationService,
+  buildAuthenticatedPrintUrl,
+  parseApiError,
   storageService,
   ApplicantRequirementItemDto,
   ApplicationFeedbackStatusDto,
   resolveEffectiveTenantId,
+  resolveIssuanceProfile,
 } from '@edge/api';
 import { useAuthContext } from '../../../auth/context/AuthContext';
 import { ApplicationData } from '../../../../types/application';
@@ -54,64 +56,6 @@ import { countModifiedFields } from '../../utils/calibrationGeometry';
 import { ClientFeedbackStatusBanner } from '../../features/walkInFeedback/components/ClientFeedbackStatusBanner';
 
 const AVAILABLE_PAPER_SIZES: readonly PaperSize[] = ['letter', 'a4', 'folio', 'legal'];
-
-interface PdfLoadBarProps {
-  height?: number;
-}
-
-function PdfLoadBar({ height = 5 }: PdfLoadBarProps) {
-  const { colors, isDark } = useTheme();
-  const anim = useRef(new Animated.Value(0)).current;
-  const [containerWidth, setContainerWidth] = useState(300);
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(anim, {
-        toValue: 1,
-        duration: 1200,
-        useNativeDriver: false,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [anim]);
-
-  const translateX = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-containerWidth * 0.4, containerWidth],
-  });
-
-  return (
-    <View
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0) {
-          setContainerWidth(w);
-        }
-      }}
-      style={{
-        width: '100%',
-        height,
-        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[200],
-        borderRadius: height / 2,
-        overflow: 'hidden',
-        position: 'relative',
-      }}
-    >
-      <Animated.View
-        style={{
-          position: 'absolute',
-          top: 0,
-          bottom: 0,
-          width: '35%',
-          backgroundColor: isDark ? colors.brand[400] : colors.brand[600],
-          borderRadius: height / 2,
-          transform: [{ translateX }],
-        }}
-      />
-    </View>
-  );
-}
 
 interface IssuedDocumentPrintModalProps {
   visible: boolean;
@@ -185,8 +129,18 @@ export function IssuedDocumentPrintModal({
     initialOptions?.orientation || defaultTemplate.defaultOrientation || 'portrait'
   );
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>(
-    initialOptions?.selectedTemplateId || defaultTemplate.id
+    initialOptions?.selectedTemplateId &&
+      eligibleTemplates.some((t) => t.id === initialOptions.selectedTemplateId)
+      ? initialOptions.selectedTemplateId
+      : defaultTemplate.id
   );
+
+  // Keep selected template strictly locked within eligibleTemplates when switching applications
+  useEffect(() => {
+    if (!eligibleTemplates.some((t) => t.id === selectedTemplateId)) {
+      setSelectedTemplateId(defaultTemplate.id);
+    }
+  }, [eligibleTemplates, selectedTemplateId, defaultTemplate.id]);
 
   const [showGhostWatermark, setShowGhostWatermark] = useState<boolean>(true);
 
@@ -232,6 +186,32 @@ export function IssuedDocumentPrintModal({
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState<number>(0);
 
+  const initialFormNumber = initialOptions?.formNumber;
+  const initialLicenseNumber = initialOptions?.licenseNumber;
+  const initialIssueDate = initialOptions?.issueDate;
+  const initialExpiryDate = initialOptions?.expiryDate;
+  const initialDocType = initialOptions?.issuedDocumentType;
+  const initialStationClass = initialOptions?.stationClass;
+  const initialFrequencyBand = initialOptions?.frequencyBand;
+  const matchedIssuedDoc = useMemo(() => {
+    const docs = app.issuedDocumentDetails;
+    if (!docs || docs.length === 0) return undefined;
+    if (effectiveApplicantId) {
+      const byApplicant = docs.find((d) => d.applicantId === effectiveApplicantId);
+      if (byApplicant) return byApplicant;
+    }
+    return docs[0];
+  }, [app.issuedDocumentDetails, effectiveApplicantId]);
+
+  const initialCallSign = initialOptions?.callSign;
+  const initialRemarks = initialOptions?.remarks;
+  const initialServiceNotes =
+    initialOptions?.serviceNotes ??
+    matchedIssuedDoc?.serviceNotes ??
+    app.serviceNotes ??
+    app.defaultServiceNotes ??
+    undefined;
+
   // Load official statutory PDF from backend / cloud template
   useEffect(() => {
     let active = true;
@@ -245,11 +225,16 @@ export function IssuedDocumentPrintModal({
       const loadBlob = async () => {
         try {
           const [blob, err] = await applicationService.previewIssuedDocumentPdf(app.id, {
-            formNumber: initialOptions?.formNumber,
-            licenseNumber: initialOptions?.licenseNumber,
-            issueDate: initialOptions?.issueDate,
-            expiryDate: initialOptions?.expiryDate,
-            documentType: initialOptions?.issuedDocumentType,
+            formNumber: initialFormNumber,
+            licenseNumber: initialLicenseNumber,
+            issueDate: initialIssueDate,
+            expiryDate: initialExpiryDate,
+            documentType: initialDocType,
+            stationClass: initialStationClass,
+            frequencyBand: initialFrequencyBand,
+            callSign: initialCallSign,
+            remarks: initialRemarks,
+            serviceNotes: initialServiceNotes ?? undefined,
             applicantId: effectiveApplicantId,
           });
 
@@ -259,7 +244,7 @@ export function IssuedDocumentPrintModal({
             const errDetail =
               typeof err === 'string' && err.trim().length > 0
                 ? err
-                : 'Failed to load official statutory PDF template from cloud.';
+                : 'Failed to load official statutory PDF template.';
             setPdfError(errDetail);
             setIsLoadingPdf(false);
             return;
@@ -272,9 +257,8 @@ export function IssuedDocumentPrintModal({
           }
         } catch (fetchErr: unknown) {
           if (!active) return;
-          const msg =
-            fetchErr instanceof Error ? fetchErr.message : 'Error loading official document template';
-          setPdfError(msg);
+          console.error('[IssuedDocumentPrintModal] PDF load failed:', fetchErr);
+          setPdfError(parseApiError(fetchErr, 'Error loading official document template.'));
           setIsLoadingPdf(false);
         }
       };
@@ -290,7 +274,23 @@ export function IssuedDocumentPrintModal({
         window.URL.revokeObjectURL(createdUrl);
       }
     };
-  }, [visible, app.id, activeTarget, initialOptions, effectiveApplicantId, reloadKey]);
+  }, [
+    visible,
+    app.id,
+    activeTarget,
+    initialFormNumber,
+    initialLicenseNumber,
+    initialIssueDate,
+    initialExpiryDate,
+    initialDocType,
+    initialStationClass,
+    initialFrequencyBand,
+    initialCallSign,
+    initialRemarks,
+    initialServiceNotes,
+    effectiveApplicantId,
+    reloadKey,
+  ]);
 
   // Applicant 1x1 Photo URL(s) for accountable form / admission slip
   const [applicantPhotoUrl, setApplicantPhotoUrl] = useState<string | null>(
@@ -489,6 +489,17 @@ export function IssuedDocumentPrintModal({
     };
   }, [visible, app.id, app.requirements, applicantsList, app.tenantId, isBulkApp, effectiveApplicantId]);
 
+  const issuanceProfile = useMemo(
+    () =>
+      resolveIssuanceProfile({
+        serviceName: effectiveApp.serviceName || effectiveApp.permitTitle,
+        serviceCategory: effectiveApp.serviceCategory || effectiveApp.category,
+        variantName: effectiveApp.serviceVariantName,
+        formFieldValues: selectedApplicant?.formFieldValues ?? effectiveApp.formFieldValues,
+      }),
+    [effectiveApp, selectedApplicant?.formFieldValues]
+  );
+
   const currentPrintOptions = useMemo<DocumentPrintOptions>(() => ({
     paperSize,
     outputMode: activeTarget === 'accountable' ? 'accountable_form' : outputMode,
@@ -498,23 +509,72 @@ export function IssuedDocumentPrintModal({
     calibration: calib.calibration,
     showGhostWatermark,
     selectedTemplateId: activeTemplate.id,
-    issuedDocumentType: initialOptions?.issuedDocumentType || app.serviceName || 'Statutory License & Certificate',
-    formNumber: initialOptions?.formNumber || app.applicationNumber,
-    licenseNumber: initialOptions?.licenseNumber || app.applicationNumber,
-    stationClass: initialOptions?.stationClass || 'Commercial Fixed / Mobile Station',
-    frequencyBand: initialOptions?.frequencyBand || '144.0000 MHz - 146.0000 MHz',
-    issueDate: initialOptions?.issueDate || new Date().toISOString(),
-    expiryDate: initialOptions?.expiryDate || new Date(Date.now() + 3 * 365 * 24 * 3600 * 1000).toISOString(),
-    officialReceiptNumber: initialOptions?.officialReceiptNumber || app.payment?.orNumber || 'OR-RECORDED',
-    signatoryName: initialOptions?.signatoryName || app.issuingOfficer || app.evaluatingOfficer || 'REGIONAL DIRECTOR',
+    issuedDocumentType: issuanceProfile.canonicalDocumentType,
+    formNumber:
+      initialOptions?.formNumber ||
+      matchedIssuedDoc?.formNumber ||
+      app.applicationNumber,
+    licenseNumber: issuanceProfile.showSecondaryNumber
+      ? (initialOptions?.licenseNumber ||
+          matchedIssuedDoc?.licenseNumber ||
+          matchedIssuedDoc?.formNumber ||
+          app.applicationNumber)
+      : undefined,
+    callSign: issuanceProfile.showCallSign
+      ? (initialOptions?.callSign || matchedIssuedDoc?.callSign)
+      : undefined,
+    stationClass: issuanceProfile.showStationClass
+      ? (initialOptions?.stationClass || matchedIssuedDoc?.stationClass)
+      : undefined,
+    frequencyBand: issuanceProfile.showFrequencyBand
+      ? (initialOptions?.frequencyBand || matchedIssuedDoc?.frequencyBand)
+      : undefined,
+    issueDate:
+      initialOptions?.issueDate ||
+      matchedIssuedDoc?.issueDate ||
+      new Date().toISOString(),
+    expiryDate: issuanceProfile.showExpiryDate
+      ? (initialOptions?.expiryDate ||
+          matchedIssuedDoc?.expiryDate ||
+          new Date(Date.now() + (issuanceProfile.defaultValidityYears ?? 3) * 365 * 24 * 3600 * 1000).toISOString())
+      : undefined,
+    officialReceiptNumber:
+      initialOptions?.officialReceiptNumber ||
+      matchedIssuedDoc?.officialReceiptNumber ||
+      app.payment?.orNumber ||
+      '',
+    signatoryName:
+      initialOptions?.signatoryName ||
+      matchedIssuedDoc?.issuedByStaffName ||
+      app.issuingOfficer ||
+      app.evaluatingOfficer ||
+      'REGIONAL DIRECTOR',
     signatoryTitle: 'Regional Director / Authorized Officer',
-    remarks: initialOptions?.remarks || app.note || 'Standard statutory authorization',
+    remarks:
+      initialOptions?.serviceNotes ||
+      initialOptions?.remarks ||
+      matchedIssuedDoc?.serviceNotes ||
+      app.serviceNotes ||
+      app.defaultServiceNotes ||
+      matchedIssuedDoc?.remarks ||
+      '',
+    serviceNotes:
+      initialOptions?.serviceNotes ||
+      matchedIssuedDoc?.serviceNotes ||
+      app.serviceNotes ||
+      app.defaultServiceNotes ||
+      initialOptions?.remarks ||
+      matchedIssuedDoc?.remarks ||
+      '',
     applicantPhotoUrl:
       (effectiveApplicantId && applicantPhotosById[effectiveApplicantId]) ||
       applicantPhotoUrl ||
       initialOptions?.applicantPhotoUrl,
     applicantPhotosById,
-    qrCodeValue: initialOptions?.qrCodeValue || `NTC-VERIFY-${app.referenceNumber || app.applicationNumber || app.id.slice(0, 8).toUpperCase()}`,
+    qrCodeValue:
+      initialOptions?.qrCodeValue ||
+      matchedIssuedDoc?.qrVerificationCode ||
+      `NTC-VERIFY-${app.referenceNumber || app.applicationNumber || app.id.slice(0, 8).toUpperCase()}`,
   }), [
     paperSize,
     outputMode,
@@ -529,6 +589,7 @@ export function IssuedDocumentPrintModal({
     applicantPhotoUrl,
     applicantPhotosById,
     initialOptions,
+    matchedIssuedDoc,
     app,
   ]);
 
@@ -559,11 +620,15 @@ export function IssuedDocumentPrintModal({
     if (activeTarget === 'pdf') {
       try {
         const [pdfBlob, err] = await applicationService.previewIssuedDocumentPdf(app.id, {
-          formNumber: initialOptions?.formNumber,
-          licenseNumber: initialOptions?.licenseNumber,
-          issueDate: initialOptions?.issueDate,
-          expiryDate: initialOptions?.expiryDate,
-          documentType: initialOptions?.issuedDocumentType,
+          formNumber: initialFormNumber,
+          licenseNumber: initialLicenseNumber,
+          issueDate: initialIssueDate,
+          expiryDate: initialExpiryDate,
+          documentType: initialDocType,
+          stationClass: initialStationClass,
+          frequencyBand: initialFrequencyBand,
+          callSign: initialCallSign,
+          remarks: initialRemarks,
           applicantId: effectiveApplicantId,
         });
 
@@ -575,18 +640,24 @@ export function IssuedDocumentPrintModal({
           }
           return;
         }
+
+        if (Platform.OS === 'web') {
+          toast.error(
+            typeof err === 'string' && err.trim().length > 0
+              ? err
+              : 'Unable to open the official document PDF for printing.'
+          );
+          return;
+        }
       } catch (err) {
-        console.warn('Direct blob fetch failed, falling back to direct URL open:', err);
+        if (Platform.OS === 'web') {
+          toast.error(parseApiError(err, 'Unable to open the official document PDF for printing.'));
+          return;
+        }
       }
 
-      const url = applicationService.getIssuedDocumentPrintUrl(app.id, effectiveApplicantId);
-      if (Platform.OS === 'web' && typeof window !== 'undefined') {
-        const printWindow = window.open(url, '_blank');
-        if (printWindow !== null) {
-          printWindow.focus();
-        }
-        return;
-      }
+      const url = await buildAuthenticatedPrintUrl(applicationService.getIssuedDocumentPrintUrl(app.id, effectiveApplicantId));
+      void Linking.openURL(url);
     } else if (activeTarget === 'accountable') {
       const html = generateAccountableFormOverlayHtml(effectiveApp, currentPrintOptions, activeTemplate);
       openDocumentPrintWindow(html);
@@ -613,11 +684,15 @@ export function IssuedDocumentPrintModal({
   const handleDownload = async () => {
     try {
       const [pdfBlob, err] = await applicationService.downloadIssuedDocumentPdf(app.id, {
-        formNumber: initialOptions?.formNumber,
-        licenseNumber: initialOptions?.licenseNumber,
-        issueDate: initialOptions?.issueDate,
-        expiryDate: initialOptions?.expiryDate,
-        documentType: initialOptions?.issuedDocumentType,
+        formNumber: initialFormNumber,
+        licenseNumber: initialLicenseNumber,
+        issueDate: initialIssueDate,
+        expiryDate: initialExpiryDate,
+        documentType: initialDocType,
+        stationClass: initialStationClass,
+        frequencyBand: initialFrequencyBand,
+        callSign: initialCallSign,
+        remarks: initialRemarks,
         applicantId: effectiveApplicantId,
       });
 
@@ -631,13 +706,13 @@ export function IssuedDocumentPrintModal({
         const blobUrl = window.URL.createObjectURL(pdfBlob);
         const link = document.createElement('a');
         link.href = blobUrl;
-        const docTitle = (initialOptions?.issuedDocumentType || app.serviceName || 'Document').replace(
+        const docTitle = (initialDocType || app.serviceName || 'Document').replace(
           /\s+/g,
           '_'
         );
         const ref =
-          initialOptions?.licenseNumber ||
-          initialOptions?.formNumber ||
+          initialLicenseNumber ||
+          initialFormNumber ||
           app.referenceNumber ||
           app.id.slice(0, 8);
         link.download = `${docTitle}_${ref}.pdf`;
@@ -648,16 +723,24 @@ export function IssuedDocumentPrintModal({
         toast.success('Official statutory document downloaded successfully.');
         return;
       }
+
+      if (Platform.OS === 'web') {
+        toast.error(
+          typeof err === 'string' && err.trim().length > 0
+            ? err
+            : 'Unable to download the official document PDF.'
+        );
+        return;
+      }
     } catch (err) {
-      console.warn('Direct blob download failed, falling back to direct URL open:', err);
+      if (Platform.OS === 'web') {
+        toast.error(parseApiError(err, 'Unable to download the official document PDF.'));
+        return;
+      }
     }
 
-    const url = applicationService.getIssuedDocumentDownloadUrl(app.id);
-    if (Platform.OS === 'web' && typeof window !== 'undefined') {
-      window.open(url, '_blank');
-    } else {
-      void Linking.openURL(url);
-    }
+    const url = await buildAuthenticatedPrintUrl(applicationService.getIssuedDocumentDownloadUrl(app.id, effectiveApplicantId));
+    void Linking.openURL(url);
   };
 
   const handleSavePreferences = () => {
@@ -668,6 +751,7 @@ export function IssuedDocumentPrintModal({
       customWidthMm: Number.isNaN(parsedCustomWidthMm) ? 215.9 : parsedCustomWidthMm,
       customHeightMm: Number.isNaN(parsedCustomHeightMm) ? 279.4 : parsedCustomHeightMm,
       displayLabel: activeTemplate.title,
+      updatedByName: user?.name || clerkUser?.fullName || user?.email || undefined,
     });
   };
 
@@ -1086,13 +1170,6 @@ export function IssuedDocumentPrintModal({
             </View>
           )}
 
-          {/* Animated Progress Bar during PDF generation from Cloud */}
-          {activeTarget === 'pdf' && isLoadingPdf && (
-            <View style={{ width: '100%', height: 3, overflow: 'hidden' }}>
-              <PdfLoadBar height={3} />
-            </View>
-          )}
-
           {/* Modal Main View */}
           <View style={styles.modalBody}>
             {/* Mode 1: Authentic Official Cloud PDF (Default) */}
@@ -1109,63 +1186,15 @@ export function IssuedDocumentPrintModal({
                     ]}
                   >
                     <View style={styles.loadingInnerContent}>
-                      <View
+                      <EdgeCircleSpinner />
+                      <Text
                         style={[
-                          styles.loadingIconCircle,
-                          {
-                            backgroundColor: isDark ? colors.brand[900] : colors.brand[50],
-                            borderColor: isDark ? colors.brand[700] : colors.brand[200],
-                          },
+                          styles.loadingTitle,
+                          { color: isDark ? colors.neutral[100] : colors.neutral[900] },
                         ]}
                       >
-                        <Lucide
-                          name="file-text"
-                          size={28}
-                          color={isDark ? colors.brand[400] : colors.brand[600]}
-                        />
-                      </View>
-
-                      <View style={{ alignItems: 'center', gap: 6 }}>
-                        <Text
-                          style={[
-                            styles.loadingTitle,
-                            { color: isDark ? colors.neutral[100] : colors.neutral[900] },
-                          ]}
-                        >
-                          Generating Authentic Statutory Document from Cloud Template...
-                        </Text>
-                        <Text
-                          style={[
-                            styles.loadingDesc,
-                            { color: isDark ? colors.neutral[400] : colors.neutral[600] },
-                          ]}
-                        >
-                          Fetching official statutory template from Cloudflare R2 / NTC repository and overlaying AcroForm vector fields.
-                        </Text>
-                      </View>
-
-                      <View style={{ width: '100%', marginTop: SPACING[8] }}>
-                        <PdfLoadBar height={6} />
-                      </View>
-
-                      <View
-                        style={[
-                          styles.templateStatusBadge,
-                          {
-                            backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
-                            borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.templateStatusBadgeText,
-                            { color: isDark ? colors.neutral[300] : colors.neutral[700] },
-                          ]}
-                        >
-                          Target: {activeTemplate.code} • {activeTemplate.title}
-                        </Text>
-                      </View>
+                        Loading {activeTemplate.title}...
+                      </Text>
                     </View>
                   </View>
                 ) : pdfError ? (
@@ -1213,16 +1242,26 @@ export function IssuedDocumentPrintModal({
                     })}
                   </View>
                 ) : (
-                  <View style={styles.pdfLoadingCard}>
-                    <ActivityIndicator size="small" color={colors.brand[600]} />
-                    <Text
-                      style={[
-                        styles.pdfLoadingText,
-                        { color: isDark ? colors.neutral[400] : colors.neutral[500] },
-                      ]}
-                    >
-                      Preparing document preview...
-                    </Text>
+                  <View
+                    style={[
+                      styles.pdfLoadingCard,
+                      {
+                        backgroundColor: isDark ? colors.neutral[900] : '#ffffff',
+                        borderColor: isDark ? colors.neutral[800] : colors.neutral[200],
+                      },
+                    ]}
+                  >
+                    <View style={styles.loadingInnerContent}>
+                      <EdgeCircleSpinner />
+                      <Text
+                        style={[
+                          styles.loadingTitle,
+                          { color: isDark ? colors.neutral[100] : colors.neutral[900] },
+                        ]}
+                      >
+                        Loading {activeTemplate.title}...
+                      </Text>
+                    </View>
                   </View>
                 )}
               </View>
@@ -1692,6 +1731,7 @@ const styles = StyleSheet.create({
   },
   modalHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: SPACING[20],
@@ -1731,6 +1771,7 @@ const styles = StyleSheet.create({
   },
   headerRightActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[8],
     flexShrink: 0,
@@ -1743,23 +1784,29 @@ const styles = StyleSheet.create({
     paddingVertical: SPACING[8],
     borderBottomWidth: 1,
     flexWrap: 'wrap',
-    gap: SPACING[12],
+    gap: SPACING[10],
   },
   subHeaderContextWrap: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
+    minWidth: 0,
+    maxWidth: '100%',
   },
   subHeaderContextText: {
     fontFamily: TYPOGRAPHY.fonts.primary,
     fontSize: 12,
     fontWeight: '500',
+    flexShrink: 1,
   },
   modePillGroup: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     borderRadius: RADIUS.circle,
     padding: 3,
     gap: 3,
+    maxWidth: '100%',
   },
   modePill: {
     flexDirection: 'row',

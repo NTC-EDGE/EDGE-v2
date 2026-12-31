@@ -90,8 +90,14 @@ const paletteGroups: PaletteGroup[] = [
       {
         type: "repeater",
         labelOverride: "Repeater Field",
-        description: "Multi-row table inside a section",
+        description: "Multi-row card table inside a section",
         colorClass: "bg-emerald-100 dark:bg-emerald-900/50",
+      },
+      {
+        type: "spreadsheet",
+        labelOverride: "Excel / Bulk Spreadsheet",
+        description: "Drag-drop .xlsx/.csv or paste 10,000+ rows",
+        colorClass: "bg-green-100 dark:bg-green-900/50",
       },
       { type: "divider", description: "Horizontal separator line", colorClass: "bg-slate-100 dark:bg-slate-700" },
     ],

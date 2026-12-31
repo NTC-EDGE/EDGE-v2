@@ -29,7 +29,8 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
     private readonly EmailOptions _emailOptions;
     private readonly ISystemConfigRepository? _systemConfigRepository;
     private readonly IFeedbackRepository? _feedbackRepository;
-    private readonly IHubContext<NotificationHub>? _hubContext;
+    private readonly IHubContext<NotificationHub, INotificationClient>? _hubContext;
+    private readonly IInAppNotificationDispatcher? _inAppDispatcher;
     private readonly ILogger<ApplicationEmailNotificationService> _logger;
 
     public ApplicationEmailNotificationService(
@@ -42,9 +43,10 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
         IEmailService emailService,
         IOptions<EmailOptions> emailOptions,
         ILogger<ApplicationEmailNotificationService> logger,
-        IHubContext<NotificationHub>? hubContext = null,
+        IHubContext<NotificationHub, INotificationClient>? hubContext = null,
         ISystemConfigRepository? systemConfigRepository = null,
-        IFeedbackRepository? feedbackRepository = null)
+        IFeedbackRepository? feedbackRepository = null,
+        IInAppNotificationDispatcher? inAppDispatcher = null)
     {
         _applicationRepository = applicationRepository;
         _templateRepository = templateRepository;
@@ -58,6 +60,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
         _hubContext = hubContext;
         _systemConfigRepository = systemConfigRepository;
         _feedbackRepository = feedbackRepository;
+        _inAppDispatcher = inAppDispatcher;
     }
 
     public async Task SendApplicationSubmittedAsync(Guid applicationId, CancellationToken cancellationToken = default)
@@ -86,19 +89,64 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
             await CreateInAppNotificationAsync(
                 app.UserId,
                 app.TenantId,
+                NotificationType.ApplicationStatusUpdate,
                 $"Application Submitted ({context.ReferenceNumber})",
                 $"Your application for {context.ServiceName} has been submitted and queued for evaluation. No payment is required yet.",
                 $"/my-applications?applicationId={app.Id}",
                 $"APP_SUBMITTED:{app.Id}",
-                cancellationToken);
+                soundEvent: NotificationSoundEvents.None,
+                cancellationToken: cancellationToken);
 
-            // 2. INTERNAL OFFICER EMAIL (Gated by Regional Admin Prerogative & DirectToLegal Complaint Routing)
+            // 2. INTERNAL OFFICER IN-APP (ALWAYS ROLE-SCOPED) & EMAIL (Gated by Regional Admin Prerogative)
             var regionalConfig = await _regionalConfigService.GetConfigurationAsync(app.TenantId, cancellationToken);
+            bool routeDirectToLegal = context.IsRequestOrComplaint &&
+                string.Equals(regionalConfig.RequestAndComplaintRouting, "DirectToLegal", StringComparison.OrdinalIgnoreCase);
+
+            var assignedEvaluatorUserId = ResolveAssignedEvaluatorUserId(app);
+            bool isResubmission = app.Status == ApplicationStatus.Evaluating &&
+                app.Histories != null &&
+                app.Histories.Any(h => h.FromStatus == ApplicationStatus.Returned ||
+                    (h.Action != null && h.Action.Contains("Resubmitted", StringComparison.OrdinalIgnoreCase)));
+
+            if (_inAppDispatcher != null)
+            {
+                if (isResubmission && assignedEvaluatorUserId.HasValue)
+                {
+                    await _inAppDispatcher.DispatchToUsersAsync(
+                        userIds: new[] { assignedEvaluatorUserId.Value },
+                        tenantId: app.TenantId,
+                        type: NotificationType.ApplicationReturned,
+                        title: $"Returned Application Resubmitted ({context.ReferenceNumber})",
+                        body: $"{context.ApplicantName} resubmitted {context.ServiceName} for your re-evaluation.",
+                        actionUrl: $"/queue?applicationId={app.Id}",
+                        referenceId: $"APP_RESUBMITTED:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
+                        targetRole: routeDirectToLegal ? "legal" : "evaluator",
+                        soundEvent: NotificationSoundEvents.ReturnedApplication,
+                        excludeUserId: app.UserId,
+                        cancellationToken: cancellationToken);
+                }
+                else
+                {
+                    var targetRoleKey = routeDirectToLegal ? "legal" : "evaluator";
+                    await _inAppDispatcher.DispatchToTenantRolesAsync(
+                        tenantId: app.TenantId,
+                        roleKeywords: new[] { targetRoleKey },
+                        type: NotificationType.ApplicationIncoming,
+                        title: routeDirectToLegal
+                            ? $"New Legal Request/Complaint ({context.ReferenceNumber})"
+                            : $"New Application Received ({context.ReferenceNumber})",
+                        body: $"{context.ApplicantName} applied for {context.ServiceName}.",
+                        actionUrl: $"/queue?applicationId={app.Id}",
+                        referenceId: $"APP_INCOMING:{app.Id}",
+                        soundEvent: NotificationSoundEvents.IncomingApplication,
+                        fieldOfficeId: null,
+                        excludeUserId: app.UserId,
+                        cancellationToken: cancellationToken);
+                }
+            }
+
             if (regionalConfig.EnableInternalEmailNotifications)
             {
-                bool routeDirectToLegal = context.IsRequestOrComplaint &&
-                    string.Equals(regionalConfig.RequestAndComplaintRouting, "DirectToLegal", StringComparison.OrdinalIgnoreCase);
-
                 var targetOfficers = await ResolveTenantOfficersByRoleAsync(
                     app.TenantId,
                     routeDirectToLegal ? "legal" : "evaluator",
@@ -163,11 +211,13 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
             await CreateInAppNotificationAsync(
                 app.UserId,
                 app.TenantId,
+                NotificationType.ApplicationReturned,
                 $"Action Required: Application Returned ({context.ReferenceNumber})",
                 $"Your application for {context.ServiceName} was returned for compliance: {effectiveRemarks}",
                 $"/my-applications?applicationId={app.Id}",
                 $"APP_RETURNED:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
-                cancellationToken);
+                soundEvent: NotificationSoundEvents.ReturnedApplication,
+                cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {
@@ -208,6 +258,7 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
             await CreateInAppNotificationAsync(
                 app.UserId,
                 app.TenantId,
+                NotificationType.ApplicationStatusUpdate,
                 isAssessmentOnly
                     ? $"Pre-Assessment Completed ({context.ReferenceNumber})"
                     : $"Technical Evaluation Approved ({context.ReferenceNumber})",
@@ -216,11 +267,27 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
                     : $"Your application for {context.ServiceName} passed technical evaluation and is with Accounting for Order of Payment generation. Do not pay yet.",
                 $"/my-applications?applicationId={app.Id}",
                 $"APP_ACCOUNTING:{app.Id}",
-                cancellationToken);
+                soundEvent: NotificationSoundEvents.General,
+                cancellationToken: cancellationToken);
 
-            // 2. INTERNAL OFFICER EMAIL TO ACCOUNTANTS (Gated by Regional Admin Prerogative)
+            // 2. INTERNAL ACCOUNTANT IN-APP (ALWAYS ROLE-SCOPED) & EMAIL
             if (!isAssessmentOnly)
             {
+                if (_inAppDispatcher != null)
+                {
+                    await _inAppDispatcher.DispatchToTenantRolesAsync(
+                        tenantId: app.TenantId,
+                        roleKeywords: new[] { "accountant" },
+                        type: NotificationType.ApplicationEndorsed,
+                        title: $"Application Endorsed for SOA / OP ({context.ReferenceNumber})",
+                        body: $"{context.ServiceName} for {context.ApplicantName} passed evaluation and awaits Accounting review.",
+                        actionUrl: $"/queue?applicationId={app.Id}",
+                        referenceId: $"APP_FOR_ACCOUNTANT:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
+                        soundEvent: NotificationSoundEvents.EndorsedApplication,
+                        fieldOfficeId: null,
+                        cancellationToken: cancellationToken);
+                }
+
                 var regionalConfig = await _regionalConfigService.GetConfigurationAsync(app.TenantId, cancellationToken);
                 if (regionalConfig.EnableInternalEmailNotifications)
                 {
@@ -278,11 +345,13 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
             await CreateInAppNotificationAsync(
                 app.UserId,
                 app.TenantId,
+                NotificationType.ApplicationStatusUpdate,
                 $"Order of Payment Ready – Payment Required ({context.ReferenceNumber})",
                 $"Your application for {context.ServiceName} is approved for payment (Total Due: ₱{context.TotalAmountFormatted}). Please proceed to payment.",
                 $"/my-applications?applicationId={app.Id}",
                 $"APP_READY_FOR_PAYMENT:{app.Id}",
-                cancellationToken);
+                soundEvent: NotificationSoundEvents.General,
+                cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {
@@ -297,13 +366,32 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
             var app = await _applicationRepository.GetByIdWithDetailsAsync(applicationId, cancellationToken);
             if (app == null) return;
 
+            var context = await ResolveApplicationContextAsync(app, cancellationToken);
+
+            // Always notify Cashiers in-app + sound regardless of SMTP toggle
+            if (_inAppDispatcher != null)
+            {
+                var methodLabel = !string.IsNullOrWhiteSpace(paymentMethod) ? paymentMethod : "Portal Payment";
+                await _inAppDispatcher.DispatchToTenantRolesAsync(
+                    tenantId: app.TenantId,
+                    roleKeywords: new[] { "cashier" },
+                    type: NotificationType.ApplicationEndorsed,
+                    title: $"Payment Submitted for Verification ({context.ReferenceNumber})",
+                    body: $"{context.ApplicantName} submitted payment ({methodLabel}) for {context.ServiceName}.",
+                    actionUrl: $"/queue?applicationId={app.Id}",
+                    referenceId: $"APP_PAYMENT_SUBMITTED:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
+                    soundEvent: NotificationSoundEvents.EndorsedApplication,
+                    fieldOfficeId: null,
+                    excludeUserId: app.UserId,
+                    cancellationToken: cancellationToken);
+            }
+
             var regionalConfig = await _regionalConfigService.GetConfigurationAsync(app.TenantId, cancellationToken);
             if (!regionalConfig.EnableInternalEmailNotifications)
             {
                 return;
             }
 
-            var context = await ResolveApplicationContextAsync(app, cancellationToken);
             var cashiers = await ResolveTenantOfficersByRoleAsync(app.TenantId, "cashier", cancellationToken);
 
             foreach (var cashier in cashiers)
@@ -373,11 +461,49 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
             await CreateInAppNotificationAsync(
                 app.UserId,
                 app.TenantId,
+                NotificationType.ApplicationStatusUpdate,
                 $"Payment Verified – OR #{orNumber} ({context.ReferenceNumber})",
                 $"Your payment of ₱{amountFormatted} has been verified. Your application is now in the Document & License Issuance stage.{csmPostPaymentInApp}",
                 $"/my-applications?applicationId={app.Id}",
                 $"APP_PAYMENT_CONFIRMED:{app.Id}:{orNumber}",
-                cancellationToken);
+                soundEvent: NotificationSoundEvents.General,
+                cancellationToken: cancellationToken);
+
+            // Notify Issuance Officers / Assigned Evaluator that payment is verified and ready for issuance
+            if (_inAppDispatcher != null)
+            {
+                var assignedEvaluatorId = ResolveAssignedEvaluatorUserId(app);
+                if (assignedEvaluatorId.HasValue)
+                {
+                    await _inAppDispatcher.DispatchToUsersAsync(
+                        userIds: new[] { assignedEvaluatorId.Value },
+                        tenantId: app.TenantId,
+                        type: NotificationType.ApplicationEndorsed,
+                        title: $"Ready for Issuance – OR #{orNumber} ({context.ReferenceNumber})",
+                        body: $"Payment verified for {context.ApplicantName} ({context.ServiceName}). Ready for document release.",
+                        actionUrl: $"/queue?applicationId={app.Id}",
+                        referenceId: $"APP_FOR_ISSUANCE:{app.Id}:{orNumber}",
+                        targetRole: "evaluator",
+                        soundEvent: NotificationSoundEvents.EndorsedApplication,
+                        excludeUserId: app.UserId,
+                        cancellationToken: cancellationToken);
+                }
+                else
+                {
+                    await _inAppDispatcher.DispatchToTenantRolesAsync(
+                        tenantId: app.TenantId,
+                        roleKeywords: new[] { "evaluator", "chief_eod", "regional_director" },
+                        type: NotificationType.ApplicationEndorsed,
+                        title: $"Ready for Issuance – OR #{orNumber} ({context.ReferenceNumber})",
+                        body: $"Payment verified for {context.ApplicantName} ({context.ServiceName}). Ready for document release.",
+                        actionUrl: $"/queue?applicationId={app.Id}",
+                        referenceId: $"APP_FOR_ISSUANCE:{app.Id}:{orNumber}",
+                        soundEvent: NotificationSoundEvents.EndorsedApplication,
+                        fieldOfficeId: null,
+                        excludeUserId: app.UserId,
+                        cancellationToken: cancellationToken);
+                }
+            }
         }
         catch (Exception ex)
         {
@@ -427,11 +553,13 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
             await CreateInAppNotificationAsync(
                 app.UserId,
                 app.TenantId,
+                NotificationType.ApplicationStatusUpdate,
                 $"Application Completed – Documents Ready ({context.ReferenceNumber})",
                 $"Your official {docLabel} for {context.ServiceName} has been issued.{csmUnlockInApp}",
                 $"/my-applications?applicationId={app.Id}",
                 $"APP_COMPLETED:{app.Id}",
-                cancellationToken);
+                soundEvent: NotificationSoundEvents.General,
+                cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {
@@ -913,39 +1041,94 @@ public class ApplicationEmailNotificationService : IApplicationEmailNotification
             .ToList();
     }
 
+    private static Guid? ResolveAssignedEvaluatorUserId(EDGE.Domain.Entities.Application app)
+    {
+        if (app.Histories == null || app.Histories.Count == 0)
+        {
+            return null;
+        }
+
+        var latestEvaluatorEntry = app.Histories
+            .Where(h => h.PerformedByUserId.HasValue && h.PerformedByUserId.Value != Guid.Empty &&
+                (!string.IsNullOrWhiteSpace(h.StaffRole) &&
+                 (h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase) ||
+                  h.StaffRole.Contains("Legal", StringComparison.OrdinalIgnoreCase))))
+            .OrderByDescending(h => h.Timestamp)
+            .FirstOrDefault();
+
+        return latestEvaluatorEntry?.PerformedByUserId;
+    }
+
     private async Task CreateInAppNotificationAsync(
         Guid? userId,
         Guid tenantId,
+        NotificationType type,
         string title,
         string body,
         string actionUrl,
         string referenceId,
-        CancellationToken cancellationToken)
+        string? soundEvent = null,
+        CancellationToken cancellationToken = default)
     {
         if (!userId.HasValue || userId.Value == Guid.Empty) return;
 
         try
         {
+            if (_inAppDispatcher != null)
+            {
+                await _inAppDispatcher.DispatchToUsersAsync(
+                    userIds: new[] { userId.Value },
+                    tenantId: tenantId != Guid.Empty ? tenantId : null,
+                    type: type,
+                    title: title,
+                    body: body,
+                    actionUrl: actionUrl,
+                    referenceId: referenceId,
+                    targetRole: "client",
+                    soundEvent: soundEvent,
+                    cancellationToken: cancellationToken);
+                return;
+            }
+
+            // Legacy fallback when IInAppNotificationDispatcher is omitted in isolated unit tests
             if (!await _applicationRepository.UserExistsAsync(userId.Value, cancellationToken))
             {
                 return;
             }
 
-            await _userNotificationRepository.CreateNotificationAsync(new UserNotification
+            var entity = new UserNotification
             {
+                Id = Guid.NewGuid(),
                 UserId = userId.Value,
                 TenantId = tenantId != Guid.Empty ? tenantId : null,
-                Type = NotificationType.ApplicationStatusUpdate,
+                Type = type,
                 Title = title,
                 Body = body,
                 ActionUrl = actionUrl,
                 ReferenceId = referenceId,
-                IsRead = false
-            }, cancellationToken);
+                IsRead = false,
+                CreatedAt = DateTime.UtcNow
+            };
+
+            await _userNotificationRepository.CreateNotificationAsync(entity, cancellationToken);
 
             if (_hubContext != null)
             {
-                await _hubContext.Clients.All.SendAsync("ReceiveNotification", "ApplicationStatusUpdate", cancellationToken);
+                var payload = new RealtimeNotificationPayload(
+                    Id: entity.Id,
+                    Type: entity.Type,
+                    TypeName: entity.Type.ToString(),
+                    Title: entity.Title,
+                    Body: entity.Body,
+                    ActionUrl: entity.ActionUrl,
+                    ReferenceId: entity.ReferenceId,
+                    TenantId: entity.TenantId,
+                    TargetRole: "client",
+                    SoundEvent: soundEvent ?? NotificationSoundEvents.FromNotificationType(entity.Type),
+                    IsRead: false,
+                    CreatedAt: entity.CreatedAt
+                );
+                await _hubContext.Clients.Group($"user_{userId.Value}").ReceiveNotification(payload);
             }
         }
         catch (Exception ex)

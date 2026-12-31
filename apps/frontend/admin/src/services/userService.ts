@@ -37,7 +37,62 @@ export interface CreateUserRequest {
   eSignature?: string;
   isSuperAdmin?: boolean;
   sendInvitation?: boolean;
+  sendWelcomeEmail?: boolean;
   redirectUrl?: string;
+}
+
+export interface CreateUserResponse extends User {
+  invitationSent?: boolean;
+  welcomeEmailSent?: boolean;
+  emailDeliveryMessage?: string | null;
+  temporaryPassword?: string | null;
+  resolvedRedirectUrl?: string | null;
+}
+
+export interface ResendOnboardingEmailPayload {
+  tenantId?: string;
+  resetTemporaryPassword?: boolean;
+  redirectUrl?: string;
+}
+
+export interface ResendOnboardingEmailResult {
+  userId: string;
+  email: string;
+  succeeded: boolean;
+  simulated: boolean;
+  message: string;
+  errorDetail?: string | null;
+  temporaryPassword?: string | null;
+  resolvedRedirectUrl?: string | null;
+}
+
+export interface ChangeUserEmailResult {
+  id: string;
+  authUserId: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  isSuperAdmin: boolean;
+  passwordProvisioned?: boolean;
+  temporaryPassword?: string | null;
+  emailNotificationSent?: boolean;
+  message?: string;
+}
+
+export interface AdminChangeUserPasswordPayload {
+  newPassword: string;
+  confirmPassword: string;
+  signOutOtherSessions?: boolean;
+}
+
+export interface AdminChangeUserPasswordResult {
+  userId: string;
+  email: string;
+  fullName: string;
+  passwordUpdated: boolean;
+  sessionsRevoked: boolean;
+  identityAccountProvisioned: boolean;
+  message: string;
 }
 
 export interface SyncedUserSummary {
@@ -85,8 +140,8 @@ export function useUserService() {
   /**
    * Creates a new user account via Clerk and syncs database & tenant membership.
    */
-  const createUser = async (data: CreateUserRequest): Promise<User> => {
-    return post<User, CreateUserRequest>('/api/v2/users', data);
+  const createUser = async (data: CreateUserRequest): Promise<CreateUserResponse> => {
+    return post<CreateUserResponse, CreateUserRequest>('/api/v2/users', data);
   };
 
   /**
@@ -118,6 +173,44 @@ export function useUserService() {
     return del<void>(`/api/v2/users/${id}`);
   };
 
+  const changeUserEmail = async (
+    id: string,
+    newEmail: string,
+    newPassword?: string
+  ): Promise<ChangeUserEmailResult> => {
+    return post<ChangeUserEmailResult, { newEmail: string; newPassword?: string }>(
+      `/api/v2/users/${id}/change-email`,
+      {
+        newEmail,
+        newPassword: newPassword && newPassword.trim().length > 0 ? newPassword.trim() : undefined,
+      }
+    );
+  };
+
+  const changeUserPassword = async (
+    id: string,
+    payload: AdminChangeUserPasswordPayload
+  ): Promise<AdminChangeUserPasswordResult> => {
+    return post<AdminChangeUserPasswordResult, AdminChangeUserPasswordPayload>(
+      `/api/v2/users/${id}/change-password`,
+      {
+        newPassword: payload.newPassword,
+        confirmPassword: payload.confirmPassword,
+        signOutOtherSessions: payload.signOutOtherSessions ?? true,
+      }
+    );
+  };
+
+  const resendOnboardingEmail = async (
+    id: string,
+    payload: ResendOnboardingEmailPayload = { resetTemporaryPassword: true }
+  ): Promise<ResendOnboardingEmailResult> => {
+    return post<ResendOnboardingEmailResult, ResendOnboardingEmailPayload>(
+      `/api/v2/users/${id}/resend-onboarding`,
+      payload
+    );
+  };
+
   return {
     useUsers,
     useUser,
@@ -127,5 +220,8 @@ export function useUserService() {
     updateUser,
     updateUserSuperAdmin,
     deleteUser,
+    changeUserEmail,
+    changeUserPassword,
+    resendOnboardingEmail,
   };
 }

@@ -3,10 +3,13 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Infrastructure.Printing.Helpers;
 using EDGE.Infrastructure.Printing.Models;
 using iText.Forms;
+using iText.IO.Font.Constants;
 using iText.IO.Image;
 using iText.Kernel.Colors;
+using iText.Kernel.Font;
 using iText.Kernel.Geom;
 using iText.Kernel.Pdf;
 using iText.Kernel.Pdf.Canvas;
@@ -173,6 +176,8 @@ public static class StatementOfAccountAcroFormFiller
                 // so iText does not paint opaque grey rectangles over the signatory area.
                 var preparedSigRect = SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, "PreparedBySignature");
                 var approvedSigRect = SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, "ApprovedBySignature");
+                var preparedNameRect = TryGetFieldRect(form, "PreparedBy");
+                var approvedNameRect = TryGetFieldRect(form, "ApprovedBy");
 
                 SignatoryImageHelper.ClearFieldBackground(form, "PreparedBy");
                 SignatoryImageHelper.ClearFieldBackground(form, "PreparedByPosition");
@@ -184,9 +189,21 @@ public static class StatementOfAccountAcroFormFiller
                 SetField(form, "ApprovedBy", model.ApprovedByName ?? "CHIEF, EOD");
                 SetField(form, "ApprovedByPosition", model.ApprovedByTitle ?? "Chief, Enforcement & Operations Division");
 
+                iText.Kernel.Geom.Rectangle? richRemarksRect = null;
                 if (!string.IsNullOrWhiteSpace(model.Remarks))
                 {
-                    SetField(form, "Remarks", model.Remarks);
+                    if (SoaRichTextParser.HasRichMarkup(model.Remarks))
+                    {
+                        richRemarksRect = SignatoryImageHelper.ExtractRectAndRemovePlaceholder(form, "Remarks");
+                        if (richRemarksRect == null)
+                        {
+                            SetField(form, "Remarks", SoaRichTextParser.StripFormatting(model.Remarks));
+                        }
+                    }
+                    else
+                    {
+                        SetField(form, "Remarks", model.Remarks);
+                    }
                 }
 
                 // 7. Line Items in Fee Matrix (Particular 1 via AcroForm + Particular 2 & 3 geometry captured for canvas)
@@ -194,6 +211,9 @@ public static class StatementOfAccountAcroFormFiller
                 var particular1PeriodRect = TryGetFieldRect(form, "NoYears1") ?? new Rectangle(218.1f, 659.4f, 72.1f, 6.4f);
                 var extraColumnStamps = new List<CanvasDetailStamp>();
                 FillLineItems(form, model, extraColumnStamps);
+
+                // Strip any remaining unpopulated push-button placeholder widgets before flattening
+                SignatoryImageHelper.RemoveAllPushButtonPlaceholders(form);
 
                 // Flatten all form fields to bake text permanently into the official template
                 form.FlattenFields();
@@ -246,19 +266,23 @@ public static class StatementOfAccountAcroFormFiller
                             544.6f, 755.5f,
                             TextAlignment.RIGHT);
                     }
+
+                    // Rich-text styled SOA Notes / Remarks (bold, italic, underline, custom color)
+                    if (richRemarksRect != null && !string.IsNullOrWhiteSpace(model.Remarks))
+                    {
+                        DrawRichRemarks(pageCanvas, richRemarksRect, model.Remarks);
+                    }
                 }
 
-                // 8B. Stamp staff e-signatures cleanly above signatory names when available
+                // 8B. Stamp staff e-signatures cleanly strictly above signatory names when available
                 var preparedSigBytes = model.PreparedBySignatureBytes
                     ?? SignatoryImageHelper.TryDecodeInlineSignatureBytes(model.PreparedBySignature);
                 if (preparedSigBytes != null && preparedSigRect != null)
                 {
-                    // PreparedBy text sits at the bottom ~8.5pt of PreparedBySignature; place image strictly above it
-                    var targetRect = new iText.Kernel.Geom.Rectangle(
-                        preparedSigRect.GetX(),
-                        preparedSigRect.GetY() + 8.5f,
-                        preparedSigRect.GetWidth(),
-                        Math.Max(10f, preparedSigRect.GetHeight() - 8.5f));
+                    var targetRect = SignatoryImageHelper.ComputeSignatureRectAboveName(
+                        preparedSigRect,
+                        preparedNameRect,
+                        fallbackBottomLift: 8.5f);
                     SignatoryImageHelper.StampSignatureCentered(pdfDoc, page, targetRect, preparedSigBytes);
                 }
 
@@ -266,21 +290,17 @@ public static class StatementOfAccountAcroFormFiller
                     ?? SignatoryImageHelper.TryDecodeInlineSignatureBytes(model.ApprovedBySignature);
                 if (approvedSigBytes != null && approvedSigRect != null)
                 {
-                    // ApprovedBy text sits at the bottom ~9pt of ApprovedBySignature; place image strictly above it
-                    var targetRect = new iText.Kernel.Geom.Rectangle(
-                        approvedSigRect.GetX(),
-                        approvedSigRect.GetY() + 9.0f,
-                        approvedSigRect.GetWidth(),
-                        Math.Max(10f, approvedSigRect.GetHeight() - 9.0f));
+                    var targetRect = SignatoryImageHelper.ComputeSignatureRectAboveName(
+                        approvedSigRect,
+                        approvedNameRect,
+                        fallbackBottomLift: 9.0f);
                     SignatoryImageHelper.StampSignatureCentered(pdfDoc, page, targetRect, approvedSigBytes);
                 }
             }
 
             // 9. Render TOTAL amount in the TOTAL row (baseline y ≈ 316.5f, x ≈ 544.6f)
-            // On multi-sheet SOAs, render each sheet's subtotal in the TOTAL row, and on the final page also stamp
-            // the overall GRAND TOTAL across all sheets so Accountant/Cashier never double-count.
-            var shouldRenderTotalRow = (model.TotalPages > 1 || string.IsNullOrWhiteSpace(model.OrNo))
-                && model.TotalAmount.HasValue && model.TotalAmount.Value > 0;
+            // Always stamp the SOA total amount on single-page and multi-sheet SOAs (even when an OR is recorded).
+            var shouldRenderTotalRow = model.TotalAmount.HasValue && model.TotalAmount.Value > 0;
             if (shouldRenderTotalRow || (model.TotalPages > 1 && model.PageNumber == model.TotalPages && model.OverallGrandTotal.HasValue && model.OverallGrandTotal.Value > 0))
             {
                 var page = pdfDoc.GetFirstPage();
@@ -565,14 +585,16 @@ public static class StatementOfAccountAcroFormFiller
         bool bold)
     {
         if (string.IsNullOrWhiteSpace(value)) return;
-        var text = value.Trim();
-        var maxChars = Math.Max(6, (int)(width / (fontSize * 0.52f)));
-        if (text.Length > maxChars)
-        {
-            text = text[..Math.Max(1, maxChars - 1)] + "…";
-        }
+        var text = AcroFormTextFitHelper.NormalizeForPdfText(value);
+        if (string.IsNullOrWhiteSpace(text)) return;
 
-        var paragraph = new Paragraph(text).SetFontSize(fontSize);
+        float usableWidth = Math.Max(8f, width - 3f);
+        float estimatedWidth = text.Length * fontSize * 0.52f;
+        float fittedSize = estimatedWidth > usableWidth && estimatedWidth > 0.01f
+            ? Math.Clamp(fontSize * (usableWidth / estimatedWidth), 4.5f, fontSize)
+            : fontSize;
+
+        var paragraph = new Paragraph(text).SetFontSize(fittedSize);
         if (bold) paragraph.SetBold();
 
         float anchorX = alignment switch
@@ -581,18 +603,18 @@ public static class StatementOfAccountAcroFormFiller
             TextAlignment.RIGHT => x + width - 1.5f,
             _ => x + 1.5f
         };
-        float baselineY = y + Math.Max(1.0f, (height - fontSize) / 2f) + 0.5f;
+        float baselineY = y + Math.Max(1.0f, (height - fittedSize) / 2f) + 0.5f;
         layoutCanvas.ShowTextAligned(paragraph, anchorX, baselineY, alignment);
+    }
+
+    private static void DrawRichRemarks(PdfCanvas pageCanvas, Rectangle rect, string rawRemarks)
+    {
+        PdfRichTextRenderer.DrawRichText(pageCanvas, rect, rawRemarks);
     }
 
     private static void SetField(PdfAcroForm form, string fieldName, string? value)
     {
-        if (string.IsNullOrWhiteSpace(value)) return;
-        var field = form.GetField(fieldName);
-        if (field != null)
-        {
-            field.SetValue(value);
-        }
+        AcroFormTextFitHelper.SetFieldFitted(form, fieldName, value);
     }
 
     private static void DrawCheckbox(PdfCanvas canvas, float x, float y, float w, float h, float boxSize, bool isChecked)

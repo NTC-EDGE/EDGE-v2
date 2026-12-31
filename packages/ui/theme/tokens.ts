@@ -113,6 +113,7 @@ export const LIGHT_COLORS: ThemeColors = {
   text: '#0F172A', // Slate 900 primary text
   textMuted: '#64748B', // Slate 500 secondary text
   subtext: '#64748B', // Alias for textMuted
+  placeholder: 'rgba(100, 116, 139, 0.50)', // Soft unmistakable hint color
   border: '#E2E8F0', // Slate 200 border
 };
 
@@ -191,6 +192,7 @@ export const DARK_COLORS: ThemeColors = {
   text: '#F8FAFC', // Slate 50 primary text
   textMuted: '#94A3B8', // Slate 400 secondary text
   subtext: '#94A3B8', // Alias for textMuted in dark mode
+  placeholder: 'rgba(148, 163, 184, 0.46)', // Soft unmistakable hint color in dark mode
   border: '#334155', // Slate 700 dark border
 };
 

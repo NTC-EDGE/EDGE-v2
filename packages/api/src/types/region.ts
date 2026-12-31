@@ -16,7 +16,14 @@ export interface RegionOption {
 
 export type { ApiResponse };
 
+export type SoaApprovalSignatoryMode =
+  | 'ApprovingOfficer'
+  | 'RegionalDirector'
+  | 'ChiefEod';
+
 export interface ReportSignatoriesDto {
+  commissionerName: string;
+  commissionerTitle: string;
   regionalDirectorName: string;
   regionalDirectorTitle: string;
   chiefEodName: string;
@@ -51,8 +58,12 @@ export interface RegionalConfigDto {
   requireFeedbackBeforeRelease?: boolean;
   allowSystemAdminDataVisibility?: boolean;
   allowCombinationApplications?: boolean;
+  allowAssessmentApplications?: boolean;
   chargeDuplicateFeeOnCombinedRenewal?: boolean;
+  requireIssuanceApprovalChain?: boolean;
+  returnToEvaluatorAfterRdApproval?: boolean;
   endorsementOnlyEvaluationRoles?: string[];
+  soaApprovalSignatoryMode?: SoaApprovalSignatoryMode;
   reportSignatories?: ReportSignatoriesDto;
 }
 
@@ -67,4 +78,5 @@ export interface ClientServiceVisibilitySummaryDto {
   globallyHiddenServiceIds: string[];
   tenantVisibilityMap: Record<string, ServicePrerequisiteVisibilityDto>;
   tenantCombinationApplicationsMap?: Record<string, boolean>;
+  tenantAssessmentApplicationsMap?: Record<string, boolean>;
 }

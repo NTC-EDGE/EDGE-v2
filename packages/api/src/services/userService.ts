@@ -22,6 +22,7 @@ export interface CreateUserApiRequest {
   eSignature?: string;
   isSuperAdmin?: boolean;
   sendInvitation?: boolean;
+  sendWelcomeEmail?: boolean;
   redirectUrl?: string;
 }
 
@@ -42,7 +43,46 @@ export interface CreateUserApiResponse {
   position?: string;
   designation?: string;
   isSuperAdmin: boolean;
+  invitationSent?: boolean;
+  welcomeEmailSent?: boolean;
+  emailDeliveryMessage?: string | null;
+  temporaryPassword?: string | null;
+  resolvedRedirectUrl?: string | null;
+  hasTransactions?: boolean;
   createdAt: string;
+}
+
+export interface AdminChangeUserPasswordRequest {
+  newPassword: string;
+  confirmPassword: string;
+  signOutOtherSessions?: boolean;
+}
+
+export interface AdminChangeUserPasswordResult {
+  userId: string;
+  email: string;
+  fullName: string;
+  passwordUpdated: boolean;
+  sessionsRevoked: boolean;
+  identityAccountProvisioned: boolean;
+  message: string;
+}
+
+export interface ResendOnboardingEmailRequest {
+  tenantId?: string;
+  resetTemporaryPassword?: boolean;
+  redirectUrl?: string;
+}
+
+export interface ResendOnboardingEmailResponse {
+  userId: string;
+  email: string;
+  succeeded: boolean;
+  simulated: boolean;
+  message: string;
+  errorDetail?: string | null;
+  temporaryPassword?: string | null;
+  resolvedRedirectUrl?: string | null;
 }
 
 export interface UpdateUserApiRequest {
@@ -183,15 +223,74 @@ export const userService = {
   },
 
   /**
-   * Change a user's primary login email in database and Clerk identity provider
+   * Resend staff onboarding email (optionally issuing a fresh temporary password)
    */
-  async changeUserEmail(id: string, newEmail: string) {
+  async resendOnboardingEmail(id: string, data?: ResendOnboardingEmailRequest) {
     return safeAsync(async () => {
-      const response = await apiClient.post<CreateUserApiResponse>(`/api/v2/users/${id}/change-email`, {
+      const response = await apiClient.post<ResendOnboardingEmailResponse>(
+        `/api/v2/users/${id}/resend-onboarding`,
+        data ?? { resetTemporaryPassword: true }
+      );
+      return response.data;
+    }, 'Failed to resend onboarding email');
+  },
+
+  /**
+   * Change a user's primary login email in database and identity provider
+   */
+  async changeUserEmail(id: string, newEmail: string, newPassword?: string) {
+    return safeAsync(async () => {
+      const response = await apiClient.post<
+        CreateUserApiResponse & {
+          passwordProvisioned?: boolean;
+          temporaryPassword?: string | null;
+          emailNotificationSent?: boolean;
+          message?: string;
+        }
+      >(`/api/v2/users/${id}/change-email`, {
         newEmail,
+        newPassword: newPassword && newPassword.trim().length > 0 ? newPassword.trim() : undefined,
       });
       return response.data;
     }, 'Failed to change login email');
+  },
+
+  /**
+   * Request a 6-digit verification code sent to the new email address for self-service email change
+   */
+  async requestMyEmailChangeCode(newEmail: string) {
+    return safeAsync(async () => {
+      const response = await apiClient.post<{
+        newEmail: string;
+        codeSent: boolean;
+        expiresInMinutes: number;
+        message: string;
+      }>('/api/v2/users/me/change-email/request-code', {
+        newEmail,
+      });
+      return response.data;
+    }, 'Failed to send verification code');
+  },
+
+  /**
+   * Confirm self-service login email change using the 6-digit verification code
+   */
+  async confirmMyEmailChange(newEmail: string, code: string, newPassword?: string) {
+    return safeAsync(async () => {
+      const response = await apiClient.post<
+        CreateUserApiResponse & {
+          passwordProvisioned?: boolean;
+          temporaryPassword?: string | null;
+          emailNotificationSent?: boolean;
+          message?: string;
+        }
+      >('/api/v2/users/me/change-email/confirm', {
+        newEmail,
+        code,
+        newPassword: newPassword && newPassword.trim().length > 0 ? newPassword.trim() : undefined,
+      });
+      return response.data;
+    }, 'Failed to update login email');
   },
 
   /**
@@ -214,6 +313,23 @@ export const userService = {
       }
       return [];
     }, 'Failed to fetch users');
+  },
+
+  /**
+   * Set a new sign-in password for a user account (write-only; never reveals existing password)
+   */
+  async adminChangeUserPassword(id: string, payload: AdminChangeUserPasswordRequest) {
+    return safeAsync(async () => {
+      const response = await apiClient.post<AdminChangeUserPasswordResult>(
+        `/api/v2/users/${id}/change-password`,
+        {
+          newPassword: payload.newPassword,
+          confirmPassword: payload.confirmPassword,
+          signOutOtherSessions: payload.signOutOtherSessions ?? true,
+        }
+      );
+      return response.data;
+    }, 'Failed to update user password');
   },
 
   /**

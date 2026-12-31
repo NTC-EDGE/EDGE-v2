@@ -1,13 +1,14 @@
 import React from "react";
-import { Lock, CheckCircle2, Unlock, Key, Mail, ShieldCheck, RefreshCw, Loader2 } from "lucide-react";
+import { Lock, CheckCircle2, Unlock, Key, ShieldCheck, RefreshCw, Loader2 } from "lucide-react";
 import { GlobalSupportUser } from "@edge/api";
 import { Button } from "@/components/ui/button";
 
 interface HealthTabProps {
   user: GlobalSupportUser;
   actionLoading: boolean;
+  canChangePassword?: boolean;
   onUnlockAccount: (userId: string) => void;
-  onResetPassword: (userId: string) => void;
+  onChangePassword: (user: GlobalSupportUser) => void;
   onToggleMfa: (userId: string, currentMfa: boolean) => void;
   onRevokeSessions: (userId: string) => void;
 }
@@ -15,8 +16,9 @@ interface HealthTabProps {
 export function HealthTab({
   user,
   actionLoading,
+  canChangePassword = true,
   onUnlockAccount,
-  onResetPassword,
+  onChangePassword,
   onToggleMfa,
   onRevokeSessions,
 }: HealthTabProps) {
@@ -68,24 +70,24 @@ export function HealthTab({
           </Button>
         </div>
 
-        {/* Card 2: Password Reset */}
+        {/* Card 2: Change Password (Write-Only) */}
         <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-3">
           <div className="flex items-center gap-2">
             <div className="p-2 rounded-lg bg-indigo-500/20 text-indigo-500 dark:text-indigo-400">
               <Key className="w-4 h-4" />
             </div>
             <div>
-              <h4 className="font-semibold text-slate-900 dark:text-white text-sm">Password Reset Dispatch</h4>
-              <p className="text-[11px] text-slate-600 dark:text-slate-400">Send an emergency password reset link to user email.</p>
+              <h4 className="font-semibold text-slate-900 dark:text-white text-sm">Change Password</h4>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">Set a new sign-in password without viewing the current one.</p>
             </div>
           </div>
           <Button
-            onClick={() => onResetPassword(user.id)}
-            disabled={actionLoading}
+            onClick={() => onChangePassword(user)}
+            disabled={actionLoading || !canChangePassword}
             className="w-full bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-medium text-xs py-2 rounded-lg border border-slate-300 dark:border-slate-700 flex items-center justify-center gap-2"
           >
-            {actionLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Mail className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />}
-            <span>Send Password Reset Email</span>
+            {actionLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Key className="w-3.5 h-3.5 text-indigo-500 dark:text-indigo-400" />}
+            <span>Change Password</span>
           </Button>
         </div>
 

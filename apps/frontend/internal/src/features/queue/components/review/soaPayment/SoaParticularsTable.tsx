@@ -1,6 +1,16 @@
 import React, { useState, useEffect } from "react";
 import { View, Text, TextInput, Pressable, Platform, useWindowDimensions } from "react-native";
-import { useTheme, COLORS, RADIUS, TYPOGRAPHY, Icon as Lucide, DatePickerInput, toast } from "@edge/ui";
+import {
+  useTheme,
+  COLORS,
+  RADIUS,
+  TYPOGRAPHY,
+  Icon as Lucide,
+  DatePickerInput,
+  RichSoaNoteEditor,
+  RichSoaNoteText,
+  toast,
+} from "@edge/ui";
 import {
   extractOrNumbers,
   useTenantConfig,
@@ -70,7 +80,8 @@ export function SoaParticularsTable({
 
   const { config: tenantConfig } = useTenantConfig(app.tenantId);
   const { notes: tenantSoaNotes } = useSoaNotes({ tenantId: app.tenantId, enabled: editingRemarks });
-  const allowManualSoaNumber = tenantConfig.allowManualSoaNumber === true;
+  const isAssessmentOnly = app.intent === 'AssessmentOnly' || app.isAssessmentOnly === true;
+  const allowManualSoaNumber = !isAssessmentOnly && tenantConfig.allowManualSoaNumber === true;
   const [editingSoaNumber, setEditingSoaNumber] = useState(false);
   const [soaNumberDraft, setSoaNumberDraft] = useState("");
   const [optimisticSoaNumber, setOptimisticSoaNumber] = useState<string | null>(null);
@@ -129,14 +140,16 @@ export function SoaParticularsTable({
 
   useEffect(() => {
     if (optimisticRemarks !== null) {
-      const serverRemarks = (activeSoaRecord?.remarks || activeSoaRecord?.soaNoteText || app.soaRemarks || app.soaNoteText || app.remarks || "").trim();
+      const serverRemarks = (activeSoaRecord?.remarks || activeSoaRecord?.soaNoteText || app.soaRemarks || app.soaNoteText || "").trim();
       if (serverRemarks === optimisticRemarks) {
         setOptimisticRemarks(null);
       }
     }
-  }, [activeSoaRecord?.remarks, activeSoaRecord?.soaNoteText, app.soaRemarks, app.soaNoteText, app.remarks, optimisticRemarks]);
+  }, [activeSoaRecord?.remarks, activeSoaRecord?.soaNoteText, app.soaRemarks, app.soaNoteText, optimisticRemarks]);
 
-  const displayedSoaNumber = optimisticSoaNumber ?? activeSoaRecord?.soaNumber ?? app.soaNumber;
+  const displayedSoaNumber = isAssessmentOnly
+    ? ''
+    : (optimisticSoaNumber ?? activeSoaRecord?.soaNumber ?? app.soaNumber);
   const displayedSoaItems = activeSoaRecord?.items && activeSoaRecord.items.length > 0
     ? activeSoaRecord.items
     : app.soaItems;
@@ -152,9 +165,17 @@ export function SoaParticularsTable({
     activeSoaRecord?.soaNoteText ||
     app.soaRemarks ||
     app.soaNoteText ||
-    app.remarks ||
     "";
   const displayedRemarks = optimisticRemarks !== null ? optimisticRemarks : rawServerRemarks;
+
+  const activeSoaStatusNormalized = (activeSoaRecord?.status ?? app.soaStatus ?? "").trim().toLowerCase();
+  const isSoaApproved =
+    activeSoaStatusNormalized === "approved" ||
+    activeSoaStatusNormalized === "paid" ||
+    app.status === "PendingPayment" ||
+    app.status === "ForIssuance" ||
+    app.status === "Approved" ||
+    app.status === "Completed";
 
   useEffect(() => {
     if (!editingDueDate) {
@@ -305,9 +326,28 @@ export function SoaParticularsTable({
     >
       <View style={{ flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', flexWrap: 'wrap', gap: 12, marginBottom: 12 }}>
         <View style={{ flex: 1, minWidth: isCompactTable ? 0 : 220 }}>
-          <Text style={[styles.billingLabel, { color: isDark ? colors.brand[500] : colors.brand[700] }]}>OFFICIAL BILLING RECORD</Text>
+          <Text style={[styles.billingLabel, { color: isDark ? colors.brand[500] : colors.brand[700] }]}>
+            {isAssessmentOnly ? 'PRELIMINARY FEE ASSESSMENT' : 'OFFICIAL BILLING RECORD'}
+          </Text>
           <Text style={[styles.billingTitle, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>Statement of Account</Text>
-          {displayedSoaNumber !== null && displayedSoaNumber !== undefined && displayedSoaNumber.trim().length > 0 ? (
+          {isAssessmentOnly ? (
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
+              <View
+                style={{
+                  paddingHorizontal: 8,
+                  paddingVertical: 3,
+                  borderRadius: RADIUS.xs,
+                  backgroundColor: isDark ? 'rgba(124, 58, 237, 0.22)' : '#F5F3FF',
+                  borderWidth: 1,
+                  borderColor: isDark ? '#8B5CF6' : '#DDD6FE',
+                }}
+              >
+                <Text style={{ fontSize: 11, fontWeight: '700', color: isDark ? '#C4B5FD' : '#6D28D9' }}>
+                  For Assessment Only — No SOA Number
+                </Text>
+              </View>
+            </View>
+          ) : displayedSoaNumber !== null && displayedSoaNumber !== undefined && displayedSoaNumber.trim().length > 0 ? (
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
               {editingSoaNumber ? (
                 <View style={styles.inlineEditRow}>
@@ -527,7 +567,7 @@ export function SoaParticularsTable({
 
         {/* Consolidated Action buttons toolbar */}
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {isEditable && !hasPayment && !isForAccountant && (app.status === 'Evaluating' || app.status === 'Returned' || isSoaReturned) ? (
+          {isEditable && !hasPayment && !isForAccountant && (app.status === 'Evaluating' || app.status === 'ReturnedForEvaluation' || isSoaReturned) ? (
             <Pressable
               style={[
                 styles.soaActionBtn,
@@ -685,7 +725,7 @@ export function SoaParticularsTable({
 
       {isMultiParticularSoa ? (
         <SoaMultiParticularMatrixCard
-          soaNumber={displayedSoaNumber}
+          soaNumber={isAssessmentOnly ? undefined : displayedSoaNumber}
           items={displayedSoaItems.map((item) => ({
             particular: item.particular,
             code: item.code,
@@ -700,7 +740,9 @@ export function SoaParticularsTable({
         />
       ) : isCompactTable ? (
         <View style={styles.feeMobileList}>
-          {displayedSoaItems.map((item: SoaItem, idx: number) => (
+          {displayedSoaItems.map((item: SoaItem, idx: number) => {
+            const showYearsColumn = displayedSoaItems.some((row) => row.validityYears > 0);
+            return (
             <View
               key={idx}
               style={[
@@ -725,12 +767,14 @@ export function SoaParticularsTable({
                 </Text>
               </View>
               <View style={[styles.feeMobileMetaGrid, { borderTopColor: isDark ? colors.neutral[700] : colors.neutral[200] }]}>
-                <View style={styles.feeMobileMetaCell}>
-                  <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>YEARS</Text>
-                  <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
-                    {item.validityYears > 0 ? item.validityYears : '—'}
-                  </Text>
-                </View>
+                {showYearsColumn && (
+                  <View style={styles.feeMobileMetaCell}>
+                    <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>YEARS</Text>
+                    <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
+                      {item.validityYears > 0 ? item.validityYears : '—'}
+                    </Text>
+                  </View>
+                )}
                 <View style={styles.feeMobileMetaCell}>
                   <Text style={[styles.feeMobileMetaLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>%</Text>
                   <Text style={[styles.feeMobileMetaValue, { color: isDark ? colors.neutral[200] : colors.neutral[800] }]}>
@@ -751,12 +795,18 @@ export function SoaParticularsTable({
                 </View>
               </View>
             </View>
-          ))}
+            );
+          })}
         </View>
-      ) : (
+      ) : (() => {
+        const showYearsColumn = displayedSoaItems.some((row) => row.validityYears > 0);
+        const tableHeaders = showYearsColumn
+          ? ["Particular", "No. of Years", "%", "No. of Units", "Fees", "Amount"]
+          : ["Particular", "%", "No. of Units", "Fees", "Amount"];
+        return (
         <View style={[styles.feeTable, { borderColor: isDark ? colors.neutral[700] : colors.neutral[200] }]}>
           <View style={[styles.feeTableHeader, { backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50] }]}>
-            {["Particular", "No. of Years", "%", "No. of Units", "Fees", "Amount"].map((col) => (
+            {tableHeaders.map((col) => (
               <Text
                 key={col}
                 style={[
@@ -775,16 +825,18 @@ export function SoaParticularsTable({
             <View key={idx} style={[styles.feeTableRow, { borderTopColor: isDark ? colors.neutral[800] : colors.neutral[100] }]}>
               <View style={{ flex: 2 }}>
                 <Text style={[styles.feeParticularName, { color: isDark ? colors.neutral[100] : colors.neutral[900] }]}>{item.particular}</Text>
-                {item.validityYears > 0 && (
+                {showYearsColumn && item.validityYears > 0 && (
                   <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>
                     Validity • {item.validityYears} Year(s)
                   </Text>
                 )}
                 <Text style={[styles.feeParticularSub, { color: isDark ? colors.neutral[500] : colors.neutral[400] }]}>Code: {item.code}</Text>
               </View>
-              <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
-                {item.validityYears > 0 ? item.validityYears : '—'}
-              </Text>
+              {showYearsColumn && (
+                <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
+                  {item.validityYears > 0 ? item.validityYears : '—'}
+                </Text>
+              )}
               <Text style={[styles.feeTableCell, { flex: 1, color: isDark ? colors.neutral[200] : colors.neutral[700] }]}>
                 {item.percentage}
               </Text>
@@ -800,7 +852,8 @@ export function SoaParticularsTable({
             </View>
           ))}
         </View>
-      )}
+        );
+      })()}
 
       <View
         style={[
@@ -961,9 +1014,34 @@ export function SoaParticularsTable({
                 <Text style={[styles.dueDateHighlightLabel, { color: isDark ? colors.neutral[300] : colors.neutral[700] }]}>
                   SOA REMARKS & INSTRUCTIONS:
                 </Text>
+                {(isSoaApproved || hasPayment) && (
+                  <View
+                    style={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 4,
+                      paddingHorizontal: 7,
+                      paddingVertical: 2,
+                      borderRadius: 999,
+                      backgroundColor: isDark ? colors.neutral[700] : '#E2E8F0',
+                    }}
+                  >
+                    <Lucide name="lock" size={10} color={isDark ? colors.neutral[300] : '#475569'} />
+                    <Text
+                      style={{
+                        fontFamily: TYPOGRAPHY.fonts.primary,
+                        fontSize: 10,
+                        fontWeight: '700',
+                        color: isDark ? colors.neutral[300] : '#475569',
+                      }}
+                    >
+                      Locked
+                    </Text>
+                  </View>
+                )}
               </View>
 
-              {isEditable && !hasPayment && !isForAccountant && !editingRemarks && (
+              {isEditable && !hasPayment && !isSoaApproved && !isForAccountant && !editingRemarks && (
                 <Pressable
                   style={[
                     styles.editDueDateBtn,
@@ -1038,24 +1116,13 @@ export function SoaParticularsTable({
                   </View>
                 )}
 
-                <TextInput
-                  style={[
-                    styles.remarksInputCompact,
-                    {
-                      minHeight: 68,
-                      textAlignVertical: 'top',
-                      backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral.white,
-                      color: isDark ? colors.neutral[100] : colors.neutral[900],
-                      borderColor: isDark ? colors.neutral[600] : colors.neutral[300],
-                    },
-                  ]}
-                  multiline
-                  numberOfLines={3}
+                <RichSoaNoteEditor
                   value={remarksDraft}
                   onChangeText={setRemarksDraft}
+                  numberOfLines={3}
+                  minHeight={80}
                   placeholder="Enter SOA remarks or payment instructions..."
-                  placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
-                  autoFocus
+                  disabled={isSavingRemarks}
                 />
 
                 <View style={styles.inlineEditActions}>
@@ -1115,16 +1182,15 @@ export function SoaParticularsTable({
             ) : (
               <View style={{ marginTop: 6, paddingHorizontal: 2 }}>
                 {displayedRemarks ? (
-                  <Text
+                  <RichSoaNoteText
+                    value={displayedRemarks}
                     style={{
                       fontSize: 12,
                       lineHeight: 18,
                       color: isDark ? colors.neutral[200] : colors.neutral[800],
                       fontFamily: TYPOGRAPHY.fonts.primary,
                     }}
-                  >
-                    {displayedRemarks}
-                  </Text>
+                  />
                 ) : (
                   <Text
                     style={{

@@ -10,6 +10,7 @@ declare module 'react-native' {
     transition?: string;
     backgroundImage?: string;
     boxShadow?: string;
+    backdropFilter?: string;
   }
   interface TextStyle {
     cursor?: 'auto' | 'pointer' | 'default' | 'not-allowed';

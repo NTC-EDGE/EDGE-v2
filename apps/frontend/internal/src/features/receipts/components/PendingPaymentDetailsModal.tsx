@@ -17,8 +17,12 @@ import {
   parsePaymentBreakdown,
   storageService,
   applicationService,
+  buildAuthenticatedPrintUrl,
+  isUuidString,
 } from '@edge/api';
 import { DocumentPreviewModal, DocumentPreviewFile } from '../../../shared/components/DocumentPreviewModal';
+import { SummaryRow } from '../../../shared/formPreview/components/SummaryRow';
+import { formatFieldKey } from '../../../shared/formPreview/core/formPreviewHelpers';
 
 interface PendingPaymentDetailsModalProps {
   visible: boolean;
@@ -107,15 +111,29 @@ export function PendingPaymentDetailsModal({
 
   const handleOpenPrintOp = () => {
     if (payment.applicationId) {
-      const url = applicationService.getOpPrintUrl(payment.applicationId);
-      if (typeof window !== 'undefined') {
-        const win = window.open(url, '_blank');
-        if (win !== null) {
-          win.focus();
+      const appId = payment.applicationId;
+      void (async () => {
+        if (typeof window !== 'undefined') {
+          const [pdfBlob, pdfErr] = await applicationService.previewOpPdf(appId);
+          if (pdfBlob !== null && pdfErr === null && typeof URL !== 'undefined') {
+            const blobUrl = URL.createObjectURL(new Blob([pdfBlob], { type: 'application/pdf' }));
+            const win = window.open(blobUrl, '_blank');
+            if (win !== null) {
+              win.focus();
+              setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+              return;
+            }
+          }
+          const url = await buildAuthenticatedPrintUrl(applicationService.getOpPrintUrl(appId));
+          const win = window.open(url, '_blank');
+          if (win !== null) {
+            win.focus();
+          }
+        } else {
+          const url = await buildAuthenticatedPrintUrl(applicationService.getOpPrintUrl(appId));
+          void Linking.openURL(url);
         }
-      } else {
-        Linking.openURL(url);
-      }
+      })();
     }
   };
 
@@ -771,17 +789,23 @@ export function PendingPaymentDetailsModal({
                   </View>
 
                   {primaryApplicant?.formFieldValues && primaryApplicant.formFieldValues.length > 0 ? (
-                    <View style={styles.fieldValuesGrid}>
-                      {primaryApplicant.formFieldValues.map((fv, fIdx) => (
-                        <View key={fIdx} style={styles.fieldValueItem}>
-                          <Text style={[styles.fieldValueLabel, { color: colors.textMuted }]}>
-                            {fv.fieldLabel || fv.fieldId}
-                          </Text>
-                          <Text style={[styles.fieldValueText, { color: colors.text }]}>
-                            {fv.value || 'None'}
-                          </Text>
-                        </View>
-                      ))}
+                    <View style={{ width: '100%' }}>
+                      {primaryApplicant.formFieldValues.map((fv, fIdx) => {
+                        const rawLabel = (fv.fieldLabel || '').trim();
+                        const resolvedLabel =
+                          rawLabel.length > 0 && !isUuidString(rawLabel)
+                            ? rawLabel
+                            : fv.fieldId && !isUuidString(fv.fieldId)
+                              ? formatFieldKey(fv.fieldId)
+                              : 'Application Detail';
+                        return (
+                          <SummaryRow
+                            key={fv.fieldId || `${resolvedLabel}-${fIdx}`}
+                            label={resolvedLabel}
+                            value={fv.value}
+                          />
+                        );
+                      })}
                     </View>
                   ) : (
                     <View style={styles.emptyTableBox}>

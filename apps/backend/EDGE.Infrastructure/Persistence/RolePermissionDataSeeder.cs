@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Application.TenantMembers.Queries;
 using EDGE.Domain.Authorization;
 using EDGE.Domain.Constants;
 using EDGE.Domain.Entities;
@@ -378,10 +379,30 @@ public static class RolePermissionDataSeeder
             targetRolePermissions.Add((actualAdminRoleId, permDef.Key));
         }
 
-        // Ensure every role in the database (including custom tenant roles) has ReadTenants permission to access tenant & field office endpoints
+        // Ensure every role in the database (including custom tenant roles) has ReadTenants permission,
+        // and every internal staff role (non-client) can access Chat and Meetings.
+        var collaborationPermissions = new[]
+        {
+            Permissions.ReadChat,
+            Permissions.CreateChat,
+            Permissions.ManageChatParticipants,
+            Permissions.SendChat,
+            Permissions.ReadMeetings,
+            Permissions.CreateMeetings,
+            Permissions.ManageMeetingParticipants,
+            Permissions.ManageMeetingHostControls,
+        };
+
         foreach (var dbRole in dbRoles)
         {
             targetRolePermissions.Add((dbRole.Id, Permissions.ReadTenants));
+            if (!GetMembersByTenantQueryHandler.IsExcludedNonEmployeeRole(dbRole.Key, dbRole.Name))
+            {
+                foreach (var collabPerm in collaborationPermissions)
+                {
+                    targetRolePermissions.Add((dbRole.Id, collabPerm));
+                }
+            }
         }
 
         var uniqueTargetRolePermissions = targetRolePermissions.Distinct().ToList();

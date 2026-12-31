@@ -28,7 +28,8 @@ public class AeronauticalLicenseSubCalculator : ILicenseSubCategoryCalculator
         var isModification = appType.SafeContains("MODIFICATION");
         var isAircraft = appType.SafeContains("Aircraft");
 
-        var powerTier = LicenseCalculationHelper.ResolvePowerTier(element);
+        var powerTier = LicenseCalculationHelper.ResolvePowerTier(element, request.TechnicalContext);
+        var isAdminModOnly = LicenseCalculationHelper.IsAdministrativeModificationOnly(request.TechnicalContext);
 
         if (isAircraft)
         {
@@ -43,9 +44,12 @@ public class AeronauticalLicenseSubCalculator : ILicenseSubCategoryCalculator
             if (isModification)
             {
                 lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Aircraft Station License Modification Filing Fee", 1, 1, FeeConstants.Amounts.AeroFilingFee, FeeConstants.Amounts.AeroFilingFee));
-                lineItems.Add(new CalculatedFeeLineItemDto($"Construction Permit Fee ({powerTier})", FeeConstants.Codes.ConstructionPermit, "Aircraft Station Construction Permit Fee", 1, 1, cpfRate, cpfRate));
+                if (!isAdminModOnly)
+                {
+                    lineItems.Add(new CalculatedFeeLineItemDto($"Construction Permit Fee ({powerTier})", FeeConstants.Codes.ConstructionPermit, "Aircraft Station Construction Permit Fee", 1, 1, cpfRate, cpfRate));
+                }
                 lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Aircraft Station License Modification Fee", 1, 1, FeeConstants.Amounts.AeroModificationFee, FeeConstants.Amounts.AeroModificationFee));
-                return FeeConstants.Formulas.LicenseAeroAircraftModification;
+                return isAdminModOnly ? FeeConstants.Formulas.LicenseOtherModificationAdminOnly : FeeConstants.Formulas.LicenseAeroAircraftModification;
             }
 
             if (isRenewal)
@@ -80,9 +84,12 @@ public class AeronauticalLicenseSubCalculator : ILicenseSubCategoryCalculator
         if (isModification)
         {
             lineItems.Add(new CalculatedFeeLineItemDto("Filing Fee", FeeConstants.Codes.FilingFee, "Fixed Aeronautical License Modification Filing Fee", 1, 1, FeeConstants.Amounts.AeroFilingFee, FeeConstants.Amounts.AeroFilingFee));
-            lineItems.Add(new CalculatedFeeLineItemDto($"Construction Permit Fee ({powerTier})", FeeConstants.Codes.ConstructionPermit, "Fixed Aeronautical Modification Construction Permit Fee", 1, 1, fixedModCpfRate, fixedModCpfRate));
+            if (!isAdminModOnly)
+            {
+                lineItems.Add(new CalculatedFeeLineItemDto($"Construction Permit Fee ({powerTier})", FeeConstants.Codes.ConstructionPermit, "Fixed Aeronautical Modification Construction Permit Fee", 1, 1, fixedModCpfRate, fixedModCpfRate));
+            }
             lineItems.Add(new CalculatedFeeLineItemDto("Modification Fee", FeeConstants.Codes.Modification, "Fixed Aeronautical License Modification Fee", 1, 1, FeeConstants.Amounts.AeroModificationFee, FeeConstants.Amounts.AeroModificationFee));
-            return FeeConstants.Formulas.LicenseAeroFixedModification;
+            return isAdminModOnly ? FeeConstants.Formulas.LicenseOtherModificationAdminOnly : FeeConstants.Formulas.LicenseAeroFixedModification;
         }
 
         if (isRenewal)

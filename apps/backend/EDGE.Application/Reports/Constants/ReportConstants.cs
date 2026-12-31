@@ -173,6 +173,15 @@ public static class ReportConstants
         BadgeColor: "#0284C7"
     );
 
+    public static readonly StatutoryTemplate StaffProcessing = new(
+        Code: "NTC-STAFF-PROC",
+        Title: "Staff Application Processing Summary Report",
+        Agency: "National Telecommunications Commission (NTC)",
+        Frequency: "Monthly",
+        LegalBasis: "Civil Service Commission SPMS & NTC Internal Processing Accountability",
+        BadgeColor: "#0F766E"
+    );
+
     public static readonly StatutoryTemplate AppSumSvc = new(
         Code: "NTC-APP-SUM-SVC",
         Title: "Application Summary Report by Service",
@@ -207,5 +216,32 @@ public static class ReportConstants
         Frequency: "On-Demand",
         LegalBasis: "Radio Control Act (Act 3846) & Radio Operator Examination Guidelines",
         BadgeColor: "#EA580C"
+    );
+
+    public static readonly StatutoryTemplate ExpiringAuthorizations = new(
+        Code: "NTC-EXP-AUTH",
+        Title: "Expired & Expiring Licenses, Permits & Certificates Report",
+        Agency: "National Telecommunications Commission (NTC)",
+        Frequency: "Monthly",
+        LegalBasis: "Radio Control Act (Act 3846) & NTC Licensing Renewal Regulations",
+        BadgeColor: "#E11D48"
+    );
+
+    public static readonly StatutoryTemplate SoaRegister = new(
+        Code: "NTC-SOA-REG",
+        Title: "Statement of Account (SOA) Summary & Register Report",
+        Agency: "National Telecommunications Commission (NTC)",
+        Frequency: "Monthly",
+        LegalBasis: "NTC Revenue Assessment & Billing Guidelines / GAM Vol. I",
+        BadgeColor: "#0369A1"
+    );
+
+    public static readonly StatutoryTemplate OpRegister = new(
+        Code: "NTC-OP-REG",
+        Title: "Order of Payment (OP) Summary & Register Report",
+        Agency: "National Telecommunications Commission (NTC)",
+        Frequency: "Monthly",
+        LegalBasis: "COA GAM Vol. I Appendix 28 & NTC Treasury Billing Controls",
+        BadgeColor: "#1D4ED8"
     );
 }

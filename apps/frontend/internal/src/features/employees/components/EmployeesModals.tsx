@@ -3,8 +3,13 @@ import { FieldOffice, ReassignFieldOfficeResultDto } from '@edge/api';
 import { Employee } from '../types/employeeTypes';
 import { EmployeeFormModal } from './EmployeeFormModal';
 import { ChangeEmployeeEmailModal } from './ChangeEmployeeEmailModal';
+import { ChangeEmployeePasswordModal } from './ChangeEmployeePasswordModal';
 import { DeleteConfirmModal } from './DeleteConfirmModal';
 import { ReassignFieldOfficeModal } from './ReassignFieldOfficeModal';
+import {
+  EmployeeOnboardingResultModal,
+  EmployeeOnboardingResult,
+} from './EmployeeOnboardingResultModal';
 
 interface EmployeesModalsProps {
   isFormModalOpen: boolean;
@@ -13,10 +18,17 @@ interface EmployeesModalsProps {
   fieldOffices: FieldOffice[];
   onCloseFormModal: () => void;
   onSaveEmployee: (data: Partial<Employee>) => Promise<void>;
+  onAssignExistingSuccess?: () => Promise<void>;
+  onboardingResult?: EmployeeOnboardingResult | null;
+  onCloseOnboardingResult?: () => void;
   isChangeEmailModalOpen: boolean;
   changingEmailEmployee: Employee | null;
   onCloseChangeEmailModal: () => void;
   onChangeEmailSuccess: (updatedEmp: Employee) => void;
+  isChangePasswordModalOpen: boolean;
+  changingPasswordEmployee: Employee | null;
+  onCloseChangePasswordModal: () => void;
+  onChangePasswordSuccess: (emp: Employee, message: string) => void;
   isReassignModalOpen: boolean;
   reassigningEmployee: Employee | null;
   onCloseReassignModal: () => void;
@@ -34,10 +46,17 @@ export function EmployeesModals({
   fieldOffices,
   onCloseFormModal,
   onSaveEmployee,
+  onAssignExistingSuccess,
+  onboardingResult = null,
+  onCloseOnboardingResult,
   isChangeEmailModalOpen,
   changingEmailEmployee,
   onCloseChangeEmailModal,
   onChangeEmailSuccess,
+  isChangePasswordModalOpen,
+  changingPasswordEmployee,
+  onCloseChangePasswordModal,
+  onChangePasswordSuccess,
   isReassignModalOpen,
   reassigningEmployee,
   onCloseReassignModal,
@@ -53,8 +72,14 @@ export function EmployeesModals({
         visible={isFormModalOpen}
         onClose={onCloseFormModal}
         onSave={onSaveEmployee}
+        onAssignSuccess={onAssignExistingSuccess}
         initialEmployee={editingEmployee}
         tenantId={currentTenantId}
+      />
+
+      <EmployeeOnboardingResultModal
+        result={onboardingResult}
+        onClose={() => onCloseOnboardingResult?.()}
       />
 
       <ChangeEmployeeEmailModal
@@ -62,6 +87,13 @@ export function EmployeesModals({
         employee={changingEmailEmployee}
         onClose={onCloseChangeEmailModal}
         onSuccess={onChangeEmailSuccess}
+      />
+
+      <ChangeEmployeePasswordModal
+        visible={isChangePasswordModalOpen}
+        employee={changingPasswordEmployee}
+        onClose={onCloseChangePasswordModal}
+        onSuccess={onChangePasswordSuccess}
       />
 
       <ReassignFieldOfficeModal

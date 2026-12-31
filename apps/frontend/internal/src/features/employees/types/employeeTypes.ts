@@ -56,6 +56,7 @@ export const REGIONS_LIST = [
   'Region VI - Western Visayas',
   'Region VII - Central Visayas',
   'Region VIII - Eastern Visayas',
+  'NIR - Negros Island Region',
   'Region IX - Zamboanga Peninsula',
   'Region X - Northern Mindanao',
   'Region XI - Davao Region',

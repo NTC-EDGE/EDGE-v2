@@ -21,7 +21,11 @@ public interface IOfficialReceiptRepository
         Guid? cashierUserId = null,
         string? search = null,
         CancellationToken cancellationToken = default);
-    Task<List<OfficialReceipt>> GetUndepositedReceiptsAsync(Guid tenantId, CancellationToken cancellationToken = default);
+    Task<List<OfficialReceipt>> GetUndepositedReceiptsAsync(
+        Guid tenantId,
+        DateTime? fromDate = null,
+        DateTime? toDate = null,
+        CancellationToken cancellationToken = default);
     Task<List<OrderOfPayment>> GetPendingOrdersOfPaymentAsync(Guid tenantId, string? search = null, string? fieldOffice = null, CancellationToken cancellationToken = default);
     Task<List<OfficialReceipt>> GetByOrderOfPaymentIdAsync(Guid orderOfPaymentId, CancellationToken cancellationToken = default);
     Task<List<OfficialReceipt>> GetByApplicationIdAsync(Guid applicationId, CancellationToken cancellationToken = default);

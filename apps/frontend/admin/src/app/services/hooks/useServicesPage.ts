@@ -445,9 +445,8 @@ export function useServicesPage() {
 
   const showToast = (message: string, type: "success" | "error" = "success") => setToast({ message, type });
 
-  const invalidatePrefix = (prefix: string) => {
+  const invalidatePrefix = (prefix: string): Promise<unknown> =>
     globalMutate((key: unknown) => typeof key === "string" && key.startsWith(prefix));
-  };
 
   // Dialog openers
   const handleOpenEditCategory = (cat: ServiceCategory) => { setEditingCategory(cat); setIsCategoryModalOpen(true); };
@@ -675,12 +674,20 @@ export function useServicesPage() {
   };
 
   // Notes CRUD
-  const handleNoteSubmit = async (data: { notes: string; serviceId: string; serviceVariantId: string }) => {
+  const handleNoteSubmit = async (data: {
+    title?: string | null;
+    notes: string;
+    isDefault: boolean;
+    serviceId: string;
+    serviceVariantId: string;
+  }) => {
     setIsNoteSubmitting(true);
     const payload = {
+      title: data.title ?? null,
       notes: data.notes,
+      isDefault: data.isDefault,
       serviceId: data.serviceId,
-      serviceVariantId: data.serviceVariantId || null
+      serviceVariantId: data.serviceVariantId || null,
     };
     const apiCall = editingNote
       ? updateNote(editingNote.id, payload)

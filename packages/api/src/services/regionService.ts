@@ -13,6 +13,7 @@ export const FALLBACK_PHILIPPINE_REGIONS: RegionDto[] = [
   { id: "reg-r6", code: "Region VI", name: "Western Visayas", isActive: true },
   { id: "reg-r7", code: "Region VII", name: "Central Visayas", isActive: true },
   { id: "reg-r8", code: "Region VIII", name: "Eastern Visayas", isActive: true },
+  { id: "18a0f2c0-7b1e-4d4a-9c3b-180000000018", code: "PH18", name: "Negros Island Region (NIR)", isActive: true },
   { id: "reg-r9", code: "Region IX", name: "Zamboanga Peninsula", isActive: true },
   { id: "reg-r10", code: "Region X", name: "Northern Mindanao", isActive: true },
   { id: "reg-r11", code: "Region XI", name: "Davao Region", isActive: true },

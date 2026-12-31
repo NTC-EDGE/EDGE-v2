@@ -11,9 +11,10 @@ public class UnauthorizedAccessExceptionStrategy : IExceptionStrategy
 
     public (HttpStatusCode StatusCode, string Message, Dictionary<string, string[]>? Errors) Handle(Exception exception)
     {
-        var message = string.IsNullOrWhiteSpace(exception.Message)
-            ? "You are not authorized to perform this operation."
-            : exception.Message;
+        var message = ErrorMessageSanitizer.SanitizeForClient(
+            exception.Message,
+            "You are not authorized to perform this operation.");
+
         return (HttpStatusCode.Forbidden, message, null);
     }
 }

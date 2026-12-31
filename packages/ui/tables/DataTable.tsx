@@ -231,7 +231,7 @@ export function DataTable<TData, TValue>({
           <Lucide name="search" size={15} color={colors.neutral[400]} style={styles.searchIcon} />
           <TextInput
             placeholder={searchPlaceholder}
-            placeholderTextColor={colors.neutral[400]}
+            placeholderTextColor={Platform.OS === 'web' ? colors.neutral[400] : colors.placeholder}
             value={searchText}
             onChangeText={setSearchText}
             style={[styles.searchInput, { color: colors.text }]}

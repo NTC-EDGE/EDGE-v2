@@ -10,10 +10,14 @@ let activeTokenProvider: TokenProvider | null = null;
 let staticToken: string | null = null;
 let activeTenantId: string | null = null;
 let refreshInFlightPromise: Promise<string | null> | null = null;
+let tokenFetchInFlightPromise: Promise<string | null> | null = null;
 let lastUnauthorizedNotifyAt = 0;
 
 const UNAUTHORIZED_NOTIFY_COOLDOWN_MS = 2000;
-const PUBLIC_AUTH_EXEMPT_PATH_PREFIXES = ['/api/v2/system-config/public'];
+const PUBLIC_AUTH_EXEMPT_PATH_PREFIXES = [
+  '/api/v2/system-config/public',
+  '/api/v2/auth/human-challenge',
+];
 
 const unauthorizedListeners = new Set<() => void>();
 const retriedUnauthorizedConfigs = new WeakSet<object>();
@@ -165,25 +169,63 @@ export async function getLatestToken(options?: TokenProviderOptions): Promise<st
   }
 
   if (activeTokenProvider !== null) {
-    try {
-      let token = await activeTokenProvider(options);
-      if (token === null || token.length === 0) {
-        // Brief pause to allow Clerk SDK hydration to complete on initial mount
-        await new Promise((resolve) => setTimeout(resolve, 250));
-        if (activeTokenProvider !== null) {
-          token = await activeTokenProvider(options);
-        }
-      }
-      if (token !== null && token.length > 0) {
-        return token;
-      }
-    } catch (err: unknown) {
-      console.warn('[TokenManager] Failed to retrieve dynamic auth token from provider:', err);
+    if (tokenFetchInFlightPromise !== null) {
+      return tokenFetchInFlightPromise;
     }
-    // Never fall back to a stale staticToken when a dynamic token provider is active
-    return null;
+
+    const provider = activeTokenProvider;
+    const promise = (async (): Promise<string | null> => {
+      try {
+        let token = await provider(options);
+        if (token === null || token.length === 0) {
+          // Brief pause to allow Clerk SDK hydration to complete on initial mount
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          if (activeTokenProvider !== null) {
+            token = await activeTokenProvider(options);
+          }
+        }
+        if (token !== null && token.length > 0) {
+          return token;
+        }
+      } catch (err: unknown) {
+        console.warn('[TokenManager] Failed to retrieve dynamic auth token from provider:', err);
+      }
+      // Never fall back to a stale staticToken when a dynamic token provider is active
+      return null;
+    })().finally(() => {
+      if (tokenFetchInFlightPromise === promise) {
+        tokenFetchInFlightPromise = null;
+      }
+    });
+
+    tokenFetchInFlightPromise = promise;
+    return promise;
   }
   return staticToken;
+}
+
+/**
+ * Appends a fresh Clerk JWT as the `access_token` query parameter for `/print` endpoints
+ * opened directly in an external browser tab or native Linking viewer where custom
+ * Authorization headers cannot be attached.
+ */
+export async function buildAuthenticatedPrintUrl(rawUrl: string): Promise<string> {
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) {
+    return trimmed;
+  }
+
+  const token = await getLatestToken();
+  if (token === null || token.trim().length === 0) {
+    return trimmed;
+  }
+
+  if (/[?&]access_token=/.test(trimmed)) {
+    return trimmed;
+  }
+
+  const separator = trimmed.includes('?') ? '&' : '?';
+  return `${trimmed}${separator}access_token=${encodeURIComponent(token.trim())}`;
 }
 
 /**

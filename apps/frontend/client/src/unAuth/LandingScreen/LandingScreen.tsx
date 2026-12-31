@@ -608,9 +608,6 @@ export function LandingScreen() {
         </View>
       </View>
 
-      {/* Dynamic System Announcements Broadcast Banner */}
-      <ClientAnnouncementBanner isMobile={isMobile} />
-
       <ScrollView
         ref={scrollViewRef}
         contentContainerStyle={styles.scrollContent}
@@ -894,21 +891,6 @@ export function LandingScreen() {
                         <Text style={styles.mockupProgressLabel}>Issuance</Text>
                       </View>
                     </View>
-                  </View>
-
-                  {/* Realtime Alert Activity */}
-                  <View style={styles.mockupActivityCard}>
-                    <Lucide
-                      name="bell"
-                      size={14}
-                      color="#2563EB"
-                      style={{ marginRight: 8 }}
-                    />
-                    <Text style={styles.mockupActivityText}>
-                      License issued successfully for{" "}
-                      <Text style={{ fontWeight: "600" }}>CIGNAL TV INC.</Text>
-                    </Text>
-                    <Text style={styles.mockupActivityTime}>2m ago</Text>
                   </View>
                 </View>
               </View>

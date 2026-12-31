@@ -3,6 +3,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Application.Common.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Conversations.DTOs;
 using EDGE.Domain.Entities;
@@ -18,6 +19,7 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
     private readonly ITenantRepository _tenantRepository;
     private readonly ICurrentUserService _currentUserService;
     private readonly IUnitOfWork _unitOfWork;
+    private readonly IChatNotificationService? _chatNotificationService;
 
     public AddConversationParticipantsCommandHandler(
         IConversationRepository conversationRepository,
@@ -25,7 +27,8 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
         ITenantMemberRepository tenantMemberRepository,
         ITenantRepository tenantRepository,
         ICurrentUserService currentUserService,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IChatNotificationService? chatNotificationService = null)
     {
         _conversationRepository = conversationRepository;
         _userRepository = userRepository;
@@ -33,12 +36,19 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
         _tenantRepository = tenantRepository;
         _currentUserService = currentUserService;
         _unitOfWork = unitOfWork;
+        _chatNotificationService = chatNotificationService;
     }
 
     public async Task<ConversationDto> Handle(AddConversationParticipantsCommand request, CancellationToken cancellationToken)
     {
         var currentUser = await _userRepository.ResolveCurrentUserAsync(_currentUserService, cancellationToken)
             ?? throw new UnauthorizedAccessException("User not authenticated.");
+
+        var callerMemberships = await _tenantMemberRepository.GetMembersByUserAsync(currentUser.Id, cancellationToken);
+        if (!TenantParticipantPolicyHelper.IsEligibleInternalOfficer(currentUser, callerMemberships))
+        {
+            throw new UnauthorizedAccessException(TenantParticipantPolicyHelper.OfficerAccessRequiredMessage);
+        }
 
         var conversation = await _conversationRepository.GetByIdAsync(request.ConversationId, cancellationToken)
             ?? throw new KeyNotFoundException($"Conversation with ID '{request.ConversationId}' was not found.");
@@ -78,18 +88,21 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
         foreach (var userId in request.UserIds.Where(id => id != Guid.Empty && !activeUserIds.Contains(id)))
         {
             var pUser = await _userRepository.GetByIdAsync(userId, cancellationToken);
-            if (pUser == null)
+            if (pUser == null || pUser.IsDeleted)
             {
-                continue;
+                throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
             }
 
             var pMemberships = await _tenantMemberRepository.GetMembersByUserAsync(userId, cancellationToken);
-            var pTenantId = pMemberships.FirstOrDefault()?.TenantId 
-                ?? pUser.TenantMemberships?.FirstOrDefault(tm => tm.TenantId != Guid.Empty)?.TenantId
-                ?? conversation.TenantId
-                ?? fallbackTenantId;
+            var eligibleMembership = TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(pMemberships, conversation.TenantId)
+                ?? TenantParticipantPolicyHelper.SelectPrimaryEligibleMembership(pUser.TenantMemberships, conversation.TenantId);
 
-            var participantTenantId = pTenantId.HasValue && pTenantId.Value != Guid.Empty ? pTenantId : fallbackTenantId;
+            if (eligibleMembership == null)
+            {
+                throw new InvalidOperationException(TenantParticipantPolicyHelper.NonMemberParticipantRejectedMessage);
+            }
+
+            var participantTenantId = eligibleMembership.TenantId;
 
             var existingLeft = allParticipants.FirstOrDefault(p => p.UserId == userId);
             if (existingLeft != null)
@@ -117,6 +130,16 @@ public class AddConversationParticipantsCommandHandler : IRequestHandler<AddConv
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
         var updated = await _conversationRepository.GetByIdAsync(conversation.Id, cancellationToken);
+        if (_chatNotificationService != null && updated != null)
+        {
+            var notifyIds = updated.Participants
+                .Where(p => !p.HasLeft)
+                .Select(p => p.UserId)
+                .Distinct()
+                .ToList();
+            await _chatNotificationService.NotifyConversationUpdatedAsync(updated.Id, notifyIds, cancellationToken);
+        }
+
         return new ConversationDto
         {
             Id = updated!.Id,

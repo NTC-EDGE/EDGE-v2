@@ -26,13 +26,32 @@ export const metadata: Metadata = {
   description: "Administrative portal for managing tenants, tenant members, regional settings, fee rules, and geographics.",
 };
 
+const ADMIN_CLERK_LOCALIZATION = {
+  unstable__errors: {
+    form_password_incorrect: "Incorrect email or password. Please try again.",
+    form_identifier_not_found:
+      "We couldn't find an account matching those details. Please check and try again.",
+    not_allowed_access:
+      "Your account is not authorized to sign in here. Please contact your system administrator.",
+    strategy_for_user_invalid:
+      "This sign-in method is not available for your account. Try another sign-in option.",
+    form_code_incorrect: "The verification code is incorrect. Please check and try again.",
+    verification_expired: "Your verification code has expired. Please request a new code.",
+    verification_failed: "Verification failed. Please request a new code and try again.",
+    too_many_requests: "Too many attempts. Please wait a moment and try again.",
+    session_exists: "You are already signed in. Please refresh the page to continue.",
+    user_locked:
+      "Your account is temporarily locked due to too many failed attempts. Please try again later.",
+  },
+};
+
 export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
   return (
-    <ClerkProvider afterSignOutUrl="/sign-in">
+    <ClerkProvider afterSignOutUrl="/sign-in" localization={ADMIN_CLERK_LOCALIZATION}>
       <html
         lang="en"
         className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}

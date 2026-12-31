@@ -77,6 +77,11 @@ public class OfficialReceiptModel
     public string? CollectingOfficer { get; set; }
 
     /// <summary>
+    /// Official title / designation of the collecting officer / cashier (e.g., from Regional Settings Report Signatories or officer designation).
+    /// </summary>
+    public string? CollectingOfficerTitle { get; set; }
+
+    /// <summary>
     /// File path or asset relative path to Republic of the Philippines Seal (Left Logo).
     /// </summary>
     public string? LeftLogoPath { get; set; }

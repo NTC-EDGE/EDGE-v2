@@ -13,20 +13,17 @@ public class HttpPayloadExceptionStrategy : IExceptionStrategy
 
     public (HttpStatusCode StatusCode, string Message, Dictionary<string, string[]>? Errors) Handle(Exception exception)
     {
-        if (exception is BadHttpRequestException badRequestEx)
+        if (exception is BadHttpRequestException)
         {
-            var errors = new Dictionary<string, string[]>
-            {
-                { "Payload", new[] { badRequestEx.Message } }
-            };
-            return (HttpStatusCode.BadRequest, "Invalid or malformed HTTP request payload.", errors);
+            return (
+                HttpStatusCode.BadRequest,
+                "Invalid request payload. Please verify your inputs and try again.",
+                null);
         }
 
-        var jsonEx = (JsonException)exception;
-        var jsonErrors = new Dictionary<string, string[]>
-        {
-            { "Payload", new[] { jsonEx.Message } }
-        };
-        return (HttpStatusCode.BadRequest, "Failed to parse JSON payload. Please ensure the request body format is valid.", jsonErrors);
+        return (
+            HttpStatusCode.BadRequest,
+            "Invalid request format. Please ensure your submitted data is valid and try again.",
+            null);
     }
 }

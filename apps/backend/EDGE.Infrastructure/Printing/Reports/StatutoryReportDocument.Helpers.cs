@@ -110,12 +110,26 @@ public partial class StatutoryReportDocument
                 else if (r.PaymentMethod == PaymentMethod.Online) onlineCollected += tx.Amount;
                 else cashCollected += tx.Amount;
 
-                if (r.Status == ReceiptStatus.Issued && r.DepositId == null)
+                if (r.Status == ReceiptStatus.Issued)
                 {
-                    undepositedAmount += tx.Amount;
-                    undepositedOrCount++;
                     var b = ClassifyTransactionUacs(tx, r);
-                    undepositedDst += b.Dst;
+                    if (r.DepositId == null && r.DstDepositId == null)
+                    {
+                        undepositedAmount += tx.Amount;
+                        undepositedOrCount++;
+                        undepositedDst += b.Dst;
+                    }
+                    else if (r.DepositId != null && r.DstDepositId == null && b.Dst > 0m)
+                    {
+                        undepositedAmount += b.Dst;
+                        undepositedOrCount++;
+                        undepositedDst += b.Dst;
+                    }
+                    else if (r.DstDepositId != null && r.DepositId == null && tx.Amount > b.Dst)
+                    {
+                        undepositedAmount += Math.Max(0m, tx.Amount - b.Dst);
+                        undepositedOrCount++;
+                    }
                 }
             }
             else
@@ -176,7 +190,7 @@ public partial class StatutoryReportDocument
         foreach (var tx in paidTx)
         {
             var matchedOr = FindMatchingReceipt(tx);
-            bool isUndeposited = matchedOr != null && matchedOr.Status == ReceiptStatus.Issued && matchedOr.DepositId == null;
+            bool isUndeposited = matchedOr != null && matchedOr.Status == ReceiptStatus.Issued && matchedOr.DepositId == null && matchedOr.DstDepositId == null;
             var detail = ClassifyTransactionDetailed(tx, matchedOr);
 
             foreach (var kvp in detail.AmountByUacsCode)
@@ -247,7 +261,7 @@ public partial class StatutoryReportDocument
         foreach (var tx in paidTx)
         {
             var r = FindMatchingReceipt(tx);
-            if (r != null && r.Status == ReceiptStatus.Issued && r.DepositId == null)
+            if (r != null && r.Status == ReceiptStatus.Issued && r.DepositId == null && r.DstDepositId == null)
             {
                 continue; // Undeposited receipt on hand
             }
@@ -366,7 +380,10 @@ public partial class StatutoryReportDocument
                 : defaultRole;
             return (s.CollectingOfficerName.Trim(), title);
         }
-        return ResolvePreparedByCurrentOfficer(defaultRole);
+        var fallbackRole = !string.IsNullOrWhiteSpace(s?.CollectingOfficerTitle)
+            ? s.CollectingOfficerTitle.Trim()
+            : defaultRole;
+        return ResolvePreparedByCurrentOfficer(fallbackRole);
     }
 
     private (string Name, string Role) ResolveMisOfficer(string defaultRole = "MIS / Planning Officer")
@@ -379,7 +396,10 @@ public partial class StatutoryReportDocument
                 : defaultRole;
             return (s.MisOfficerName.Trim(), title);
         }
-        return ResolvePreparedByCurrentOfficer(defaultRole);
+        var fallbackRole = !string.IsNullOrWhiteSpace(s?.MisOfficerTitle)
+            ? s.MisOfficerTitle.Trim()
+            : defaultRole;
+        return ResolvePreparedByCurrentOfficer(fallbackRole);
     }
 
     private (string Name, string Role) ResolveExamProctor(string defaultRole = "Authorized Examination Proctor")
@@ -399,7 +419,10 @@ public partial class StatutoryReportDocument
                 : defaultRole;
             return (s.ChiefEodName.Trim(), title);
         }
-        return ("REGIONAL EXAMINATION COMMITTEE", defaultRole);
+        var fallbackTitle = !string.IsNullOrWhiteSpace(s?.ExamProctorTitle)
+            ? s.ExamProctorTitle.Trim()
+            : defaultRole;
+        return ("REGIONAL EXAMINATION COMMITTEE", fallbackTitle);
     }
 
     private (string Name, string Role) ResolvePreparedByCurrentOfficer(string defaultRole)
@@ -407,9 +430,14 @@ public partial class StatutoryReportDocument
         var name = !string.IsNullOrWhiteSpace(_model.GeneratedBy) && !User.IsPlaceholderDisplayName(_model.GeneratedBy)
             ? _model.GeneratedBy.Trim()
             : "Authorized Regional Officer";
-        var role = !string.IsNullOrWhiteSpace(_model.GeneratedByTitle) && !User.IsPlaceholderDisplayName(_model.GeneratedByTitle)
-            ? _model.GeneratedByTitle.Trim()
-            : defaultRole;
+        var configuredMatchedTitle = EDGE.Application.Applications.Helpers.SignatoryTitleResolver.TryResolveConfiguredTitleForName(
+            name,
+            _model.Signatories);
+        var role = !string.IsNullOrWhiteSpace(configuredMatchedTitle)
+            ? configuredMatchedTitle
+            : (!string.IsNullOrWhiteSpace(_model.GeneratedByTitle) && !User.IsPlaceholderDisplayName(_model.GeneratedByTitle)
+                ? _model.GeneratedByTitle.Trim()
+                : defaultRole);
         return (name, role);
     }
 

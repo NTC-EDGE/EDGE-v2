@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   StyleSheet,
   Text,
@@ -17,10 +17,11 @@ export type ButtonSize = "sm" | "md" | "lg";
 
 export interface ButtonProps {
   children: React.ReactNode;
-  onPress: () => void;
+  onPress: () => void | Promise<unknown>;
   variant?: ButtonVariant;
   size?: ButtonSize;
   isLoading?: boolean;
+  loadingText?: string;
   isDisabled?: boolean;
   leftIcon?: React.ReactNode;
   rightIcon?: React.ReactNode;
@@ -29,12 +30,22 @@ export interface ButtonProps {
   textStyle?: TextStyle;
 }
 
+function isPromiseLike(value: unknown): value is Promise<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "then" in value &&
+    typeof value.then === "function"
+  );
+}
+
 export function Button({
   children,
   onPress,
   variant = "primary",
   size = "md",
   isLoading = false,
+  loadingText,
   isDisabled = false,
   leftIcon,
   rightIcon,
@@ -43,7 +54,36 @@ export function Button({
   textStyle,
 }: ButtonProps) {
   const { colors, isDark } = useTheme();
-  const disabled = isDisabled || isLoading;
+  const [internalLoading, setInternalLoading] = useState(false);
+  const inFlightRef = useRef(false);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  const effectiveLoading = isLoading || internalLoading;
+  const disabled = isDisabled || effectiveLoading;
+
+  const handlePress = () => {
+    if (disabled || inFlightRef.current) {
+      return;
+    }
+    const result = onPress();
+    if (isPromiseLike(result)) {
+      inFlightRef.current = true;
+      setInternalLoading(true);
+      result.finally(() => {
+        inFlightRef.current = false;
+        if (isMountedRef.current) {
+          setInternalLoading(false);
+        }
+      });
+    }
+  };
 
   const getDynamicVariantStyle = (): ViewStyle => {
     switch (variant) {
@@ -103,12 +143,19 @@ export function Button({
         disabled && styles.disabledBtn,
         style,
       ]}
-      onPress={onPress}
+      onPress={handlePress}
       disabled={disabled}
       activeOpacity={0.8}
     >
-      {isLoading ? (
-        <ActivityIndicator size="small" color={spinnerColor} />
+      {effectiveLoading ? (
+        <View style={styles.innerContent}>
+          <ActivityIndicator size="small" color={spinnerColor} />
+          {loadingText !== undefined && loadingText.length > 0 ? (
+            <Text style={[styles.baseText, getDynamicTextStyle(), textStyle]}>
+              {loadingText}
+            </Text>
+          ) : null}
+        </View>
       ) : (
         <View style={styles.innerContent}>
           {leftIcon !== undefined && leftIcon !== null ? (

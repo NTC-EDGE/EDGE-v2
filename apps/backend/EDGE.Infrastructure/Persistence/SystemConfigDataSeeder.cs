@@ -99,7 +99,7 @@ public static class SystemConfigDataSeeder
                 Category = "Email",
                 Key = "SMTP_PORT",
                 Value = "587",
-                Description = "Outbound SMTP server port (typically 587 for STARTTLS or 465 for SSL).",
+                Description = "Outbound SMTP server port (use 587 for STARTTLS; Port 465 implicit SSL is not supported).",
                 DataType = "Number",
                 IsPublic = false
             },

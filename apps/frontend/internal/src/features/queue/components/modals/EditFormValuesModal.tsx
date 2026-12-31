@@ -8,11 +8,22 @@ import {
   ScrollView,
   StyleSheet,
   ActivityIndicator,
+  useWindowDimensions,
 } from "react-native";
 import { useTheme, COLORS, SPACING, RADIUS, TYPOGRAPHY, Icon, toast, DatePickerInput } from "@edge/ui";
-import { applicationService, useGeographicLocations } from "@edge/api";
+import {
+  applicationService,
+  formatDisplayScalar,
+  isSpreadsheetFieldType,
+  isSpreadsheetPayloadString,
+  parseApiError,
+  parseSectionInstancesSafe,
+  unwrapJsonValue,
+  useGeographicLocations,
+} from "@edge/api";
 import { LocationSuggestionInput } from "./LocationSuggestionInput";
 import { EvaluatorRepeaterEditor } from "./EvaluatorRepeaterEditor";
+import { EvaluatorSpreadsheetEditor } from "./EvaluatorSpreadsheetEditor";
 import {
   extractFieldDefaultValueFromRules,
   hydrateRepeaterRowDefaults,
@@ -83,7 +94,13 @@ function extractFieldOptionsFromRules(validationRules?: string | null): Array<{ 
   return opts;
 }
 
+function isSpreadsheetFormField(field: EditFormFieldItem): boolean {
+  if (isSpreadsheetFieldType(field.fieldType)) return true;
+  return isSpreadsheetPayloadString(field.value);
+}
+
 function isRepeaterFormField(field: EditFormFieldItem): boolean {
+  if (isSpreadsheetFormField(field)) return false;
   const fType = (field.fieldType || "").toLowerCase().trim();
   if (fType === "repeater" || fType === "table" || fType === "array") return true;
   const obj = parseJsonObj(field.validationRules);
@@ -98,27 +115,25 @@ function isRepeaterFormField(field: EditFormFieldItem): boolean {
 }
 
 function parseSectionInstancesEnvelope(raw: string): string[] | null {
-  const trimmed = (raw || "").trim();
-  if (!trimmed.startsWith("{") || !trimmed.includes("__sectionInstances")) return null;
-  try {
-    const parsed: unknown = JSON.parse(trimmed);
-    if (isRecord(parsed) && Array.isArray(parsed["__sectionInstances"])) {
-      return parsed["__sectionInstances"].map((item) =>
-        typeof item === "string" ? item : item !== null && item !== undefined ? String(item) : ""
-      );
-    }
-  } catch {
-    return null;
+  return parseSectionInstancesSafe(raw);
+}
+
+function parseMultiChoiceSelection(rawVal: string): string[] {
+  const unwrapped = unwrapJsonValue(rawVal);
+  if (Array.isArray(unwrapped)) {
+    return unwrapped
+      .map((item) => formatDisplayScalar(item).trim())
+      .filter((s) => s.length > 0);
   }
-  return null;
+  return rawVal
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
 }
 
 function extractError(err: unknown): string {
-  if (typeof err === "object" && err !== null && Reflect.has(err, "message")) {
-    return String(Reflect.get(err, "message"));
-  }
-  if (typeof err === "string") return err;
-  return "An unexpected error occurred. Please try again.";
+  console.error("[EditFormValuesModal] Error:", err);
+  return parseApiError(err, "An unexpected error occurred. Please try again.");
 }
 
 interface EditFormFieldItem {
@@ -127,6 +142,7 @@ interface EditFormFieldItem {
   fieldType?: string;
   validationRules?: string | null;
   visibilityCondition?: string | null;
+  repeaterColumns?: unknown[];
   isRequired?: boolean;
   accessPolicy?: ParsedAccessPolicy;
   value: string;
@@ -210,6 +226,7 @@ interface EditFormValuesModalProps {
       isRequired?: boolean;
       validationRules?: string | null;
       visibilityCondition?: string | null;
+      repeaterColumns?: unknown[];
       value?: string | null;
     }>;
   }>;
@@ -249,6 +266,8 @@ export function EditFormValuesModal({
   onSuccess,
 }: EditFormValuesModalProps) {
   const { colors, isDark } = useTheme();
+  const { width: windowWidth } = useWindowDimensions();
+  const isCompactModal = windowWidth < 640;
 
   // Local state map: fieldId -> current edited value
   const [editedValues, setEditedValues] = useState<Record<string, string>>({});
@@ -271,14 +290,18 @@ export function EditFormValuesModal({
           const fid = f.fieldId || f.id;
           if (!fid) continue;
           const existing = initialMap[fid] !== undefined ? initialMap[fid] : (f.value ?? "");
-          const isRepeater = isRepeaterFormField({
+          const fieldItem: EditFormFieldItem = {
             fieldId: fid,
             fieldLabel: f.label || "",
             fieldType: f.type,
             validationRules: f.validationRules,
             value: existing,
-          });
-          if (isRepeater) {
+          };
+          const isSpreadsheet = isSpreadsheetFormField(fieldItem);
+          const isRepeater = isRepeaterFormField(fieldItem);
+          if (isSpreadsheet) {
+            initialMap[fid] = existing;
+          } else if (isRepeater) {
             initialMap[fid] = hydrateRepeaterRowDefaults(existing, f.validationRules);
           } else if (existing.trim().length === 0) {
             const stdVal = extractFieldDefaultValueFromRules(f.validationRules);
@@ -375,6 +398,7 @@ export function EditFormValuesModal({
             fieldType: f.type,
             validationRules: f.validationRules,
             visibilityCondition: f.visibilityCondition,
+            repeaterColumns: f.repeaterColumns,
             isRequired: f.isRequired,
             accessPolicy: fieldPolicy,
             value: editedValues[fid] ?? f.value ?? "",
@@ -545,7 +569,7 @@ export function EditFormValuesModal({
       animationType="fade"
       onRequestClose={onClose}
     >
-      <View style={modalStyles.overlay}>
+      <View style={[modalStyles.overlay, isCompactModal && { padding: 8 }]}>
         <View
           style={[
             modalStyles.container,
@@ -639,23 +663,25 @@ export function EditFormValuesModal({
                   {sec.fields.map((f, fIdx) => {
                     const currentVal = editedValues[f.fieldId] ?? f.value ?? "";
                     const fTypeLower = (f.fieldType || "").toLowerCase().trim();
-                    const isRepeater = isRepeaterFormField({ ...f, value: currentVal });
-                    const sectionInstances = parseSectionInstancesEnvelope(currentVal);
+                    const isSpreadsheet = isSpreadsheetFormField({ ...f, value: currentVal });
+                    const isRepeater = !isSpreadsheet && isRepeaterFormField({ ...f, value: currentVal });
+                    const isTabular = isSpreadsheet || isRepeater;
+                    const sectionInstances = !isSpreadsheet ? parseSectionInstancesEnvelope(currentVal) : null;
                     const isReadOnlyAll = f.accessPolicy?.mode === "readonly_all";
                     const isEvalManaged =
                       f.accessPolicy?.mode === "client_readonly" ||
                       f.accessPolicy?.mode === "evaluator_only";
                     const isEvalActionNeeded =
                       Boolean(f.accessPolicy?.requiredForEvaluator) && currentVal.trim().length === 0;
-                    const choiceOptions = !isRepeater ? extractFieldOptionsFromRules(f.validationRules) : [];
+                    const choiceOptions = !isTabular ? extractFieldOptionsFromRules(f.validationRules) : [];
                     const isSingleChoice =
                       (fTypeLower === "select" || fTypeLower === "dropdown" || fTypeLower === "radio") &&
                       choiceOptions.length > 0;
                     const isMultiCheckbox = fTypeLower === "checkbox" && choiceOptions.length > 0;
-                    const locationKind = !isRepeater && !isSingleChoice && !isMultiCheckbox ? getLocationFieldKind(f) : null;
-                    const isDate = !isRepeater && !isSingleChoice && !isMultiCheckbox && !locationKind && isDateFormField({ ...f, value: currentVal });
+                    const locationKind = !isTabular && !isSingleChoice && !isMultiCheckbox ? getLocationFieldKind(f) : null;
+                    const isDate = !isTabular && !isSingleChoice && !isMultiCheckbox && !locationKind && isDateFormField({ ...f, value: currentVal });
                     const isLongText =
-                      !isRepeater &&
+                      !isTabular &&
                       !locationKind &&
                       !isDate &&
                       (fTypeLower === "textarea" || currentVal.length > 50 || currentVal.includes("\n"));
@@ -668,34 +694,36 @@ export function EditFormValuesModal({
                           locationKind ? { zIndex: 100 - fIdx } : undefined,
                         ]}
                       >
-                        <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
-                          <Text
-                            style={[
-                              modalStyles.fieldLabel,
-                              { color: isDark ? colors.neutral[300] : colors.neutral[700] },
-                            ]}
-                          >
-                            {f.fieldLabel}
-                            {f.accessPolicy?.requiredForEvaluator ? " *" : ""}
-                          </Text>
-                          <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
-                            {f.accessPolicy?.mode === "evaluator_only" && (
-                              <View style={{ backgroundColor: "#F3E8FF", borderColor: "#D8B4FE", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
-                                <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#6B21A8" }}>Evaluator Only</Text>
-                              </View>
-                            )}
-                            {f.accessPolicy?.mode === "client_readonly" && (
-                              <View style={{ backgroundColor: "#EFF6FF", borderColor: "#BFDBFE", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
-                                <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#1D4ED8" }}>Client Locked · Evaluator</Text>
-                              </View>
-                            )}
-                            {isEvalActionNeeded && (
-                              <View style={{ backgroundColor: "#FEF3C7", borderColor: "#FCD34D", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
-                                <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#92400E" }}>Action Needed</Text>
-                              </View>
-                            )}
+                        {!isTabular && (
+                          <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
+                            <Text
+                              style={[
+                                modalStyles.fieldLabel,
+                                { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                              ]}
+                            >
+                              {f.fieldLabel}
+                              {f.accessPolicy?.requiredForEvaluator ? " *" : ""}
+                            </Text>
+                            <View style={{ flexDirection: "row", alignItems: "center", gap: 4 }}>
+                              {f.accessPolicy?.mode === "evaluator_only" && (
+                                <View style={{ backgroundColor: "#F3E8FF", borderColor: "#D8B4FE", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
+                                  <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#6B21A8" }}>Evaluator Only</Text>
+                                </View>
+                              )}
+                              {f.accessPolicy?.mode === "client_readonly" && (
+                                <View style={{ backgroundColor: "#EFF6FF", borderColor: "#BFDBFE", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
+                                  <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#1D4ED8" }}>Client Locked · Evaluator</Text>
+                                </View>
+                              )}
+                              {isEvalActionNeeded && (
+                                <View style={{ backgroundColor: "#FEF3C7", borderColor: "#FCD34D", borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1 }}>
+                                  <Text style={{ fontSize: 9.5, fontWeight: "700", color: "#92400E" }}>Action Needed</Text>
+                                </View>
+                              )}
+                            </View>
                           </View>
-                        </View>
+                        )}
                         {sectionInstances !== null ? (
                           <View style={{ gap: 8 }}>
                             {sectionInstances.map((instVal, instIdx) => (
@@ -767,11 +795,27 @@ export function EditFormValuesModal({
                               </TouchableOpacity>
                             )}
                           </View>
+                        ) : isSpreadsheet ? (
+                          <EvaluatorSpreadsheetEditor
+                            fieldLabel={f.fieldLabel}
+                            isRequired={Boolean(f.isRequired || f.accessPolicy?.requiredForEvaluator)}
+                            value={currentVal}
+                            validationRules={f.validationRules}
+                            directColumns={f.repeaterColumns}
+                            accessPolicyMode={f.accessPolicy?.mode}
+                            isActionNeeded={isEvalActionNeeded}
+                            disabled={isReadOnlyAll}
+                            onChange={(nextJson) => handleFieldChange(f.fieldId, nextJson)}
+                          />
                         ) : isRepeater ? (
                           <EvaluatorRepeaterEditor
                             fieldLabel={f.fieldLabel}
+                            isRequired={Boolean(f.isRequired || f.accessPolicy?.requiredForEvaluator)}
                             value={currentVal}
                             validationRules={f.validationRules}
+                            directColumns={f.repeaterColumns}
+                            accessPolicyMode={f.accessPolicy?.mode}
+                            isActionNeeded={isEvalActionNeeded}
                             disabled={isReadOnlyAll}
                             onChange={(nextJson) => handleFieldChange(f.fieldId, nextJson)}
                           />
@@ -804,10 +848,7 @@ export function EditFormValuesModal({
                         ) : isMultiCheckbox ? (
                           <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6 }}>
                             {choiceOptions.map((opt) => {
-                              const selectedList = currentVal
-                                .split(",")
-                                .map((s) => s.trim())
-                                .filter(Boolean);
+                              const selectedList = parseMultiChoiceSelection(currentVal);
                               const isChecked = selectedList.some(
                                 (s) => s.toLowerCase() === opt.value.trim().toLowerCase()
                               );
@@ -976,8 +1017,8 @@ const modalStyles = StyleSheet.create({
   },
   container: {
     width: "100%",
-    maxWidth: 680,
-    maxHeight: "90%",
+    maxWidth: 960,
+    maxHeight: "92%",
     borderRadius: RADIUS.dialog,
     borderWidth: 1,
     overflow: "hidden",

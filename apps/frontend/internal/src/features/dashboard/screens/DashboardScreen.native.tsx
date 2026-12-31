@@ -8,7 +8,7 @@ import {
   TouchableOpacity,
   Pressable,
 } from "react-native";
-import { TYPOGRAPHY, useTheme, Icon as Lucide, AnimatedCard, SkeletonLoader } from "@edge/ui";
+import { TYPOGRAPHY, useTheme, Icon as Lucide, AnimatedCard, SkeletonLoader, formatStatusBadgeLabel } from "@edge/ui";
 import { useRole } from "../../shell/context/RoleContext";
 import { useAuthContext } from "../../auth/context/AuthContext";
 import { MetricCard } from "../components/MetricCard";
@@ -276,6 +276,8 @@ export function DashboardScreen(): React.ReactElement {
                   ? colors.semantic.success
                   : app.status === 'Returned'
                   ? colors.semantic.error
+                  : app.status === 'ReturnedForOp'
+                  ? '#7C3AED'
                   : colors.semantic.warning;
 
                 const applicantName = app.filingUser?.name ?? app.filingUser?.company?.name ?? 'Applicant';
@@ -290,7 +292,7 @@ export function DashboardScreen(): React.ReactElement {
                     <View style={[styles.activityDot, { backgroundColor: statusDot }]} />
                     <View style={styles.activityText}>
                       <Text style={[styles.activityTitle, { color: colors.text }]}>
-                        {appNumber} — {app.status}
+                        {appNumber} — {formatStatusBadgeLabel(app.status)}
                       </Text>
                       <Text style={[styles.activityTime, { color: colors.textMuted }]}>
                         {formatRelativeTime(app.createdAt)} by {applicantName}

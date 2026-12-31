@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import { isUuidString } from '@edge/api';
 import { useServiceForm } from '../../hooks/useServiceForm';
 import { GeneralReviewSubmitStepProps } from './generalReviewTypes';
 import { resolveServiceCategoryFlags, resolveApplicantParticulars } from './generalReviewResolvers';
@@ -23,12 +24,12 @@ export function useGeneralReviewData(props: GeneralReviewSubmitStepProps) {
 
   const regionName =
     tenants.find((t) => t.id === selectedRegionId)?.name ||
-    selectedRegionId ||
+    (selectedRegionId && !isUuidString(selectedRegionId) ? selectedRegionId : '') ||
     'NTC Central / Regional Jurisdiction';
 
   const officeName =
     offices.find((o) => o.id === selectedOfficeId)?.name ||
-    selectedOfficeId ||
+    (selectedOfficeId && !isUuidString(selectedOfficeId) ? selectedOfficeId : '') ||
     'Main Processing Office';
 
   const matchedSchedule = schedules.find((s) => s.id === selectedScheduleId);

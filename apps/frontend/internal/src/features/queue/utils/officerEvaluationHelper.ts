@@ -242,15 +242,18 @@ export function computeOfficerEvaluationState(params: {
   isAdmin?: boolean;
 }): OfficerEvaluationState {
   const { application, identifiers, isAdmin = false } = params;
-  const isEvaluating = application.status.toLowerCase() === "evaluating";
-  const isReturned = application.status.toLowerCase() === "returned";
-  const evaluatingOfficer = application.evaluatingOfficer || ((isEvaluating || isReturned) ? application.assignedTo : undefined);
+  const statusLower = application.status.toLowerCase();
+  const isEvaluating = statusLower === "evaluating";
+  const isReturnedForEvaluation = statusLower === "returnedforevaluation";
+  const isReturned = statusLower === "returned";
+  const isEvaluatorStageStatus = isEvaluating || isReturnedForEvaluation || isReturned;
+  const evaluatingOfficer = application.evaluatingOfficer || (isEvaluatorStageStatus ? application.assignedTo : undefined);
 
   const isEndorsed = Boolean(application.endorsedTo && application.endorsedTo.trim().length > 0);
   const isEndorsedToMe = Boolean(isEndorsed && matchesUserIdentifier(application.endorsedTo, identifiers));
   const isEndorsedAwayFromMe = isEndorsed && !isEndorsedToMe && !isAdmin;
 
-  const isEvaluatedByMe = (isEvaluating || isReturned) && Boolean(
+  const isEvaluatedByMe = isEvaluatorStageStatus && Boolean(
     isEndorsedToMe ||
     (evaluatingOfficer &&
       !isGenericOfficer(evaluatingOfficer, application.office) &&
@@ -263,13 +266,12 @@ export function computeOfficerEvaluationState(params: {
       matchesOfficerIdentity(application.evaluatingOfficerId, application.assignedTo, identifiers))
   );
 
-  const isEvaluatedByOther = (isEvaluating || isReturned) && !isEndorsedToMe && Boolean(
+  const isEvaluatedByOther = isEvaluatorStageStatus && !isEndorsedToMe && Boolean(
     evaluatingOfficer &&
     !isGenericOfficer(evaluatingOfficer, application.office) &&
     !isEvaluatedByMe
   );
 
-  const statusLower = application.status.toLowerCase();
   let currentStageOfficer: string | undefined;
   let isStageClaimedByMe = false;
   let isStageClaimedByOther = false;
@@ -277,7 +279,7 @@ export function computeOfficerEvaluationState(params: {
 
   if (statusLower === "submitted") {
     isStageUnclaimed = true;
-  } else if (statusLower === "evaluating" || statusLower === "returned") {
+  } else if (statusLower === "evaluating" || statusLower === "returnedforevaluation" || statusLower === "returned") {
     currentStageOfficer = evaluatingOfficer || (!isGenericOfficer(application.assignedTo, application.office) ? application.assignedTo : undefined);
     if (isEvaluatedByMe || matchesOfficerIdentity(application.evaluatingOfficerId, currentStageOfficer, identifiers)) {
       isStageClaimedByMe = true;
@@ -286,7 +288,7 @@ export function computeOfficerEvaluationState(params: {
     } else {
       isStageClaimedByOther = true;
     }
-  } else if (statusLower === "foraccountant") {
+  } else if (statusLower === "foraccountant" || statusLower === "returnedforop") {
     const hasAccountantClaim = hasExplicitAccountantClaim(application.history);
 
     const isAccountingByEvaluator = Boolean(
@@ -370,9 +372,9 @@ export function canEvaluatorEditAttachment(params: {
   if (!canEvaluateApplication) return false;
   if (application.queueTab === "history") return false;
 
-  // Evaluator must have actively taken/started the evaluation (status must be "Evaluating", not "Submitted" or "Returned")
+  // Evaluator must have actively taken/started evaluation (Evaluating or ReturnedForEvaluation, never Submitted or Returned to Client)
   const statusLower = (application.status ?? "").trim().toLowerCase();
-  if (statusLower !== "evaluating") return false;
+  if (statusLower !== "evaluating" && statusLower !== "returnedforevaluation") return false;
 
   if (
     evaluationState.isEndorsedAwayFromMe ||

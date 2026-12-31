@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useMemo, useEffect } from "react";
+import Link from "next/link";
 import {
   Users,
   UserPlus,
@@ -17,9 +18,14 @@ import {
   EyeOff,
   Search,
   Clock,
+  AlertTriangle,
+  CheckCircle2,
+  Copy,
+  Check,
+  Send,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ActionMenu } from "@/components/ui/action-menu";
+import { ActionMenu, ActionMenuItem } from "@/components/ui/action-menu";
 import { SearchableSelect, SelectOption } from "@/components/ui/searchable-select";
 import { showToast, getErrorMessage } from "@/components/ui/toast-notification";
 import {
@@ -47,6 +53,7 @@ import { useUserService } from "@/services/userService";
 import { useAdminScope } from "@/lib/admin-scope-context";
 import { VacatePositionModal } from "./VacatePositionModal";
 import { FillVacantPositionModal } from "./FillVacantPositionModal";
+import { ChangeUserPasswordModal, ChangePasswordTargetUser } from "@/components/users/ChangeUserPasswordModal";
 
 interface MembersTabProps {
   currentTenant: Tenant;
@@ -70,7 +77,19 @@ interface NewEmployeeFormData {
   designation: string;
   provisioningMethod: "email" | "manual";
   password: string;
+  confirmPassword: string;
+  sendWelcomeEmail: boolean;
   redirectUrl: string;
+}
+
+interface ProvisioningSummaryState {
+  title: string;
+  fullName: string;
+  email: string;
+  emailSent: boolean;
+  emailMessage: string;
+  temporaryPassword: string | null;
+  portalUrl: string | null;
 }
 
 function isLocalhostUrl(rawUrl: string): boolean {
@@ -106,11 +125,12 @@ function computeDefaultInvitationRedirectUrl(configuredInternalBaseUrl: string |
           : cleanBase;
       }
     } catch {
-      // Fall through to currentOrigin
+      // Fall through and let backend resolve INTERNAL_PORTAL_BASE_URL
     }
   }
 
-  return currentOrigin.length > 0 ? `${currentOrigin.replace(/\/+$/, "")}/sign-in` : "";
+  // Never fall back to the Admin portal origin (/sign-in) for internal regional staff.
+  return "";
 }
 
 function isRecord(val: unknown): val is Record<string, unknown> {
@@ -138,7 +158,8 @@ function extractUsers(response: unknown): User[] {
 
 export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps) {
   const tenantId = currentTenant.id;
-  const { canManageTenantMembers } = useAdminScope();
+  const { canManageTenantMembers, isSuperAdmin, isSystemAdmin, currentUser } = useAdminScope();
+  const canDeleteAccounts = isSuperAdmin || isSystemAdmin;
   const {
     useTenantMembers,
     useMemberDetails,
@@ -150,7 +171,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   } = useTenantMemberService();
   const { useFieldOffices } = useFieldOfficeService();
   const { useRoles } = useRoleService();
-  const { useUsers, createUser } = useUserService();
+  const { useUsers, createUser, deleteUser, resendOnboardingEmail, changeUserEmail } = useUserService();
   const { config: publicSystemConfig } = usePublicSystemConfig({ revalidateOnFocus: false });
 
   const defaultInvitationRedirectUrl = useMemo(
@@ -162,6 +183,12 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const [addMode, setAddMode] = useState<"create" | "assign">("create");
   const [isEditMemberOpen, setIsEditMemberOpen] = useState(false);
   const [isRemoveMemberOpen, setIsRemoveMemberOpen] = useState(false);
+  const [isDeleteAccountOpen, setIsDeleteAccountOpen] = useState(false);
+  const [isChangeEmailOpen, setIsChangeEmailOpen] = useState(false);
+  const [changeEmailValue, setChangeEmailValue] = useState("");
+  const [changeEmailConfirm, setChangeEmailConfirm] = useState("");
+  const [changeEmailTempPassword, setChangeEmailTempPassword] = useState<string | null>(null);
+  const [changeEmailUpdatedTo, setChangeEmailUpdatedTo] = useState<string | null>(null);
   const [isViewMemberOpen, setIsViewMemberOpen] = useState(false);
   const [isVacateModalOpen, setIsVacateModalOpen] = useState(false);
   const [isFillModalOpen, setIsFillModalOpen] = useState(false);
@@ -171,6 +198,9 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const [showPassword, setShowPassword] = useState(false);
   const [selectedMember, setSelectedMember] = useState<TenantMember | null>(null);
   const [viewingMemberId, setViewingMemberId] = useState<string | null>(null);
+  const [provisioningSummary, setProvisioningSummary] = useState<ProvisioningSummaryState | null>(null);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [resendingUserId, setResendingUserId] = useState<string | null>(null);
 
   const isFormOpen = isAddEmployeeOpen || isEditMemberOpen || isVacateModalOpen || isFillModalOpen;
   const isAssignMode = (isAddEmployeeOpen && addMode === "assign") || isFillModalOpen;
@@ -180,8 +210,13 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const { data: allUsers, isLoading: loadingUsers } = useUsers(isAssignMode);
   const rolesList: Role[] = fetchedRoles ?? [];
 
-  const { data: localFieldOffices, isLoading: loadingFieldOffices } = useFieldOffices(isFormOpen ? tenantId : null);
-  const activeFieldOfficesList = localFieldOffices ?? [];
+  const {
+    data: localFieldOffices,
+    mutate: mutateFieldOffices,
+    isLoading: loadingFieldOffices,
+  } = useFieldOffices(isFormOpen ? tenantId : null);
+  const activeFieldOfficesList = localFieldOffices ?? fieldOfficesList ?? [];
+  const hasFieldOffices = activeFieldOfficesList.length > 0;
 
   const { data: memberDetails, isLoading: loadingMemberDetails } = useMemberDetails(
     tenantId,
@@ -210,6 +245,8 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     designation: "",
     provisioningMethod: "email",
     password: "",
+    confirmPassword: "",
+    sendWelcomeEmail: true,
     redirectUrl: "",
   });
 
@@ -293,14 +330,6 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     });
   }, [activeFieldOfficesList]);
 
-  const defaultFieldOfficeId = useMemo(() => {
-    const list = activeFieldOfficesList || [];
-    const mainOffice = list.find(
-      (fo) => fo.category === "Main" || fo.code?.toUpperCase().endsWith("-MAIN")
-    );
-    return mainOffice?.id ?? list[0]?.id ?? "";
-  }, [activeFieldOfficesList]);
-
   // Sync default roleId once roles are fetched on-demand
   useEffect(() => {
     if (rolesList.length > 0) {
@@ -308,14 +337,6 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
       setMemberFormData((prev) => (prev.roleId ? prev : { ...prev, roleId: rolesList[0].id }));
     }
   }, [rolesList]);
-
-  // Sync default fieldOfficeId once field offices are fetched on-demand
-  useEffect(() => {
-    if (defaultFieldOfficeId) {
-      setNewEmployeeData((prev) => (prev.fieldOfficeId ? prev : { ...prev, fieldOfficeId: defaultFieldOfficeId }));
-      setMemberFormData((prev) => (prev.fieldOfficeId ? prev : { ...prev, fieldOfficeId: defaultFieldOfficeId }));
-    }
-  }, [defaultFieldOfficeId]);
 
   // Sync default userId once users are fetched in assign mode
   useEffect(() => {
@@ -342,7 +363,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
       suffix: "",
       contactNumber: "",
       roleId: defaultRoleId,
-      fieldOfficeId: defaultFieldOfficeId,
+      fieldOfficeId: "",
       jobTitle: "",
       level: "",
       division: "",
@@ -350,13 +371,15 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
       designation: "",
       provisioningMethod: "email",
       password: "",
+      confirmPassword: "",
+      sendWelcomeEmail: true,
       redirectUrl: defaultInvitationRedirectUrl,
     });
 
     setMemberFormData({
       userId: availableUser ? availableUser.value : "",
       roleId: defaultRoleId,
-      fieldOfficeId: defaultFieldOfficeId,
+      fieldOfficeId: "",
       jobTitle: "",
       level: "",
       division: "",
@@ -372,7 +395,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     setMemberFormData({
       userId: member.userId ?? "",
       roleId: member.roleId,
-      fieldOfficeId: member.fieldOfficeId ?? defaultFieldOfficeId,
+      fieldOfficeId: member.fieldOfficeId ?? "",
       jobTitle: member.jobTitle ?? "",
       level: member.level ?? "",
       division: member.division ?? "",
@@ -385,6 +408,112 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
   const handleOpenRemoveMember = (member: TenantMember) => {
     setSelectedMember(member);
     setIsRemoveMemberOpen(true);
+  };
+
+  const handleOpenChangeEmail = (member: TenantMember) => {
+    setSelectedMember(member);
+    setChangeEmailValue("");
+    setChangeEmailConfirm("");
+    setChangeEmailTempPassword(null);
+    setChangeEmailUpdatedTo(null);
+    setIsChangeEmailOpen(true);
+  };
+
+  const handleChangeEmailSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (selectedMember === null || !selectedMember.userId) return;
+
+    const trimmed = changeEmailValue.trim();
+    const confirmTrimmed = changeEmailConfirm.trim();
+    if (!trimmed || !trimmed.includes("@") || !trimmed.includes(".")) {
+      showToast.error("Enter a valid email address.");
+      return;
+    }
+    if (trimmed.toLowerCase() !== confirmTrimmed.toLowerCase()) {
+      showToast.error("Email addresses do not match.");
+      return;
+    }
+    if (
+      selectedMember.userEmail &&
+      trimmed.toLowerCase() === selectedMember.userEmail.trim().toLowerCase()
+    ) {
+      showToast.error("New email must be different from the current email.");
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const result = await changeUserEmail(selectedMember.userId, trimmed);
+      await mutateMembers();
+      const resolvedEmail = result.email || trimmed;
+
+      if (result.passwordProvisioned && result.temporaryPassword) {
+        setChangeEmailUpdatedTo(resolvedEmail);
+        setChangeEmailTempPassword(result.temporaryPassword);
+        showToast.success(`Login email updated to ${resolvedEmail}. Copy the temporary password below.`);
+      } else {
+        setIsChangeEmailOpen(false);
+        showToast.success(`Login email updated to ${resolvedEmail}.`);
+      }
+    } catch (err: unknown) {
+      showToast.error(getErrorMessage(err, "Failed to change login email."));
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  const [passwordTargetMember, setPasswordTargetMember] = useState<ChangePasswordTargetUser | null>(null);
+
+  const isMemberCurrentUser = (member: TenantMember): boolean => {
+    if (!member.userId || currentUser === null) return false;
+    const memberEmail = (member.userEmail ?? "").toLowerCase();
+    return (
+      member.userId === currentUser.id ||
+      (memberEmail.length > 0 && memberEmail === currentUser.email.toLowerCase())
+    );
+  };
+
+  const handleOpenChangePassword = (member: TenantMember) => {
+    if (!member.userId) return;
+    const fullName = `${member.userFirstName ?? ""} ${member.userLastName ?? ""}`.trim() || member.userEmail;
+    setPasswordTargetMember({
+      id: member.userId,
+      name: fullName,
+      email: member.userEmail,
+    });
+  };
+
+  const canDeleteMemberAccount = (member: TenantMember): boolean => {
+    if (!canDeleteAccounts || !member.userId) return false;
+    const memberEmail = (member.userEmail ?? "").toLowerCase();
+    if (memberEmail === "superadmin@ntcedge.com") return false;
+    if (currentUser !== null) {
+      if (member.userId === currentUser.id) return false;
+      if (memberEmail.length > 0 && memberEmail === currentUser.email.toLowerCase()) return false;
+    }
+    return true;
+  };
+
+  const handleOpenDeleteAccount = (member: TenantMember) => {
+    setSelectedMember(member);
+    setIsDeleteAccountOpen(true);
+  };
+
+  const handleDeleteAccountConfirm = async () => {
+    if (selectedMember === null || !selectedMember.userId) return;
+    setIsSubmitting(true);
+    try {
+      await deleteUser(selectedMember.userId);
+      await mutateMembers();
+      await mutateFieldOffices();
+      setIsDeleteAccountOpen(false);
+      const displayName = `${selectedMember.userFirstName ?? ""} ${selectedMember.userLastName ?? ""}`.trim() || selectedMember.userEmail;
+      showToast.success(`Account deleted for ${displayName}.`);
+    } catch (err: unknown) {
+      showToast.error(getErrorMessage(err, "Failed to delete user account."));
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   const handleOpenVacatePosition = (member: TenantMember) => {
@@ -410,8 +539,8 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         showToast.error("Please select a security role for the employee.");
         return;
       }
-      const resolvedFieldOfficeId = newEmployeeData.fieldOfficeId || defaultFieldOfficeId;
-      if (!resolvedFieldOfficeId) {
+      const resolvedFieldOfficeId = newEmployeeData.fieldOfficeId;
+      if (hasFieldOffices && !resolvedFieldOfficeId) {
         showToast.error("Please select a field office for the employee.");
         return;
       }
@@ -422,14 +551,26 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
       const matchedRole = rolesList.find((r) => r.id === newEmployeeData.roleId);
       const isEmailInvitation = newEmployeeData.provisioningMethod === "email";
+      const rawManualPassword = newEmployeeData.password.trim();
+      if (!isEmailInvitation && rawManualPassword.length > 0) {
+        if (rawManualPassword.length < 8) {
+          showToast.error("Password must be at least 8 characters long.");
+          return;
+        }
+        if (rawManualPassword !== newEmployeeData.confirmPassword.trim()) {
+          showToast.error("Passwords do not match.");
+          return;
+        }
+      }
+
       const manualPassword =
-        newEmployeeData.provisioningMethod === "manual" && newEmployeeData.password.trim().length > 0
-          ? newEmployeeData.password.trim()
-          : undefined;
+        !isEmailInvitation && rawManualPassword.length > 0 ? rawManualPassword : undefined;
+      const resolvedRedirect =
+        newEmployeeData.redirectUrl.trim() || defaultInvitationRedirectUrl || undefined;
 
       setIsSubmitting(true);
       try {
-        await createUser({
+        const created = await createUser({
           email: newEmployeeData.email.trim().toLowerCase(),
           firstName: newEmployeeData.firstName.trim(),
           lastName: newEmployeeData.lastName.trim(),
@@ -439,27 +580,51 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           roleKey: matchedRole?.key || "evaluator",
           roleId: newEmployeeData.roleId,
           tenantId: tenantId,
-          fieldOfficeId: resolvedFieldOfficeId,
+          fieldOfficeId: resolvedFieldOfficeId || undefined,
           jobTitle: newEmployeeData.jobTitle.trim() || undefined,
           level: newEmployeeData.level.trim() || undefined,
           division: newEmployeeData.division.trim(),
           position: newEmployeeData.position.trim(),
           designation: newEmployeeData.designation.trim() || undefined,
           sendInvitation: isEmailInvitation,
+          sendWelcomeEmail: isEmailInvitation ? true : newEmployeeData.sendWelcomeEmail,
           password: manualPassword,
-          redirectUrl: isEmailInvitation
-            ? (newEmployeeData.redirectUrl.trim() || defaultInvitationRedirectUrl || undefined)
-            : undefined,
+          redirectUrl: resolvedRedirect,
         });
 
         await mutateMembers();
+        await mutateFieldOffices();
         setIsAddEmployeeOpen(false);
 
         const fullName = `${newEmployeeData.firstName} ${newEmployeeData.lastName}`.trim();
-        if (isEmailInvitation) {
-          showToast.success(`Employee account created for ${fullName}. An invitation email was sent to ${newEmployeeData.email}.`);
+        const emailSent = created.welcomeEmailSent === true || created.invitationSent === true;
+        const tempPwd =
+          typeof created.temporaryPassword === "string" && created.temporaryPassword.length > 0
+            ? created.temporaryPassword
+            : null;
+        const emailMsg =
+          typeof created.emailDeliveryMessage === "string" && created.emailDeliveryMessage.trim().length > 0
+            ? created.emailDeliveryMessage
+            : emailSent
+              ? `Onboarding email delivered to ${created.email}.`
+              : "Onboarding email could not be delivered. Check System Configuration > Email.";
+
+        setProvisioningSummary({
+          title: "Account Created",
+          fullName,
+          email: created.email,
+          emailSent,
+          emailMessage: emailMsg,
+          temporaryPassword: tempPwd,
+          portalUrl: created.resolvedRedirectUrl ?? resolvedRedirect ?? null,
+        });
+
+        if (emailSent) {
+          showToast.success(`Account created for ${fullName}. Onboarding email sent.`);
+        } else if (isEmailInvitation || newEmployeeData.sendWelcomeEmail) {
+          showToast.error(`Account created for ${fullName}, but email delivery failed. Copy the credentials from the dialog.`);
         } else {
-          showToast.success(`Employee account created for ${fullName} and automatically assigned to ${currentTenant.name}.`);
+          showToast.success(`Account created for ${fullName} and assigned to ${currentTenant.name}.`);
         }
       } catch (err: unknown) {
         showToast.error(getErrorMessage(err, "Failed to create employee account."));
@@ -472,8 +637,8 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         showToast.error("Please select a user account and security role.");
         return;
       }
-      const resolvedFieldOfficeId = memberFormData.fieldOfficeId || defaultFieldOfficeId;
-      if (!resolvedFieldOfficeId) {
+      const resolvedFieldOfficeId = memberFormData.fieldOfficeId;
+      if (hasFieldOffices && !resolvedFieldOfficeId) {
         showToast.error("Please select a field office for the employee.");
         return;
       }
@@ -484,7 +649,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           tenantId: tenantId,
           userId: memberFormData.userId,
           roleId: memberFormData.roleId,
-          fieldOfficeId: resolvedFieldOfficeId,
+          fieldOfficeId: resolvedFieldOfficeId || null,
           jobTitle: memberFormData.jobTitle || null,
           level: memberFormData.level || null,
           division: memberFormData.division,
@@ -492,6 +657,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
           designation: memberFormData.designation || null,
         });
         await mutateMembers();
+        await mutateFieldOffices();
         setIsAddEmployeeOpen(false);
         showToast.success("Employee assigned to tenant branch successfully!");
       } catch (err: unknown) {
@@ -506,8 +672,8 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     e.preventDefault();
     if (selectedMember === null) return;
 
-    const resolvedFieldOfficeId = memberFormData.fieldOfficeId || defaultFieldOfficeId;
-    if (!resolvedFieldOfficeId) {
+    const resolvedFieldOfficeId = memberFormData.fieldOfficeId;
+    if (hasFieldOffices && !resolvedFieldOfficeId) {
       showToast.error("Please select a field office for the employee.");
       return;
     }
@@ -518,7 +684,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         memberId: selectedMember.id,
         tenantId: tenantId,
         roleId: memberFormData.roleId,
-        fieldOfficeId: resolvedFieldOfficeId,
+        fieldOfficeId: resolvedFieldOfficeId || null,
         jobTitle: memberFormData.jobTitle || null,
         level: memberFormData.level || null,
         division: memberFormData.division,
@@ -604,8 +770,66 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
     }
   };
 
+  const handleCopyValue = async (field: string, value: string) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(field);
+      setTimeout(() => setCopiedField((prev) => (prev === field ? null : prev)), 2000);
+    } catch {
+      showToast.error("Unable to copy to clipboard.");
+    }
+  };
+
+  const handleResendOnboarding = async (member: TenantMember) => {
+    if (!member.userId) return;
+    setResendingUserId(member.userId);
+    try {
+      const result = await resendOnboardingEmail(member.userId, {
+        tenantId,
+        resetTemporaryPassword: true,
+        redirectUrl: defaultInvitationRedirectUrl || undefined,
+      });
+
+      const fullName = `${member.userFirstName || ""} ${member.userLastName || ""}`.trim() || result.email;
+      const delivered = result.succeeded && !result.simulated;
+      const detail =
+        result.errorDetail && result.errorDetail.trim().length > 0
+          ? `${result.message} ${result.errorDetail}`
+          : result.message;
+
+      setProvisioningSummary({
+        title: "Onboarding Email Status",
+        fullName,
+        email: result.email,
+        emailSent: delivered,
+        emailMessage: detail,
+        temporaryPassword: result.temporaryPassword ?? null,
+        portalUrl: result.resolvedRedirectUrl ?? defaultInvitationRedirectUrl ?? null,
+      });
+
+      if (delivered) {
+        showToast.success(`Onboarding email resent to ${result.email}.`);
+      } else {
+        showToast.error("Onboarding email could not be delivered. Copy the temporary password from the dialog.");
+      }
+    } catch (err: unknown) {
+      showToast.error(getErrorMessage(err, "Failed to resend onboarding email."));
+    } finally {
+      setResendingUserId(null);
+    }
+  };
+
   return (
     <div className="space-y-4 min-w-0">
+      {!currentTenant.isActive && (
+        <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs flex items-center gap-2.5">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+          <span>
+            This regional office is <strong>Inactive</strong>. Activate it so assigned staff can sign in to the Internal Portal.
+          </span>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h3 className="text-base font-bold text-slate-900 dark:text-white">Tenant Employees &amp; Positions</h3>
@@ -834,6 +1058,67 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
               );
             }
 
+            const memberActionItems: ActionMenuItem[] = [
+              {
+                label: "View Employee Details",
+                icon: Eye,
+                onClick: () => handleOpenViewMember(member),
+              },
+            ];
+            if (canManageTenantMembers) {
+              if (member.userId) {
+                memberActionItems.push({
+                  label: "Change Login Email",
+                  icon: Mail,
+                  onClick: () => handleOpenChangeEmail(member),
+                });
+                if (!isMemberCurrentUser(member)) {
+                  memberActionItems.push({
+                    label: "Change Password",
+                    icon: Key,
+                    onClick: () => handleOpenChangePassword(member),
+                  });
+                }
+                memberActionItems.push({
+                  label:
+                    resendingUserId === member.userId
+                      ? "Sending Onboarding Email..."
+                      : "Resend Onboarding Email",
+                  icon: Send,
+                  onClick: () => void handleResendOnboarding(member),
+                });
+              }
+              memberActionItems.push(
+                {
+                  label: "Edit Employee Details",
+                  icon: Edit2,
+                  onClick: () => handleOpenEditMember(member),
+                },
+                {
+                  label: "Vacate Position",
+                  icon: UserMinus,
+                  onClick: () => handleOpenVacatePosition(member),
+                },
+                {
+                  label: "Unassign Employee",
+                  icon: Trash2,
+                  onClick: () => handleOpenRemoveMember(member),
+                  variant: "destructive",
+                }
+              );
+              if (canDeleteMemberAccount(member)) {
+                const hasTx = member.hasTransactions === true;
+                memberActionItems.push({
+                  label: "Delete Account",
+                  icon: Trash2,
+                  onClick: () => handleOpenDeleteAccount(member),
+                  variant: "destructive",
+                  disabled: hasTx,
+                  title: hasTx ? "Cannot delete — account has existing transactions" : undefined,
+                });
+              }
+            }
+
             return (
             <div
               key={member.id}
@@ -858,35 +1143,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                     <ShieldCheck className="w-3 h-3 text-sky-500 dark:text-sky-400 shrink-0" /> <span className="truncate max-w-[100px]">{roleLabel}</span>
                   </span>
 
-                  <ActionMenu
-                    items={[
-                      {
-                        label: "View Employee Details",
-                        icon: Eye,
-                        onClick: () => handleOpenViewMember(member),
-                      },
-                      ...(canManageTenantMembers
-                        ? [
-                            {
-                              label: "Edit Employee Details",
-                              icon: Edit2,
-                              onClick: () => handleOpenEditMember(member),
-                            },
-                            {
-                              label: "Vacate Position",
-                              icon: UserMinus,
-                              onClick: () => handleOpenVacatePosition(member),
-                            },
-                            {
-                              label: "Unassign Employee",
-                              icon: Trash2,
-                              onClick: () => handleOpenRemoveMember(member),
-                              variant: "destructive" as const,
-                            },
-                          ]
-                        : []),
-                    ]}
-                  />
+                  <ActionMenu items={memberActionItems} />
                 </div>
               </div>
 
@@ -927,7 +1184,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
             </DialogTitle>
             <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
               {addMode === "create"
-                ? `Create a new staff user account via Clerk with automatic membership in ${currentTenant.name}.`
+                ? `Create a new staff user account with automatic membership in ${currentTenant.name}.`
                 : `Select an existing platform user account and configure their deployment in ${currentTenant.name}.`}
             </DialogDescription>
           </DialogHeader>
@@ -1074,7 +1331,7 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                         </span>
                       </div>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
-                        Dispatches an official Clerk email invitation link for the employee to choose their password.
+                        Dispatches an official email invitation link for the employee to choose their password.
                       </p>
                     </div>
 
@@ -1120,26 +1377,56 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
                   )}
 
                   {newEmployeeData.provisioningMethod === "manual" && (
-                    <div className="space-y-1 pt-1">
-                      <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 flex items-center justify-between">
-                        <span>Initial Password <span className="text-slate-400 font-normal">(Optional)</span></span>
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showPassword ? "text" : "password"}
-                          placeholder="Leave blank for auto-generated password (NtcStaff_XXXXX!)"
-                          value={newEmployeeData.password}
-                          onChange={(e) => setNewEmployeeData({ ...newEmployeeData, password: e.target.value })}
-                          className="w-full px-3 py-2 pr-9 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword(!showPassword)}
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                        >
-                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
+                    <div className="space-y-3 pt-1">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Password <span className="text-slate-400 font-normal">(Optional)</span>
+                          </label>
+                          <div className="relative">
+                            <input
+                              type={showPassword ? "text" : "password"}
+                              placeholder="Blank = auto-generated"
+                              value={newEmployeeData.password}
+                              onChange={(e) => setNewEmployeeData({ ...newEmployeeData, password: e.target.value })}
+                              className="w-full px-3 py-2 pr-9 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowPassword(!showPassword)}
+                              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                            >
+                              {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="space-y-1">
+                          <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                            Confirm Password
+                          </label>
+                          <input
+                            type={showPassword ? "text" : "password"}
+                            placeholder="Re-enter password"
+                            disabled={newEmployeeData.password.trim().length === 0}
+                            value={newEmployeeData.confirmPassword}
+                            onChange={(e) => setNewEmployeeData({ ...newEmployeeData, confirmPassword: e.target.value })}
+                            className="w-full px-3 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500 disabled:opacity-50"
+                          />
+                        </div>
                       </div>
+
+                      <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={newEmployeeData.sendWelcomeEmail}
+                          onChange={(e) =>
+                            setNewEmployeeData({ ...newEmployeeData, sendWelcomeEmail: e.target.checked })
+                          }
+                          className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                        <span>Send welcome email with sign-in instructions</span>
+                      </label>
                     </div>
                   )}
                 </div>
@@ -1162,16 +1449,22 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Field Office Assignment <span className="text-rose-500">*</span>
+                      Field Office Assignment {hasFieldOffices ? <span className="text-rose-500">*</span> : null}
                     </label>
-                    <SearchableSelect
-                      value={newEmployeeData.fieldOfficeId}
-                      onChange={(val) => setNewEmployeeData({ ...newEmployeeData, fieldOfficeId: val })}
-                      options={fieldOfficeOptions}
-                      placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
-                      searchPlaceholder="Filter offices..."
-                      maxHeight="max-h-48"
-                    />
+                    {!loadingFieldOffices && !hasFieldOffices ? (
+                      <div className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-500 dark:text-slate-400">
+                        Main Office will be created automatically.
+                      </div>
+                    ) : (
+                      <SearchableSelect
+                        value={newEmployeeData.fieldOfficeId}
+                        onChange={(val) => setNewEmployeeData({ ...newEmployeeData, fieldOfficeId: val })}
+                        options={fieldOfficeOptions}
+                        placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
+                        searchPlaceholder="Filter offices..."
+                        maxHeight="max-h-48"
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -1278,16 +1571,22 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
 
                   <div className="space-y-1.5">
                     <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      Field Office Assignment <span className="text-rose-500">*</span>
+                      Field Office Assignment {hasFieldOffices ? <span className="text-rose-500">*</span> : null}
                     </label>
-                    <SearchableSelect
-                      value={memberFormData.fieldOfficeId}
-                      onChange={(val) => setMemberFormData({ ...memberFormData, fieldOfficeId: val })}
-                      options={fieldOfficeOptions}
-                      placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
-                      searchPlaceholder="Filter offices..."
-                      maxHeight="max-h-48"
-                    />
+                    {!loadingFieldOffices && !hasFieldOffices ? (
+                      <div className="w-full px-3.5 py-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg text-xs text-slate-500 dark:text-slate-400">
+                        Main Office will be created automatically.
+                      </div>
+                    ) : (
+                      <SearchableSelect
+                        value={memberFormData.fieldOfficeId}
+                        onChange={(val) => setMemberFormData({ ...memberFormData, fieldOfficeId: val })}
+                        options={fieldOfficeOptions}
+                        placeholder={loadingFieldOffices ? "Loading field offices..." : "Select Field Office..."}
+                        searchPlaceholder="Filter offices..."
+                        maxHeight="max-h-48"
+                      />
+                    )}
                   </div>
                 </div>
 
@@ -1569,6 +1868,49 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         </DialogContent>
       </Dialog>
 
+      {/* Delete User Account Modal (System Admin) */}
+      <Dialog
+        open={isDeleteAccountOpen}
+        onOpenChange={(open) => {
+          if (!open && !isSubmitting) setIsDeleteAccountOpen(false);
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-24px)] sm:w-full sm:max-w-[440px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5 sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="text-lg font-extrabold flex items-center gap-2 text-rose-500 dark:text-rose-400">
+              <Trash2 className="w-5 h-5" /> Delete Account
+            </DialogTitle>
+            <DialogDescription className="text-slate-600 dark:text-slate-400 text-xs">
+              Delete{" "}
+              <span className="text-slate-900 dark:text-white font-bold">
+                {selectedMember?.userFirstName} {selectedMember?.userLastName}
+              </span>{" "}
+              ({selectedMember?.userEmail}) and revoke their sign-in access.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="pt-4 border-t border-slate-200 dark:border-slate-800 flex-col-reverse sm:flex-row gap-2">
+            <Button type="button" variant="outline" disabled={isSubmitting} onClick={() => setIsDeleteAccountOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => void handleDeleteAccountConfirm()}
+              className="bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+            >
+              {isSubmitting ? (
+                <span className="flex items-center gap-2">
+                  <Loader2 className="w-4 h-4 animate-spin" /> Deleting...
+                </span>
+              ) : (
+                "Delete Account"
+              )}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* View Member Details Modal */}
       <Dialog open={isViewMemberOpen} onOpenChange={setIsViewMemberOpen}>
         <DialogContent className="w-[calc(100vw-24px)] sm:w-full sm:max-w-[550px] max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5 sm:p-6 rounded-2xl">
@@ -1728,6 +2070,290 @@ export function MembersTab({ currentTenant, fieldOfficesList }: MembersTabProps)
         loadingUsers={loadingUsers}
         isSubmitting={isSubmitting}
         onConfirm={handleFillPositionConfirm}
+      />
+
+      {/* Change Login Email Dialog */}
+      <Dialog
+        open={isChangeEmailOpen}
+        onOpenChange={(open) => {
+          if (!isSubmitting) {
+            setIsChangeEmailOpen(open);
+            if (!open) {
+              setChangeEmailTempPassword(null);
+              setChangeEmailUpdatedTo(null);
+            }
+          }
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-24px)] sm:max-w-[440px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2">
+              <Mail className="w-4 h-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
+              <span>Change Login Email</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
+              {selectedMember
+                ? `Update the sign-in email for ${`${selectedMember.userFirstName || ""} ${selectedMember.userLastName || ""}`.trim() || selectedMember.userEmail || "this employee"}.`
+                : "Update this employee's sign-in email."}
+            </DialogDescription>
+          </DialogHeader>
+
+          {changeEmailTempPassword !== null ? (
+            <div className="space-y-3 pt-1">
+              <div className="p-3 rounded-xl border bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200 text-xs space-y-1">
+                <p className="font-semibold">Temporary Password Generated</p>
+                <p className="opacity-90">
+                  This account had no password configured. Share these updated sign-in credentials securely.
+                </p>
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">New Email</p>
+                    <p className="text-xs font-mono truncate">{changeEmailUpdatedTo ?? changeEmailValue}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyValue("changed-email", changeEmailUpdatedTo ?? changeEmailValue)}
+                    className="h-7 px-2 text-xs shrink-0"
+                  >
+                    {copiedField === "changed-email" ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </Button>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Temporary Password</p>
+                    <p className="text-xs font-mono font-semibold truncate">{changeEmailTempPassword}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyValue("changed-password", changeEmailTempPassword)}
+                    className="h-7 px-2 text-xs shrink-0"
+                  >
+                    {copiedField === "changed-password" ? (
+                      <Check className="w-3.5 h-3.5 text-emerald-500" />
+                    ) : (
+                      <Copy className="w-3.5 h-3.5" />
+                    )}
+                  </Button>
+                </div>
+              </div>
+
+              <DialogFooter className="pt-2">
+                <Button
+                  type="button"
+                  onClick={() => {
+                    setIsChangeEmailOpen(false);
+                    setChangeEmailTempPassword(null);
+                    setChangeEmailUpdatedTo(null);
+                  }}
+                  className="w-full sm:w-auto"
+                >
+                  Done
+                </Button>
+              </DialogFooter>
+            </div>
+          ) : (
+            <form onSubmit={(e) => void handleChangeEmailSubmit(e)} className="space-y-3.5 pt-1">
+              {selectedMember?.userEmail && (
+                <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <p className="text-[10px] font-bold uppercase text-slate-500">Current Email</p>
+                  <p className="text-xs font-mono text-slate-700 dark:text-slate-300 truncate">
+                    {selectedMember.userEmail}
+                  </p>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                  New Login Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={changeEmailValue}
+                  onChange={(e) => setChangeEmailValue(e.target.value)}
+                  placeholder="name@ntc.gov.ph"
+                  disabled={isSubmitting}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400/70 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <div className="space-y-1.5">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                  Confirm New Email
+                </label>
+                <input
+                  type="email"
+                  required
+                  value={changeEmailConfirm}
+                  onChange={(e) => setChangeEmailConfirm(e.target.value)}
+                  placeholder="Re-enter new email"
+                  disabled={isSubmitting}
+                  className="w-full px-3 py-2 bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-white placeholder:text-slate-400/70 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                />
+              </div>
+
+              <DialogFooter className="pt-2 gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsChangeEmailOpen(false)}
+                  disabled={isSubmitting}
+                  className="w-full sm:w-auto"
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full sm:w-auto bg-indigo-600 hover:bg-indigo-500 text-white"
+                >
+                  {isSubmitting ? (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      Updating...
+                    </span>
+                  ) : (
+                    "Update Email"
+                  )}
+                </Button>
+              </DialogFooter>
+            </form>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      {/* Account Provisioning & Email Status Dialog */}
+      <Dialog
+        open={provisioningSummary !== null}
+        onOpenChange={(open) => {
+          if (!open) setProvisioningSummary(null);
+        }}
+      >
+        <DialogContent className="w-[calc(100vw-24px)] sm:max-w-[440px] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2">
+              {provisioningSummary?.emailSent ? (
+                <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />
+              ) : (
+                <AlertTriangle className="w-5 h-5 text-amber-500 shrink-0" />
+              )}
+              <span>{provisioningSummary?.title ?? "Account Created"}</span>
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-500 dark:text-slate-400">
+              {provisioningSummary?.fullName}
+            </DialogDescription>
+          </DialogHeader>
+
+          {provisioningSummary !== null && (
+            <div className="space-y-3 pt-1">
+              <div
+                className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                  provisioningSummary.emailSent
+                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-200"
+                    : "bg-amber-500/10 border-amber-500/30 text-amber-800 dark:text-amber-200"
+                }`}
+              >
+                <p className="font-semibold">
+                  {provisioningSummary.emailSent ? "Onboarding Email Sent" : "Email Not Delivered"}
+                </p>
+                <p className="leading-snug opacity-90">{provisioningSummary.emailMessage}</p>
+                {!provisioningSummary.emailSent && (
+                  <Link
+                    href="/system-config"
+                    className="inline-block underline font-semibold hover:opacity-80"
+                  >
+                    Open Email Configuration
+                  </Link>
+                )}
+              </div>
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                  <div className="min-w-0">
+                    <p className="text-[10px] font-bold uppercase text-slate-500">Email</p>
+                    <p className="text-xs font-mono truncate">{provisioningSummary.email}</p>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => void handleCopyValue("email", provisioningSummary.email)}
+                    className="h-7 px-2 text-xs shrink-0"
+                  >
+                    {copiedField === "email" ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                  </Button>
+                </div>
+
+                {provisioningSummary.temporaryPassword !== null && (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Temporary Password</p>
+                      <p className="text-xs font-mono font-semibold truncate">{provisioningSummary.temporaryPassword}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() =>
+                        void handleCopyValue("password", provisioningSummary.temporaryPassword ?? "")
+                      }
+                      className="h-7 px-2 text-xs shrink-0"
+                    >
+                      {copiedField === "password" ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                    </Button>
+                  </div>
+                )}
+
+                {provisioningSummary.portalUrl !== null && provisioningSummary.portalUrl.length > 0 && (
+                  <div className="flex items-center justify-between gap-2 p-2.5 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800">
+                    <div className="min-w-0">
+                      <p className="text-[10px] font-bold uppercase text-slate-500">Portal URL</p>
+                      <p className="text-xs font-mono truncate">{provisioningSummary.portalUrl}</p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => void handleCopyValue("url", provisioningSummary.portalUrl ?? "")}
+                      className="h-7 px-2 text-xs shrink-0"
+                    >
+                      {copiedField === "url" ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          <DialogFooter className="pt-3">
+            <Button type="button" onClick={() => setProvisioningSummary(null)} className="w-full sm:w-auto">
+              Close
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <ChangeUserPasswordModal
+        open={passwordTargetMember !== null}
+        targetUser={passwordTargetMember}
+        onOpenChange={(open) => {
+          if (!open) setPasswordTargetMember(null);
+        }}
+        onSuccess={(result) => {
+          showToast.success(result.message || `Password updated for ${result.email}.`);
+        }}
       />
     </div>
   );

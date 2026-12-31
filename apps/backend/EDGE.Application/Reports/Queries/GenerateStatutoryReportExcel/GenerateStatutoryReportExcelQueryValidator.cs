@@ -11,8 +11,9 @@ public sealed class GenerateStatutoryReportExcelQueryValidator : AbstractValidat
             .Must(c =>
                 string.IsNullOrWhiteSpace(c) ||
                 string.Equals(c.Trim(), "ARTA-CSM-EXT", StringComparison.OrdinalIgnoreCase) ||
-                string.Equals(c.Trim(), "NTC-CSMR-8888", StringComparison.OrdinalIgnoreCase))
-            .WithMessage("Excel export is currently supported for 'ARTA-CSM-EXT' and 'NTC-CSMR-8888'.");
+                string.Equals(c.Trim(), "NTC-CSMR-8888", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(c.Trim(), "NTC-EXAM-MST-01", StringComparison.OrdinalIgnoreCase))
+            .WithMessage("Excel export is supported for 'ARTA-CSM-EXT', 'NTC-CSMR-8888', and 'NTC-EXAM-MST-01'.");
 
         RuleFor(x => x.Period)
             .MaximumLength(100)

@@ -412,41 +412,6 @@ export function FieldOfficesTab({ currentTenant, getRegionCode }: FieldOfficesTa
             </div>
 
 
-            <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-              <label className="text-[11px] font-bold text-slate-700 dark:text-slate-400 uppercase tracking-wider block">Service Capabilities</label>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
-                <label className="flex items-center gap-2 p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg cursor-pointer hover:border-slate-300 dark:hover:border-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={officeFormData.allowSpectrumInspection}
-                    onChange={(e) => setOfficeFormData({ ...officeFormData, allowSpectrumInspection: e.target.checked })}
-                    className="rounded border-slate-300 dark:border-slate-800 text-emerald-500 focus:ring-emerald-500"
-                  />
-                  <span className="text-slate-700 dark:text-slate-300 text-xs">Inspect</span>
-                </label>
-
-                <label className="flex items-center gap-2 p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg cursor-pointer hover:border-slate-300 dark:hover:border-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={officeFormData.allowPermitIssuance}
-                    onChange={(e) => setOfficeFormData({ ...officeFormData, allowPermitIssuance: e.target.checked })}
-                    className="rounded border-slate-300 dark:border-slate-800 text-emerald-500 focus:ring-emerald-500"
-                  />
-                  <span className="text-slate-700 dark:text-slate-300 text-xs">Permits</span>
-                </label>
-
-                <label className="flex items-center gap-2 p-2 bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-lg cursor-pointer hover:border-slate-300 dark:hover:border-slate-700">
-                  <input
-                    type="checkbox"
-                    checked={officeFormData.allowComplaintReception}
-                    onChange={(e) => setOfficeFormData({ ...officeFormData, allowComplaintReception: e.target.checked })}
-                    className="rounded border-slate-300 dark:border-slate-800 text-emerald-500 focus:ring-emerald-500"
-                  />
-                  <span className="text-slate-700 dark:text-slate-300 text-xs">Complaints</span>
-                </label>
-              </div>
-            </div>
-
             <DialogFooter className="pt-4 border-t border-slate-200 dark:border-slate-800 flex-col-reverse sm:flex-row gap-2">
               <Button type="button" variant="outline" onClick={() => setIsCreateOfficeOpen(false)} className="w-full sm:w-auto">Cancel</Button>
               <Button type="submit" disabled={submitting} className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold w-full sm:w-auto">

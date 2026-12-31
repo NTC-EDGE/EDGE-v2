@@ -74,7 +74,7 @@ public class EditOfficialReceiptCommandHandler : IRequestHandler<EditOfficialRec
             return ApiResponse<OfficialReceiptDto>.Fail("Cannot edit a cancelled Official Receipt.");
         }
 
-        if (receipt.Status == ReceiptStatus.Deposited)
+        if (receipt.Status == ReceiptStatus.Deposited || receipt.DepositId != null || receipt.DstDepositId != null)
         {
             return ApiResponse<OfficialReceiptDto>.Fail("Cannot edit an Official Receipt that has already been deposited.");
         }

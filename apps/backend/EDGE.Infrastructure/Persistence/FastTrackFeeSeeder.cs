@@ -719,9 +719,10 @@ public static class FastTrackFeeSeeder
                     var part = li.Particular ?? string.Empty;
                     var canonical = FeeConstants.Codes.NormalizeCanonicalCode(li.ItemCode, part);
                     var isOthers = part.StartsWith("Others", StringComparison.OrdinalIgnoreCase);
+                    var colIdx = Math.Max(1, li.ParticularColumnIndex);
                     var key = !isOthers && canonical != "FEE" && canonical != FeeConstants.Codes.Surcharge && canonical != FeeConstants.Codes.SurchargeSuf
-                        ? canonical
-                        : $"{canonical}::{part}";
+                        ? $"col{colIdx}::{canonical}"
+                        : $"col{colIdx}::{canonical}::{part}";
                     if (!seenKeys.Add(key))
                     {
                         context.Remove(li);
@@ -1304,6 +1305,16 @@ public static class FastTrackFeeSeeder
             catch (DbUpdateException ex)
             {
                 logger?.LogWarning(ex, "Concurrent update detected while seeding Formulas.");
+            }
+
+            // 7. Seed statutory Licensing Conditional Computation Rules (all 7 Licensing services / 47 variants)
+            try
+            {
+                await LicensingComputationRuleSeeder.SeedAsync(context, logger);
+            }
+            catch (Exception ex)
+            {
+                logger?.LogWarning(ex, "Non-fatal error while seeding Licensing conditional computation rules.");
             }
         }
         catch (Exception ex)

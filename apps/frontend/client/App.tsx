@@ -4,15 +4,17 @@ import { ClerkProvider } from "@clerk/expo";
 import * as WebBrowser from "expo-web-browser";
 import { tokenCache } from "@clerk/expo/token-cache";
 import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
-import { Icon, TYPOGRAPHY, ThemeProvider } from "@edge/ui";
+import { GlobalLoadingModal, Icon, TYPOGRAPHY, ThemeProvider, useTheme } from "@edge/ui";
 import {
   isWebSsoCallbackSearch,
+  parseAuthError,
   setTokenProvider,
   storeOneTimeSsoError,
   stripSsoCallbackParams,
   toSameOriginRelativePath,
+  useApiActivity,
   usePublicSystemConfig,
 } from "@edge/api";
 import { UnauthNavigation, AuthNavigation, clientLinking } from "./src/routes";
@@ -43,13 +45,16 @@ if (publishableKey.length === 0) {
 function AppContent() {
   const { isSignedIn, isLoaded, getToken, signOut } = useAuth();
   const clerk = useClerk();
+  const apiActivity = useApiActivity();
+  const { colors, isDark } = useTheme();
+  const [isSigningOutMaintenance, setIsSigningOutMaintenance] = useState(false);
   const {
     config: publicConfig,
     isLoading: isCheckingConfig,
     refetch: refetchPublicConfig,
   } = usePublicSystemConfig({
     revalidateOnFocus: true,
-    refreshInterval: 15000,
+    refreshInterval: 120000,
   });
   const [isRefreshingStatus, setIsRefreshingStatus] = useState(false);
   const ssoCallbackHandledRef = useRef(false);
@@ -112,11 +117,10 @@ function AppContent() {
       ])
     )
       .catch((err: unknown) => {
-        console.error("[ClientApp] Clerk SSO redirect callback error:", err);
-        const message =
-          err instanceof Error && err.message.trim().length > 0
-            ? err.message
-            : "Google sign-in could not be completed. Please try again.";
+        const message = parseAuthError(
+          err,
+          "Google sign-in could not be completed. Please try again."
+        );
         storeOneTimeSsoError(CLIENT_SSO_ERROR_KEY, message);
       })
       .finally(() => {
@@ -156,16 +160,19 @@ function AppContent() {
     };
   }, []);
 
-  if (!isLoaded || isHandlingSsoCallback) {
-    return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center" }}>
-        <ActivityIndicator size="large" color="#0284C7" />
-      </View>
-    );
-  }
+  const isBooting = !isLoaded || isHandlingSsoCallback;
 
-  // Full Maintenance Mode Lockout: disable all account and portal interactions for Client users
-  if (publicConfig.clientMaintenanceMode) {
+  let content: ReactNode;
+  if (isBooting) {
+    content = (
+      <View
+        style={{
+          flex: 1,
+          backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
+        }}
+      />
+    );
+  } else if (publicConfig.clientMaintenanceMode) {
     const handleCheckStatus = async () => {
       setIsRefreshingStatus(true);
       try {
@@ -175,7 +182,7 @@ function AppContent() {
       }
     };
 
-    return (
+    content = (
       <View style={maintenanceStyles.overlayContainer}>
         <View style={maintenanceStyles.card}>
           <View style={maintenanceStyles.accentBar} />
@@ -213,10 +220,17 @@ function AppContent() {
             <TouchableOpacity
               onPress={handleCheckStatus}
               disabled={isRefreshingStatus || isCheckingConfig}
-              style={maintenanceStyles.primaryBtn}
+              style={[
+                maintenanceStyles.primaryBtn,
+                (isRefreshingStatus || isCheckingConfig) && { opacity: 0.7 },
+              ]}
               activeOpacity={0.85}
             >
-              <Icon name="refresh-cw" size={15} color="#FFFFFF" />
+              {isRefreshingStatus || isCheckingConfig ? (
+                <ActivityIndicator size="small" color="#FFFFFF" />
+              ) : (
+                <Icon name="refresh-cw" size={15} color="#FFFFFF" />
+              )}
               <Text style={maintenanceStyles.primaryBtnText}>
                 {isRefreshingStatus ? "Checking Status..." : "Check System Status"}
               </Text>
@@ -224,27 +238,51 @@ function AppContent() {
 
             {isSignedIn && (
               <TouchableOpacity
-                onPress={() => {
-                  void signOut();
+                disabled={isSigningOutMaintenance}
+                onPress={async () => {
+                  if (isSigningOutMaintenance) return;
+                  setIsSigningOutMaintenance(true);
+                  try {
+                    await signOut();
+                  } finally {
+                    setIsSigningOutMaintenance(false);
+                  }
                 }}
-                style={maintenanceStyles.secondaryBtn}
+                style={[maintenanceStyles.secondaryBtn, isSigningOutMaintenance && { opacity: 0.6 }]}
                 activeOpacity={0.8}
               >
-                <Icon name="log-out" size={15} color="#475569" />
-                <Text style={maintenanceStyles.secondaryBtnText}>Sign Out of Account</Text>
+                {isSigningOutMaintenance ? (
+                  <ActivityIndicator size="small" color="#475569" />
+                ) : (
+                  <Icon name="log-out" size={15} color="#475569" />
+                )}
+                <Text style={maintenanceStyles.secondaryBtnText}>
+                  {isSigningOutMaintenance ? "Signing Out..." : "Sign Out of Account"}
+                </Text>
               </TouchableOpacity>
             )}
           </View>
         </View>
       </View>
     );
+  } else if (!isSignedIn) {
+    content = <UnauthNavigation linking={clientLinking} />;
+  } else {
+    content = <AuthNavigation linking={clientLinking} />;
   }
 
-  if (!isSignedIn) {
-    return <UnauthNavigation linking={clientLinking} />;
-  }
-
-  return <AuthNavigation linking={clientLinking} />;
+  return (
+    <View style={{ flex: 1 }}>
+      {content}
+      <GlobalLoadingModal
+        activeMutations={apiActivity.activeMutations}
+        activeForegroundGets={apiActivity.activeForegroundGets}
+        manualBusyCount={apiActivity.manualBusyCount + (isBooting ? 1 : 0)}
+        manualMessage={isBooting ? "Loading portal..." : apiActivity.manualMessage}
+        mutationDelayMs={isBooting ? 0 : 80}
+      />
+    </View>
+  );
 }
 
 const maintenanceStyles = StyleSheet.create({

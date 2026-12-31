@@ -1,4 +1,12 @@
-import { ApplicationDto, ApplicationSummaryDto, ApplicationActivityDto, ApplicationRequirementDto, extractOrNumbers, formatOrDisplay } from '@edge/api';
+import {
+  ApplicationDto,
+  ApplicationSummaryDto,
+  ApplicationActivityDto,
+  ApplicationRequirementDto,
+  extractOrNumbers,
+  formatElementsDisplayValue,
+  formatOrDisplay,
+} from '@edge/api';
 import {
   ApplicationData,
   ApplicationCategory,
@@ -592,11 +600,11 @@ export function mapApplicationDtoToUI(
 
     const elementFromFv = findFv((lbl) => lbl.includes('element') || lbl.includes('station class'));
     const resolvedElement =
-      (typeof appItem.element === 'string' && appItem.element.trim().length > 0 ? appItem.element.trim() : undefined) ??
-      (typeof appItem.elements === 'string' && appItem.elements.trim().length > 0 ? appItem.elements.trim() : undefined) ??
-      (typeof dto.element === 'string' && dto.element.trim().length > 0 ? dto.element.trim() : undefined) ??
-      (typeof dto.elements === 'string' && dto.elements.trim().length > 0 ? dto.elements.trim() : undefined) ??
-      elementFromFv ??
+      formatElementsDisplayValue(appItem.element) ??
+      formatElementsDisplayValue(appItem.elements) ??
+      formatElementsDisplayValue(dto.element) ??
+      formatElementsDisplayValue(dto.elements) ??
+      formatElementsDisplayValue(elementFromFv) ??
       undefined;
 
     const appTypeFromFv = findFv((lbl, id) =>
@@ -1054,13 +1062,16 @@ export function mapApplicationDtoToUI(
     category: resolvedCategory,
     status: feStatus,
     queueTab:
-      (capabilities !== undefined
-        ? undefined
-        : hasUnpaidOpInDto && dto.queueTab === 'issuance'
-          ? undefined
-          : parseBackendQueueTab(dto.queueTab)) ??
-      deriveQueueTab(feStatus, role, {
-      capabilities,
+      Boolean(dto.isArchived) || feStatus === 'Returned'
+        ? 'archived'
+        : (capabilities !== undefined
+            ? undefined
+            : hasUnpaidOpInDto && dto.queueTab === 'issuance'
+              ? undefined
+              : parseBackendQueueTab(dto.queueTab)) ??
+          deriveQueueTab(feStatus, role, {
+            capabilities,
+            isArchived: Boolean(dto.isArchived),
       hasSoa: Boolean(activeSoa || (dto.statementsOfAccount && dto.statementsOfAccount.length > 0)),
       hasOp: Boolean(dto.ordersOfPayment && dto.ordersOfPayment.length > 0),
       hasAccountantHistory: histories.some((h) => {
@@ -1092,6 +1103,7 @@ export function mapApplicationDtoToUI(
     serviceId: dto.serviceId ?? dto.services?.[0]?.serviceId ?? '',
     serviceName: resolvedServiceName,
     serviceCategory: resolvedCategory,
+    serviceVariantId: dto.services?.[0]?.serviceVariantId ?? applicantsList[0]?.serviceVariantId ?? undefined,
     serviceVariantName: dto.serviceVariantName ?? dto.services?.[0]?.serviceVariantName ?? applicantsList[0]?.serviceVariantName ?? '',
     serviceVariantType: dto.serviceVariantType ?? dto.services?.[0]?.applicationType ?? applicantsList[0]?.applicationType ?? undefined,
     secondaryServiceVariantId: dto.secondaryServiceVariantId ?? dto.services?.[0]?.secondaryServiceVariantId ?? applicantsList[0]?.secondaryServiceVariantId ?? null,
@@ -1100,8 +1112,20 @@ export function mapApplicationDtoToUI(
     includeDuplicate: Boolean(dto.includeDuplicate || dto.services?.[0]?.includeDuplicate || applicantsList[0]?.includeDuplicate),
     combinationLabel: dto.combinationLabel ?? dto.services?.[0]?.combinationLabel ?? applicantsList[0]?.combinationLabel ?? null,
     artaProcessingTier: dto.artaProcessingTier ?? dto.services?.[0]?.artaProcessingTier ?? applicantsList[0]?.artaProcessingTier ?? null,
-    element: dto.element ?? dto.elements ?? applicantsList[0]?.element ?? applicantsList[0]?.elements ?? dto.services?.[0]?.element ?? undefined,
-    elements: dto.elements ?? dto.element ?? applicantsList[0]?.elements ?? applicantsList[0]?.element ?? dto.services?.[0]?.elements ?? undefined,
+    element:
+      formatElementsDisplayValue(dto.element) ??
+      formatElementsDisplayValue(dto.elements) ??
+      formatElementsDisplayValue(applicantsList[0]?.element) ??
+      formatElementsDisplayValue(applicantsList[0]?.elements) ??
+      formatElementsDisplayValue(dto.services?.[0]?.element) ??
+      undefined,
+    elements:
+      formatElementsDisplayValue(dto.elements) ??
+      formatElementsDisplayValue(dto.element) ??
+      formatElementsDisplayValue(applicantsList[0]?.elements) ??
+      formatElementsDisplayValue(applicantsList[0]?.element) ??
+      formatElementsDisplayValue(dto.services?.[0]?.elements) ??
+      undefined,
     office: dto.office ?? '',
     applicantsList,
     formFieldValues: (dto.applicants?.[0]?.formFieldValues ?? applicantsList[0]?.formFieldValues ?? []).map((f) => ({
@@ -1112,7 +1136,14 @@ export function mapApplicationDtoToUI(
     services: dto.services?.length
       ? dto.services.map((s) => {
           const matchedApp = applicantsList.find((a) => a.id === s.applicantId) || applicantsList[0];
-          const svcElement = s.element ?? s.elements ?? matchedApp?.element ?? matchedApp?.elements ?? dto.element ?? dto.elements ?? undefined;
+          const svcElement =
+            formatElementsDisplayValue(s.element) ??
+            formatElementsDisplayValue(s.elements) ??
+            formatElementsDisplayValue(matchedApp?.element) ??
+            formatElementsDisplayValue(matchedApp?.elements) ??
+            formatElementsDisplayValue(dto.element) ??
+            formatElementsDisplayValue(dto.elements) ??
+            undefined;
           const svcAppType = s.applicationType ?? matchedApp?.applicationType ?? dto.serviceVariantType ?? undefined;
           return {
             id: s.id,
@@ -1137,8 +1168,18 @@ export function mapApplicationDtoToUI(
           serviceVariantId: a.serviceVariantId,
           serviceVariantName: a.serviceVariantName ?? dto.serviceVariantName ?? '',
           applicationType: a.applicationType ?? dto.serviceVariantType ?? undefined,
-          element: a.element ?? a.elements ?? dto.element ?? dto.elements ?? undefined,
-          elements: a.elements ?? a.element ?? dto.elements ?? dto.element ?? undefined,
+          element:
+            formatElementsDisplayValue(a.element) ??
+            formatElementsDisplayValue(a.elements) ??
+            formatElementsDisplayValue(dto.element) ??
+            formatElementsDisplayValue(dto.elements) ??
+            undefined,
+          elements:
+            formatElementsDisplayValue(a.elements) ??
+            formatElementsDisplayValue(a.element) ??
+            formatElementsDisplayValue(dto.elements) ??
+            formatElementsDisplayValue(dto.element) ??
+            undefined,
           submissionId: a.submissionId,
         })),
     createdAt: dto.createdAt,
@@ -1278,6 +1319,42 @@ export function mapApplicationDtoToUI(
       };
     })(),
     orNumbers: resolvedOrNumbers,
+    issuanceApprovalStage:
+      'issuanceApprovalStage' in dto && dto.issuanceApprovalStage !== undefined
+        ? dto.issuanceApprovalStage
+        : ('issuedDocumentDetails' in dto && Array.isArray(dto.issuedDocumentDetails)
+            ? dto.issuedDocumentDetails[0]?.approvalStage
+            : undefined),
+    issuanceEndorsedToUserId:
+      'issuanceEndorsedToUserId' in dto ? dto.issuanceEndorsedToUserId : undefined,
+    issuanceEndorsedToName:
+      'issuanceEndorsedToName' in dto ? dto.issuanceEndorsedToName : undefined,
+    issuanceEndorsedToRole:
+      'issuanceEndorsedToRole' in dto ? dto.issuanceEndorsedToRole : undefined,
+    issuancePreparedByName:
+      'issuancePreparedByName' in dto ? dto.issuancePreparedByName : undefined,
+    issuanceChiefApprovedByName:
+      'issuanceChiefApprovedByName' in dto ? dto.issuanceChiefApprovedByName : undefined,
+    issuanceChiefApprovedAt:
+      'issuanceChiefApprovedAt' in dto ? dto.issuanceChiefApprovedAt : undefined,
+    issuanceRdApprovedByName:
+      'issuanceRdApprovedByName' in dto ? dto.issuanceRdApprovedByName : undefined,
+    issuanceRdApprovedAt:
+      'issuanceRdApprovedAt' in dto ? dto.issuanceRdApprovedAt : undefined,
+    issuanceReturnRemarks:
+      'issuanceReturnRemarks' in dto ? dto.issuanceReturnRemarks : undefined,
+    issuedDocumentDetails:
+      'issuedDocumentDetails' in dto && Array.isArray(dto.issuedDocumentDetails)
+        ? dto.issuedDocumentDetails
+        : undefined,
+    renewedFromApplicationId:
+      'renewedFromApplicationId' in dto && typeof dto.renewedFromApplicationId === 'string'
+        ? dto.renewedFromApplicationId
+        : undefined,
+    priorLicenseSummary:
+      'priorLicenseSummary' in dto && dto.priorLicenseSummary !== undefined && dto.priorLicenseSummary !== null
+        ? dto.priorLicenseSummary
+        : undefined,
     correctionAuditTrail: dto.correctionAuditTrails?.map((c) => ({
       id: c.id,
       action: `${c.fieldName}: ${c.oldValue} → ${c.newValue}`,
@@ -1286,6 +1363,14 @@ export function mapApplicationDtoToUI(
     })) ?? [],
     history: buildAuditTrailList(dto, filingUser?.name || applicantName || 'Applicant'),
     note: dto.remarks ?? '',
+    serviceNoteId: 'serviceNoteId' in dto ? (dto.serviceNoteId ?? null) : null,
+    serviceNotes: 'serviceNotes' in dto ? (dto.serviceNotes ?? null) : null,
+    defaultServiceNotes: 'defaultServiceNotes' in dto ? (dto.defaultServiceNotes ?? null) : null,
+    isServiceNotesLocked: 'isServiceNotesLocked' in dto ? Boolean(dto.isServiceNotesLocked) : false,
+    latestOfficerHandoff:
+      'latestOfficerHandoff' in dto && dto.latestOfficerHandoff !== undefined
+        ? dto.latestOfficerHandoff
+        : null,
   };
 }
 
@@ -1332,6 +1417,7 @@ export function mapActivityDtoToUI(
     issuingOfficerId: dto.issuingOfficerId && dto.issuingOfficerId.trim().length > 0 ? dto.issuingOfficerId.trim() : undefined,
     endorsedTo: dto.endorsedTo && dto.endorsedTo.trim().length > 0 ? dto.endorsedTo.trim() : undefined,
     applicationType,
+    applicantCount: typeof dto.applicantCount === 'number' && dto.applicantCount > 0 ? dto.applicantCount : 1,
     isBeingViewed: false,
     isUrgent: false,
     isPinned: Boolean(dto.isPinned),
@@ -1351,6 +1437,9 @@ export function mapActivityDtoToUI(
     mode: dto.submissionMode,
     officialReceiptNumber: dto.officialReceiptNumber && dto.officialReceiptNumber.trim().length > 0 ? dto.officialReceiptNumber.trim() : undefined,
     orNumbers: dto.officialReceiptNumber && dto.officialReceiptNumber.trim().length > 0 ? [dto.officialReceiptNumber.trim()] : [],
+    issuanceApprovalStage: dto.issuanceApprovalStage,
+    issuanceEndorsedToName: dto.issuanceEndorsedToName,
+    issuanceEndorsedToRole: dto.issuanceEndorsedToRole,
     payment: {
       orderOfPaymentId: undefined,
       opNumber: undefined,

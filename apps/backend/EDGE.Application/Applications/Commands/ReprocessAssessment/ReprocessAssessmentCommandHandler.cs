@@ -20,19 +20,22 @@ public class ReprocessAssessmentCommandHandler
     private readonly ICurrentUserService _currentUserService;
     private readonly ILogger<ReprocessAssessmentCommandHandler> _logger;
     private readonly ITenantRepository? _tenantRepository;
+    private readonly IInAppNotificationDispatcher? _notificationDispatcher;
 
     public ReprocessAssessmentCommandHandler(
         IApplicationFullRepository applicationRepository,
         IUnitOfWork unitOfWork,
         ICurrentUserService currentUserService,
         ILogger<ReprocessAssessmentCommandHandler> logger,
-        ITenantRepository? tenantRepository = null)
+        ITenantRepository? tenantRepository = null,
+        IInAppNotificationDispatcher? notificationDispatcher = null)
     {
         _applicationRepository = applicationRepository;
         _unitOfWork = unitOfWork;
         _currentUserService = currentUserService;
         _logger = logger;
         _tenantRepository = tenantRepository;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<ApiResponse<Guid>> Handle(
@@ -110,6 +113,23 @@ public class ReprocessAssessmentCommandHandler
             await _applicationRepository.AddApplicationHistoryAsync(history, cancellationToken);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
             await _unitOfWork.CommitTransactionAsync(cancellationToken);
+
+            if (_notificationDispatcher != null)
+            {
+                var refNo = !string.IsNullOrWhiteSpace(app.ReferenceNumber) ? app.ReferenceNumber : app.Id.ToString("N")[..8].ToUpperInvariant();
+                await _notificationDispatcher.DispatchToTenantRolesAsync(
+                    tenantId: app.TenantId,
+                    roleKeywords: new[] { "evaluator" },
+                    type: NotificationType.ApplicationIncoming,
+                    title: $"Re-Assessment Requested ({refNo})",
+                    body: historyRemarks,
+                    actionUrl: $"/queue?applicationId={app.Id}",
+                    referenceId: $"REASSESS:{app.Id}:{app.AssessmentVersion}",
+                    soundEvent: NotificationSoundEvents.IncomingApplication,
+                    fieldOfficeId: null,
+                    excludeUserId: actingUserId,
+                    cancellationToken: cancellationToken);
+            }
 
             return ApiResponse<Guid>.Success(
                 app.Id,

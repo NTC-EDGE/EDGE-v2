@@ -16,6 +16,7 @@ import {
   filterEligibleTenantEmployees,
   getTenantId,
   isGuid,
+  parseApiError,
   TenantMemberDto,
   useGeographicLocations,
   useTenantMembers,
@@ -704,8 +705,8 @@ export function AdminSettingsModal({
       setIsConfirmConfigOpen(false);
       onClose();
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Failed to save. Please check your inputs.';
-      setErrorMessage(message);
+      console.error('[AdminSettingsModal] Save failed:', err);
+      setErrorMessage(parseApiError(err, 'Failed to save. Please check your inputs.'));
       setIsConfirmConfigOpen(false);
     } finally {
       setIsSubmitting(false);

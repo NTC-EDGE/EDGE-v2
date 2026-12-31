@@ -24,6 +24,7 @@ public class BankDeposit : AuditableEntity
     public decimal CheckAmount { get; set; }
 
     public DepositStatus Status { get; set; } = DepositStatus.Deposited;
+    public string DepositCategory { get; set; } = "General";
 
     public Guid? DepositedByUserId { get; set; }
     public User? DepositedByUser { get; set; }
@@ -37,4 +38,5 @@ public class BankDeposit : AuditableEntity
     public string? Remarks { get; set; }
 
     public ICollection<OfficialReceipt> Receipts { get; set; } = new List<OfficialReceipt>();
+    public ICollection<OfficialReceipt> DstReceipts { get; set; } = new List<OfficialReceipt>();
 }

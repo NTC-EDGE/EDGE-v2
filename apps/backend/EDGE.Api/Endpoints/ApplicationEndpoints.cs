@@ -20,11 +20,18 @@ using EDGE.Application.Applications.Commands.FinalizeApplicationSubmission;
 using EDGE.Application.Applications.Commands.PreviewCsvImport;
 using EDGE.Application.Applications.Commands.RemoveApplicantFromApplication;
 using EDGE.Application.Applications.Commands.ConvertAssessmentToRealApplication;
+using EDGE.Application.Applications.Commands.CreateModificationDraft;
+using EDGE.Application.Applications.Commands.RenewApplication;
+using EDGE.Application.Applications.Commands.LegacyImport;
+using EDGE.Application.Applications.Dtos;
+using EDGE.Application.Applications.Queries.GetLegacyImportBatches;
+using EDGE.Application.Applications.Queries.GetLegacyImportTemplateSchema;
 using EDGE.Application.Applications.Commands.ReprocessAssessment;
 using EDGE.Application.Applications.Commands.SubmitApplication;
 using EDGE.Application.Applications.Commands.UpdateApplication;
 using EDGE.Application.Applications.Commands.UpdateApplicationApplicant;
 using EDGE.Application.Applications.Commands.UpdateApplicationStatus;
+using EDGE.Application.Applications.Commands.DeleteApplicantRequirement;
 using EDGE.Application.Applications.Commands.UploadApplicantRequirement;
 using EDGE.Application.Applications.Queries.GetApplicationActivities;
 using EDGE.Application.Applications.Queries.GetAllApplications;
@@ -44,6 +51,8 @@ using EDGE.Application.Applications.Commands.ToggleArchiveApplication;
 using EDGE.Application.Applications.Commands.CreateFormSubmission;
 using EDGE.Application.Applications.Commands.UpdateFormSubmissionValues;
 using EDGE.Application.Applications.Commands.IssueApplication;
+using EDGE.Application.Applications.Commands.SaveIssuanceDraft;
+using EDGE.Application.Applications.Commands.TransitionIssuanceApproval;
 using EDGE.Application.Applications.Commands.SubmitPayment;
 using EDGE.Application.Applications.Queries.GenerateNextDocumentNumber;
 using EDGE.Application.Storage.Queries.GetFileDownload;
@@ -73,6 +82,32 @@ public static class ApplicationEndpoints
             .WithName("PreviewCsvImport")
             .WithSummary("Preview CSV bulk application import")
             .WithDescription("Validates and previews application details imported from a CSV file before finalized submission.");
+
+        group.MapGet("/legacy-import/template-schema", GetLegacyImportTemplateSchemaEndpoint)
+            .RequireAuthorization()
+            .WithName("GetLegacyImportTemplateSchema")
+            .WithSummary("Retrieve Form Builder-driven Excel template schema for a service")
+            .WithDescription("Returns the exact Form Builder scalar fields and multi-sheet tabular/equipment columns for a selected NTC service and transaction variant.");
+
+        group.MapPost("/legacy-import/validate", ValidateLegacyImportEndpoint)
+            .RequireAuthorization()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.FileUpload)
+            .WithName("ValidateLegacyImport")
+            .WithSummary("Validate legacy regional transactions before import")
+            .WithDescription("Performs dry-run validation, service matching, client account detection, and duplicate checking on parsed legacy Excel/CSV rows.");
+
+        group.MapPost("/legacy-import/commit", CommitLegacyImportEndpoint)
+            .RequireAuthorization()
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.StrictMutation)
+            .WithName("CommitLegacyImport")
+            .WithSummary("Commit validated legacy regional transactions into NTC-EDGE")
+            .WithDescription("Imports validated historical transactions from MS Access or external regional systems as completed NTC-EDGE records.");
+
+        group.MapGet("/legacy-import/batches", GetLegacyImportBatchesEndpoint)
+            .RequireAuthorization()
+            .WithName("GetLegacyImportBatches")
+            .WithSummary("Retrieve paginated legacy import batch history")
+            .WithDescription("Returns paginated audit history of past legacy transaction batches uploaded for the regional office.");
 
         group.MapPost("/", SubmitApplication)
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.StrictMutation)
@@ -174,6 +209,12 @@ public static class ApplicationEndpoints
             .WithSummary("Request re-assessment for an assessment-only application")
             .WithDescription("Requests re-evaluation and recalculation of SOA for an assessment-only application.");
 
+        group.MapPost("/{id:guid}/modification-draft", CreateModificationDraftEndpoint)
+            .RequireAuthorization(new HasPermissionAttribute(Permissions.SubmitApplication))
+            .WithName("CreateModificationDraft")
+            .WithSummary("Create a new modification draft application from a completed application")
+            .WithDescription("Clones a completed single or bulk application (or selected completed applicants) into a brand-new Modification draft application.");
+
         group.MapPatch("/{id:guid}/status", UpdateApplicationStatus)
             .RequireAuthorization(new HasPermissionAttribute(Permissions.UpdateApplication))
             .WithName("UpdateApplicationStatus")
@@ -228,6 +269,24 @@ public static class ApplicationEndpoints
             .WithSummary("Issue document and license")
             .WithDescription("Issues statutory license, certificate, or permit, assigns form/license control numbers, and marks application completed.");
 
+        group.MapPut("/{id:guid}/issuance-draft", SaveIssuanceDraftEndpoint)
+            .RequireAuthorization(new HasPermissionAttribute(Permissions.ReadApplication))
+            .WithName("SaveIssuanceDraft")
+            .WithSummary("Save issuance draft details")
+            .WithDescription("Saves or updates accountable form and license/permit numbers while keeping the application in ForIssuance, optionally endorsing to Chief of EOD.");
+
+        group.MapPut("/{id:guid}/service-notes", UpdateApplicationServiceNotesEndpoint)
+            .RequireAuthorization(new HasPermissionAttribute(Permissions.ReadApplication))
+            .WithName("UpdateApplicationServiceNotes")
+            .WithSummary("Update printable service notes for an application")
+            .WithDescription("Updates or amends the printable Service Notes snapshot for an application before approval/release, or via governed post-approval amendment with a mandatory reason.");
+
+        group.MapPost("/{id:guid}/issuance/transition", TransitionIssuanceApprovalEndpoint)
+            .RequireAuthorization(new HasPermissionAttribute(Permissions.ReadApplication))
+            .WithName("TransitionIssuanceApproval")
+            .WithSummary("Transition post-payment issuance approval stage")
+            .WithDescription("Advances or returns post-payment issuance approval between Evaluator, Chief of EOD, and Regional Director while keeping the application in ForIssuance.");
+
         group.MapGet("/{id:guid}/next-document-numbers", GetNextDocumentNumbersEndpoint)
             .RequireAuthorization(new HasPermissionAttribute(Permissions.IssueApplication))
             .WithName("GetNextDocumentNumbers")
@@ -235,14 +294,14 @@ public static class ApplicationEndpoints
             .WithDescription("Generates next sequential form and license numbers based on regional office prefix and service type.");
 
         group.MapGet("/{id:guid}/issued-document/print", PrintIssuedDocumentEndpoint)
-            .AllowAnonymous()
+            .RequireAuthorization()
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("PrintIssuedDocument")
             .WithSummary("Print Issued Document and License")
             .WithDescription("Generates and downloads official printable PDF statutory license, certificate, or permit document for the application.");
 
         group.MapGet("/{id:guid}/issuance/print", PrintIssuedDocumentEndpoint)
-            .AllowAnonymous()
+            .RequireAuthorization()
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.HeavyCompute)
             .WithName("PrintIssuance")
             .WithSummary("Print Issuance Document")
@@ -311,6 +370,13 @@ public static class ApplicationEndpoints
             .WithSummary("Finalize and submit application")
             .WithDescription("Transitions a draft application to submitted state, locking files and triggering workflows.");
 
+        group.MapPost("/{id:guid}/renew", RenewApplicationEndpoint)
+            .RequireAuthorization(new HasPermissionAttribute(Permissions.SubmitApplication))
+            .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.StrictMutation)
+            .WithName("RenewApplication")
+            .WithSummary("Submit renewal application from an expiring or expired license")
+            .WithDescription("Creates and submits a new linked renewal application from an eligible issued license or permit, updating the source application to show renewal in progress.");
+
         group.MapPost("/{id:guid}/submit-payment", SubmitPaymentEndpoint)
             .RequireAuthorization(new HasPermissionAttribute(Permissions.SubmitApplication))
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.StrictMutation)
@@ -322,7 +388,13 @@ public static class ApplicationEndpoints
             .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.FileUpload)
             .WithName("UploadApplicantRequirement")
             .WithSummary("Upload applicant requirement attachment")
-            .WithDescription("Uploads a specific file attachment satisfying a document requirement for a single applicant.");
+            .WithDescription("Uploads or appends a file attachment satisfying a document requirement for a single applicant.");
+
+        group.MapDelete("/{id:guid}/applicants/{applicantId:guid}/requirements/{submittedRequirementId:guid}", DeleteApplicantRequirementEndpoint)
+            .RequireAuthorization()
+            .WithName("DeleteApplicantRequirement")
+            .WithSummary("Delete a specific applicant requirement attachment")
+            .WithDescription("Removes a single submitted file attachment from an applicant's document requirement.");
 
         group.MapGet("/{id:guid}/applicants/{applicantId:guid}/requirements", GetApplicantRequirementsEndpoint)
             .RequireAuthorization(new HasPermissionAttribute(Permissions.ReadApplication))
@@ -523,7 +595,16 @@ public static class ApplicationEndpoints
     public static async Task<IResult> GetApplicationById(Guid id, IMediator mediator)
     {
         var result = await mediator.Send(new GetApplicationByIdQuery(id));
-        return result.Succeeded ? Results.Ok(result) : Results.NotFound(result);
+        if (result.Succeeded)
+        {
+            return Results.Ok(result);
+        }
+        if (!string.IsNullOrWhiteSpace(result.Message) &&
+            result.Message.Contains("403 Forbidden", StringComparison.OrdinalIgnoreCase))
+        {
+            return Results.Json(result, statusCode: StatusCodes.Status403Forbidden);
+        }
+        return Results.NotFound(result);
     }
 
     [HasPermission(Permissions.ReadApplication)]
@@ -615,6 +696,33 @@ public static class ApplicationEndpoints
 
         var result = await mediator.Send(fullCommand);
         return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
+    public static async Task<IResult> DeleteApplicantRequirementEndpoint(
+        Guid id,
+        Guid applicantId,
+        Guid submittedRequirementId,
+        IValidator<DeleteApplicantRequirementCommand> validator,
+        IMediator mediator)
+    {
+        var command = new DeleteApplicantRequirementCommand(id, applicantId, submittedRequirementId);
+        var validationResult = await validator.ValidateAsync(command);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command);
+        if (!result.Succeeded)
+        {
+            if (result.Message != null && result.Message.StartsWith("403", StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.Forbid();
+            }
+            return Results.BadRequest(result);
+        }
+
+        return Results.Ok(result);
     }
 
     [HasPermission(Permissions.ReadApplication)]
@@ -856,6 +964,77 @@ public static class ApplicationEndpoints
         return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
     }
 
+    public static async Task<IResult> SaveIssuanceDraftEndpoint(
+        Guid id,
+        [FromBody] SaveIssuanceDraftCommand command,
+        IValidator<SaveIssuanceDraftCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var finalCommand = command with { ApplicationId = id };
+        var validationResult = await validator.ValidateAsync(finalCommand, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(finalCommand, cancellationToken);
+        if (!result.Succeeded && result.Message != null && result.Message.StartsWith("403"))
+        {
+            return Results.Json(result, statusCode: StatusCodes.Status403Forbidden);
+        }
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
+    public static async Task<IResult> UpdateApplicationServiceNotesEndpoint(
+        Guid id,
+        [FromBody] UpdateApplicationServiceNotesRequest request,
+        IValidator<EDGE.Application.Applications.Commands.UpdateApplicationServiceNotes.UpdateApplicationServiceNotesCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var command = new EDGE.Application.Applications.Commands.UpdateApplicationServiceNotes.UpdateApplicationServiceNotesCommand(
+            ApplicationId: id,
+            ServiceNotes: request?.ServiceNotes ?? string.Empty,
+            ServiceNoteId: request?.ServiceNoteId,
+            IssuedDocumentDetailId: request?.IssuedDocumentDetailId,
+            IsAmendment: request?.IsAmendment ?? false,
+            AmendmentReason: request?.AmendmentReason,
+            StaffName: request?.StaffName,
+            StaffRole: request?.StaffRole);
+
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command, cancellationToken);
+        return Results.Ok(result);
+    }
+
+    public static async Task<IResult> TransitionIssuanceApprovalEndpoint(
+        Guid id,
+        [FromBody] TransitionIssuanceApprovalCommand command,
+        IValidator<TransitionIssuanceApprovalCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var finalCommand = command with { ApplicationId = id };
+        var validationResult = await validator.ValidateAsync(finalCommand, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(finalCommand, cancellationToken);
+        if (!result.Succeeded && result.Message != null && result.Message.StartsWith("403"))
+        {
+            return Results.Json(result, statusCode: StatusCodes.Status403Forbidden);
+        }
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
     [HasPermission(Permissions.IssueApplication)]
     public static async Task<IResult> GetNextDocumentNumbersEndpoint(
         Guid id,
@@ -975,7 +1154,7 @@ public static class ApplicationEndpoints
         [FromQuery] string? issueDate,
         [FromQuery] string? expiryDate,
         [FromQuery] string? documentType,
-        [FromQuery] Guid? applicantId,
+        [FromQuery] string? applicantId,
         IApplicationFullRepository repository,
         IFormPrintingService printingService,
         IFeedbackRepository feedbackRepository,
@@ -984,8 +1163,21 @@ public static class ApplicationEndpoints
         ITenantDataVisibilityService tenantDataVisibilityService,
         HttpContext httpContext,
         [FromQuery] bool? download = null,
+        [FromQuery] string? stationClass = null,
+        [FromQuery] string? frequencyBand = null,
+        [FromQuery] string? callSign = null,
+        [FromQuery] string? remarks = null,
+        [FromQuery] string? serviceNotes = null,
         CancellationToken cancellationToken = default)
     {
+        Guid? parsedApplicantId = null;
+        if (!string.IsNullOrWhiteSpace(applicantId) &&
+            Guid.TryParse(applicantId.Trim(), out var parsedGuid) &&
+            parsedGuid != Guid.Empty)
+        {
+            parsedApplicantId = parsedGuid;
+        }
+
         var app = await repository.GetByIdWithDetailsAsync(id, true, cancellationToken);
         if (app == null)
         {
@@ -1004,9 +1196,38 @@ public static class ApplicationEndpoints
                 statusCode: StatusCodes.Status403Forbidden);
         }
 
+        if (!BillingAccessGuard.IsCallerAuthenticated(httpContext))
+        {
+            return Results.Unauthorized();
+        }
+
         var isInternalStaff = await tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken)
             || (app.TenantId != Guid.Empty
                 && await tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken));
+
+        if (!isInternalStaff && app.TenantId == Guid.Empty)
+        {
+            var userAuthService = httpContext.RequestServices?.GetService<IUserAuthorizationService>();
+            if (userAuthService != null)
+            {
+                isInternalStaff = await userAuthService.HasAnyPermissionAsync(new[]
+                {
+                    Permissions.IssueApplication,
+                    Permissions.EvaluateApplication,
+                    Permissions.ReadApplication,
+                    Permissions.ViewAllApplications
+                }, cancellationToken);
+            }
+        }
+
+        if (!isInternalStaff)
+        {
+            var isOwner = await BillingAccessGuard.IsApplicationOwnerAsync(httpContext, app, cancellationToken);
+            if (!isOwner)
+            {
+                return Results.Forbid();
+            }
+        }
 
         var orderedAppApplicants = (app.ApplicationApplicants ?? Enumerable.Empty<ApplicationApplicant>())
             .OrderBy(aa => aa.SequenceOrder)
@@ -1036,9 +1257,10 @@ public static class ApplicationEndpoints
             }
         }
 
+        var hasReleasedIssuedDocs = existingIssuedDocs.Any(d => d.ApprovalStage == IssuanceApprovalStage.Released);
         var gateResult = EDGE.Application.Applications.Helpers.IssuedDocumentReleaseGateHelper.EvaluateAccess(
             app.Status,
-            existingIssuedDocs.Count > 0,
+            isInternalStaff ? existingIssuedDocs.Count > 0 : hasReleasedIssuedDocs,
             isInternalStaff,
             requireFeedbackBeforeRelease,
             hasSubmittedFeedback);
@@ -1071,7 +1293,11 @@ public static class ApplicationEndpoints
         }
 
         var paidOp = (app.OrdersOfPayment ?? Enumerable.Empty<OrderOfPayment>()).FirstOrDefault(o => o.Status == OpStatus.Paid);
-        var defaultDocType = orderedAppApplicants.FirstOrDefault()?.Applicant?.Service?.Name ?? "Statutory License";
+        var defaultService = orderedAppApplicants.FirstOrDefault()?.Applicant?.Service;
+        var defaultDocType = EDGE.Application.Applications.Helpers.IssuedDocumentTypeHelper.Normalize(
+            null,
+            defaultService?.Name,
+            defaultService?.ServiceCategory?.Name ?? defaultService?.Group);
 
         IssuedDocumentDetail BuildDocForApplicant(ApplicationApplicant? aa, int idx, int totalCount)
         {
@@ -1101,37 +1327,88 @@ public static class ApplicationEndpoints
                 ? app.OrdersOfPayment?.FirstOrDefault(o => o.StatementOfAccountId == matchedSoa.Id && o.Status == OpStatus.Paid)
                 : null;
 
+            var applicantService = aa?.Applicant?.Service ?? defaultService;
+            var applicantVariant = aa?.Applicant?.ServiceVariant;
+            var issuanceProfile = EDGE.Application.Applications.Helpers.IssuedDocumentTypeHelper.ResolveProfile(
+                applicantService?.Code,
+                applicantService?.Name,
+                applicantService?.ServiceCategory?.Name ?? applicantService?.Group,
+                applicantVariant?.Description ?? applicantVariant?.Type.ToString());
+
+            var normalizedDocType = applicantService != null
+                ? issuanceProfile.CanonicalDocumentType
+                : EDGE.Application.Applications.Helpers.IssuedDocumentTypeHelper.Normalize(
+                    !string.IsNullOrWhiteSpace(documentType) ? documentType : matchedDoc?.DocumentType,
+                    applicantService?.Name,
+                    applicantService?.ServiceCategory?.Name ?? applicantService?.Group);
+
             var doc = new IssuedDocumentDetail
             {
                 Id = matchedDoc?.Id ?? Guid.NewGuid(),
                 ApplicationId = app.Id,
                 ApplicantId = targetAppId,
                 Applicant = aa?.Applicant,
-                DocumentType = !string.IsNullOrWhiteSpace(documentType) ? documentType.Trim() : (matchedDoc?.DocumentType ?? defaultDocType),
+                DocumentType = normalizedDocType,
                 FormNumber = resolvedForm,
-                LicenseNumber = resolvedLic,
-                CallSign = matchedDoc?.CallSign,
-                StationClass = matchedDoc?.StationClass,
-                FrequencyBand = matchedDoc?.FrequencyBand,
+                LicenseNumber = issuanceProfile.RequiresSecondaryNumber ? resolvedLic : null,
+                CallSign = issuanceProfile.SupportsCallSign
+                    ? (!string.IsNullOrWhiteSpace(callSign) ? callSign.Trim().ToUpperInvariant() : matchedDoc?.CallSign)
+                    : null,
+                StationClass = issuanceProfile.SupportsStationClass
+                    ? (!string.IsNullOrWhiteSpace(stationClass) ? stationClass.Trim() : matchedDoc?.StationClass)
+                    : null,
+                FrequencyBand = issuanceProfile.SupportsFrequencyBand
+                    ? (!string.IsNullOrWhiteSpace(frequencyBand) ? frequencyBand.Trim() : matchedDoc?.FrequencyBand)
+                    : null,
                 IssueDate = matchedDoc?.IssueDate ?? DateTime.UtcNow,
-                ExpiryDate = matchedDoc?.ExpiryDate ?? DateTime.UtcNow.AddYears(3),
+                ExpiryDate = issuanceProfile.RequiresExpiryDate
+                    ? (matchedDoc?.ExpiryDate ?? DateTime.UtcNow.AddYears(issuanceProfile.DefaultValidityYears ?? 3))
+                    : null,
                 OfficialReceiptNumber = matchedApplicantOp?.OfficialReceiptNumber ?? matchedDoc?.OfficialReceiptNumber ?? paidOp?.OfficialReceiptNumber ?? "OR-RECORDED",
                 IssuedByStaffName = matchedDoc?.IssuedByStaffName ?? "Authorized Licensing Officer",
                 OriginalEvaluatorName = matchedDoc?.OriginalEvaluatorName,
                 QrVerificationCode = matchedDoc?.QrVerificationCode ?? $"NTC-VERIFY-{(matchedDoc?.Id ?? targetAppId ?? app.Id).ToString("N")[..12].ToUpperInvariant()}",
-                Remarks = matchedDoc?.Remarks
+                ServiceNoteId = matchedDoc?.ServiceNoteId ?? app.ServiceNoteId,
+                ServiceNotes = !string.IsNullOrWhiteSpace(serviceNotes) ? serviceNotes.Trim() : (matchedDoc?.ServiceNotes ?? app.ServiceNotes),
+                Remarks = !string.IsNullOrWhiteSpace(remarks) ? remarks.Trim() : matchedDoc?.Remarks
             };
 
             if (!string.IsNullOrWhiteSpace(issueDate) && DateTime.TryParse(issueDate, out var parsedIssue))
             {
                 doc.IssueDate = parsedIssue;
             }
-            if (!string.IsNullOrWhiteSpace(expiryDate) && DateTime.TryParse(expiryDate, out var parsedExpiry))
+            if (issuanceProfile.RequiresExpiryDate && !string.IsNullOrWhiteSpace(expiryDate) && DateTime.TryParse(expiryDate, out var parsedExpiry))
             {
                 doc.ExpiryDate = parsedExpiry;
             }
 
             return doc;
+        }
+
+        // Resolve Regional Signatories (Regional Director, Chief EOD, Collecting Officer & e-signatures)
+        EDGE.Application.Applications.Dtos.RegionalSignatoriesDto? regionalSignatories = null;
+        try
+        {
+            regionalSignatories = await repository.GetRegionalSignatoriesAsync(app.TenantId, app.RegionId, cancellationToken);
+        }
+        catch
+        {
+            // Keep printing issued document even if optional regional signatory lookup fails
+        }
+
+        ReportSignatoriesDto? configuredSignatories = null;
+        try
+        {
+            var regionalConfigService = httpContext?.RequestServices?.GetService<IRegionalConfigurationService>();
+            if (regionalConfigService != null && app.TenantId != Guid.Empty)
+            {
+                var regionalConfig = await regionalConfigService.GetConfigurationAsync(app.TenantId, cancellationToken);
+                configuredSignatories = regionalConfig?.ReportSignatories;
+            }
+        }
+        catch
+        {
+            // Keep printing issued document even if optional regional configuration lookup fails
         }
 
         async Task PopulateApplicantPhotoBytesAsync(IssuedDocumentModel model)
@@ -1166,12 +1443,42 @@ public static class ApplicationEndpoints
             }
         }
 
-        if (applicantId.HasValue && applicantId.Value != Guid.Empty)
+        string? resolvedDefaultServiceNotes = null;
+        try
         {
-            var matchedIdx = orderedAppApplicants.FindIndex(aa => aa.ApplicantId == applicantId.Value);
+            var serviceNoteRepository = httpContext?.RequestServices?.GetService<IServiceNoteRepository>();
+            var primaryAppService = orderedAppApplicants
+                .Select(aa => aa.Applicant?.Service)
+                .FirstOrDefault(s => s != null);
+            var primaryAppVariant = orderedAppApplicants
+                .Select(aa => aa.Applicant?.ServiceVariant)
+                .FirstOrDefault(v => v != null);
+            if (serviceNoteRepository != null && primaryAppService != null)
+            {
+                var candidates = await serviceNoteRepository.GetByServiceAsync(
+                    primaryAppService.Id,
+                    primaryAppVariant?.Id,
+                    app.TenantId,
+                    cancellationToken);
+                var defaultSn = EDGE.Application.ServiceNotes.ServiceNoteDefaultResolver.ResolveDefault(
+                    candidates,
+                    primaryAppService.Id,
+                    primaryAppVariant?.Id,
+                    app.TenantId);
+                resolvedDefaultServiceNotes = defaultSn?.Notes;
+            }
+        }
+        catch
+        {
+            // Keep printing issued document even if optional default service note lookup fails
+        }
+
+        if (parsedApplicantId.HasValue)
+        {
+            var matchedIdx = orderedAppApplicants.FindIndex(aa => aa.ApplicantId == parsedApplicantId.Value);
             var matchedAa = matchedIdx >= 0 ? orderedAppApplicants[matchedIdx] : orderedAppApplicants.FirstOrDefault();
             var singleDoc = BuildDocForApplicant(matchedAa, matchedIdx >= 0 ? matchedIdx : 0, 1);
-            var singleModel = IssuedDocumentPrintMapper.MapToPrintModel(singleDoc, app);
+            var singleModel = IssuedDocumentPrintMapper.MapToPrintModel(singleDoc, app, regionalSignatories, configuredSignatories, resolvedDefaultServiceNotes);
             await PopulateApplicantPhotoBytesAsync(singleModel);
             var singlePdfBytes = printingService.PrintIssuedDocument(singleModel);
             var singleSafeDocName = SanitizePdfFileName($"{singleModel.DocumentType}_{singleModel.LicenseNumber ?? singleModel.FormNumber ?? id.ToString()}.pdf");
@@ -1188,7 +1495,7 @@ public static class ApplicationEndpoints
         if (orderedAppApplicants.Count > 1)
         {
             var models = orderedAppApplicants
-                .Select((aa, idx) => IssuedDocumentPrintMapper.MapToPrintModel(BuildDocForApplicant(aa, idx, orderedAppApplicants.Count), app))
+                .Select((aa, idx) => IssuedDocumentPrintMapper.MapToPrintModel(BuildDocForApplicant(aa, idx, orderedAppApplicants.Count), app, regionalSignatories, configuredSignatories, resolvedDefaultServiceNotes))
                 .ToList();
             foreach (var m in models)
             {
@@ -1208,7 +1515,7 @@ public static class ApplicationEndpoints
         }
 
         var issuedDoc = BuildDocForApplicant(orderedAppApplicants.FirstOrDefault(), 0, 1);
-        var printModel = IssuedDocumentPrintMapper.MapToPrintModel(issuedDoc, app);
+        var printModel = IssuedDocumentPrintMapper.MapToPrintModel(issuedDoc, app, regionalSignatories, configuredSignatories, resolvedDefaultServiceNotes);
         await PopulateApplicantPhotoBytesAsync(printModel);
         var pdfBytes = printingService.PrintIssuedDocument(printModel);
         var safeDocName = SanitizePdfFileName($"{printModel.DocumentType}_{printModel.LicenseNumber ?? printModel.FormNumber ?? id.ToString()}.pdf");
@@ -1409,7 +1716,6 @@ public static class ApplicationEndpoints
         var safeFileName = SanitizePdfFileName(rawFileName);
 
         httpContext.Response.Headers["X-Edge-Form-Code"] = resolvedFormCode;
-        httpContext.Response.Headers["X-Edge-Pdf-Engine"] = "iText7-Overlay";
 
         if (download == true)
         {
@@ -1420,9 +1726,234 @@ public static class ApplicationEndpoints
         return Results.File(pdfBytes, "application/pdf", enableRangeProcessing: true);
     }
 
+    private static async Task<IResult> CreateModificationDraftEndpoint(
+        Guid id,
+        CreateModificationDraftRequest? request,
+        IMediator mediator,
+        IValidator<CreateModificationDraftCommand> validator,
+        CancellationToken cancellationToken)
+    {
+        var command = new CreateModificationDraftCommand(id, request?.ApplicantIds);
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(command, cancellationToken);
+            if (!result.Succeeded)
+            {
+                return Results.BadRequest(result);
+            }
+            return Results.Ok(result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status403Forbidden);
+        }
+    }
+
+    private sealed record RenewApplicationRequest(string? Remarks = null);
+
+    private static async Task<IResult> RenewApplicationEndpoint(
+        Guid id,
+        RenewApplicationRequest? request,
+        IMediator mediator,
+        IValidator<RenewApplicationCommand> validator,
+        CancellationToken cancellationToken)
+    {
+        var command = new RenewApplicationCommand(id, request?.Remarks);
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(command, cancellationToken);
+            if (!result.Succeeded)
+            {
+                return Results.BadRequest(result);
+            }
+            return Results.Ok(result);
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Results.Json(new { error = ex.Message }, statusCode: StatusCodes.Status403Forbidden);
+        }
+    }
+
+    private static async Task<IResult> GetLegacyImportTemplateSchemaEndpoint(
+        [FromQuery] Guid serviceId,
+        [FromQuery] Guid? serviceVariantId,
+        [FromQuery] Guid? tenantId,
+        IUserAuthorizationService authService,
+        ICurrentUserService currentUserService,
+        IValidator<GetLegacyImportTemplateSchemaQuery> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var canAccess = await LegacyImportAccessGuard.CanAccessAsync(currentUserService, authService, cancellationToken);
+        if (!canAccess)
+        {
+            return Results.Forbid();
+        }
+
+        var resolvedTenantId = currentUserService.IsSuperAdminClaim && tenantId.HasValue && tenantId.Value != Guid.Empty
+            ? tenantId.Value
+            : (currentUserService.TenantId ?? Guid.Empty);
+
+        var query = new GetLegacyImportTemplateSchemaQuery(resolvedTenantId, serviceId, serviceVariantId);
+        var validationResult = await validator.ValidateAsync(query, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(query, cancellationToken);
+        return result.Succeeded ? Results.Ok(result) : Results.NotFound(result);
+    }
+
+    private static async Task<IResult> ValidateLegacyImportEndpoint(
+        ValidateLegacyImportRequest? request,
+        IUserAuthorizationService authService,
+        ICurrentUserService currentUserService,
+        IValidator<ValidateLegacyImportCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var canAccess = await LegacyImportAccessGuard.CanAccessAsync(currentUserService, authService, cancellationToken);
+        if (!canAccess)
+        {
+            return Results.Forbid();
+        }
+
+        var canOverrideTenant = currentUserService.IsSuperAdminClaim;
+        var resolvedTenantId = canOverrideTenant && request?.TargetTenantId is Guid reqTenant && reqTenant != Guid.Empty
+            ? reqTenant
+            : (currentUserService.TenantId ?? Guid.Empty);
+
+        var command = new ValidateLegacyImportCommand(
+            TargetTenantId: resolvedTenantId,
+            ServiceId: request?.ServiceId ?? Guid.Empty,
+            ServiceVariantId: request?.ServiceVariantId,
+            SourceSystem: request?.SourceSystem,
+            Rows: request?.Rows ?? new List<LegacyImportRowInputDto>(),
+            OrphanChildRows: request?.OrphanChildRows);
+
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command, cancellationToken);
+        return Results.Ok(result);
+    }
+
+    private static async Task<IResult> CommitLegacyImportEndpoint(
+        CommitLegacyImportRequest? request,
+        IUserAuthorizationService authService,
+        ICurrentUserService currentUserService,
+        IValidator<CommitLegacyImportCommand> validator,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var canAccess = await LegacyImportAccessGuard.CanAccessAsync(currentUserService, authService, cancellationToken);
+        if (!canAccess)
+        {
+            return Results.Forbid();
+        }
+
+        var canOverrideTenant = currentUserService.IsSuperAdminClaim;
+        var resolvedTenantId = canOverrideTenant && request?.TargetTenantId is Guid reqTenant && reqTenant != Guid.Empty
+            ? reqTenant
+            : (currentUserService.TenantId ?? Guid.Empty);
+
+        Guid? actorUserId = Guid.TryParse(currentUserService.UserId, out var parsedUid) ? parsedUid : null;
+        var actorName = !string.IsNullOrWhiteSpace(currentUserService.FullName)
+            ? currentUserService.FullName!
+            : (!string.IsNullOrWhiteSpace(currentUserService.Email) ? currentUserService.Email! : "Regional Officer");
+
+        var command = new CommitLegacyImportCommand(
+            TargetTenantId: resolvedTenantId,
+            ServiceId: request?.ServiceId ?? Guid.Empty,
+            ServiceVariantId: request?.ServiceVariantId,
+            SourceSystem: request?.SourceSystem ?? "Legacy External System",
+            BatchCode: request?.BatchCode,
+            SkipDuplicates: request?.SkipDuplicates ?? true,
+            ImportedByName: actorName,
+            ImportedByUserId: actorUserId,
+            IpAddress: currentUserService.IpAddress,
+            Rows: request?.Rows ?? new List<LegacyImportRowInputDto>());
+
+        var validationResult = await validator.ValidateAsync(command, cancellationToken);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command, cancellationToken);
+        return Results.Ok(result);
+    }
+
+    private static async Task<IResult> GetLegacyImportBatchesEndpoint(
+        [FromQuery] Guid? tenantId,
+        [FromQuery] int? page,
+        [FromQuery] int? pageSize,
+        IUserAuthorizationService authService,
+        ICurrentUserService currentUserService,
+        IMediator mediator,
+        CancellationToken cancellationToken)
+    {
+        var canAccess = await LegacyImportAccessGuard.CanAccessAsync(currentUserService, authService, cancellationToken);
+        if (!canAccess)
+        {
+            return Results.Forbid();
+        }
+
+        var resolvedTenantId = currentUserService.IsSuperAdminClaim && tenantId.HasValue && tenantId.Value != Guid.Empty
+            ? tenantId.Value
+            : (currentUserService.TenantId ?? Guid.Empty);
+
+        if (resolvedTenantId == Guid.Empty)
+        {
+            return Results.BadRequest(ApiResponse<LegacyImportBatchesPageDto>.Fail("Active regional tenant is required."));
+        }
+
+        var result = await mediator.Send(
+            new GetLegacyImportBatchesQuery(resolvedTenantId, page ?? 1, pageSize ?? 10),
+            cancellationToken);
+        return Results.Ok(result);
+    }
+
     private static string SanitizePdfFileName(string rawName) =>
         EDGE.Application.Common.Helpers.HttpFileNameHelper.SanitizeAsciiPdfFileName(rawName, "Document.pdf");
 }
+
+public record ValidateLegacyImportRequest(
+    Guid? TargetTenantId,
+    Guid ServiceId,
+    Guid? ServiceVariantId,
+    string? SourceSystem,
+    List<LegacyImportRowInputDto>? Rows,
+    List<LegacyImportOrphanChildRowDto>? OrphanChildRows = null
+);
+
+public record CommitLegacyImportRequest(
+    Guid? TargetTenantId,
+    Guid ServiceId,
+    Guid? ServiceVariantId,
+    string? SourceSystem,
+    string? BatchCode,
+    bool? SkipDuplicates,
+    List<LegacyImportRowInputDto>? Rows
+);
+
+public record CreateModificationDraftRequest(List<Guid>? ApplicantIds);
 
 public record TogglePinRequest(bool? IsPinned);
 public record ToggleArchiveRequest(bool? IsArchived);
@@ -1442,4 +1973,13 @@ public record SubmitPaymentRequest(
     DateTime? CheckDate = null
 );
 public record BatchDeleteDraftApplicationsRequest(List<Guid> Ids);
+public record UpdateApplicationServiceNotesRequest(
+    string ServiceNotes,
+    Guid? ServiceNoteId = null,
+    Guid? IssuedDocumentDetailId = null,
+    bool IsAmendment = false,
+    string? AmendmentReason = null,
+    string? StaffName = null,
+    string? StaffRole = null
+);
 

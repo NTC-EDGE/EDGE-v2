@@ -22,6 +22,7 @@ interface GeneralRegionOfficeStepProps {
   errors?: Record<string, string>;
   filingIntent?: "Regular" | "AssessmentOnly";
   onFilingIntentChange?: (intent: "Regular" | "AssessmentOnly") => void;
+  allowAssessmentApplications?: boolean;
   service?: NTCService;
 }
 
@@ -40,6 +41,7 @@ export function GeneralRegionOfficeStep({
   errors = {},
   filingIntent = "Regular",
   onFilingIntentChange,
+  allowAssessmentApplications = false,
   service,
 }: GeneralRegionOfficeStepProps) {
   const isComplaintsOrRequest = Boolean(
@@ -54,15 +56,7 @@ export function GeneralRegionOfficeStep({
 
   return (
     <View style={{ gap: 18 }}>
-      {/* ── 1. Select Filing Mode & Intent (Omitted for free Complaints/Requests) ── */}
-      {!isComplaintsOrRequest && (
-        <FilingIntentReviewCard
-          filingIntent={filingIntent}
-          onFilingIntentChange={onFilingIntentChange}
-        />
-      )}
-
-      {/* ── 2. Regional Office & Schedule Selection ── */}
+      {/* ── 1. Regional Office & Schedule Selection ── */}
       <View
         style={{
           backgroundColor: "#FFFFFF",
@@ -113,7 +107,7 @@ export function GeneralRegionOfficeStep({
           </Text>
         </View>
         <Select
-          placeholder="Select NTC Region..."
+          placeholder="Select Regional Office"
           value={selectedRegionId}
           error={errors?.["selectedRegionId"] || errors?.["region"]}
           onValueChange={(val: string) => {
@@ -144,7 +138,7 @@ export function GeneralRegionOfficeStep({
           </Text>
         </View>
         <Select
-          placeholder={selectedRegionId ? "Select NTC Field Office..." : "Select Region first..."}
+          placeholder={selectedRegionId ? "Select Field Office" : "Select Regional Office first"}
           value={selectedOfficeId}
           error={errors?.["selectedOfficeId"] || errors?.["office"]}
           onValueChange={setSelectedOfficeId}
@@ -323,6 +317,15 @@ export function GeneralRegionOfficeStep({
         </View>
       )}
     </View>
+
+      {/* ── 2. Select Filing Mode & Intent (Shown only when selected Region enables Assessment Applications) ── */}
+      {!isComplaintsOrRequest && allowAssessmentApplications && selectedRegionId.trim().length > 0 && (
+        <FilingIntentReviewCard
+          filingIntent={filingIntent}
+          onFilingIntentChange={onFilingIntentChange}
+          allowAssessmentApplications={allowAssessmentApplications}
+        />
+      )}
   </View>
 );
 }

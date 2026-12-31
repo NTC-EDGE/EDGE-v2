@@ -2,6 +2,9 @@ import {
   getEligibleTemplatesForApplication,
   generateAccountableFormOverlayHtml,
   generateAlignmentTestSheetHtml,
+  buildAccountableFieldValuesMap,
+  extractTechnicalFieldsFromFormResponses,
+  sanitizeDisplayText,
 } from './documentPrintGenerator';
 import { ApplicationData } from '../../../types/application';
 import { DocumentPrintOptions, ACCOUNTABLE_FORM_TEMPLATES } from '../types/documentPrintTypes';
@@ -193,7 +196,7 @@ describe('documentPrintGenerator - Admission Slip & Accountable Forms', () => {
     expect(html).toContain('NTC-VERIFY-ADMISSION-REF001');
   });
 
-  it('applies per-field coordinate overrides, hidden fields, and scale parity to both overlay and alignment test sheet', () => {
+  it('applies per-field coordinate overrides, protects core fields from hiding, and keeps scale parity across overlay and alignment sheets', () => {
     const examApp = createMockExamApp();
     const admissionTemplate = ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === 'NTC-FORM-ADMISSION');
     expect(admissionTemplate).toBeDefined();
@@ -206,6 +209,7 @@ describe('documentPrintGenerator - Admission Slip & Accountable Forms', () => {
         scalePercent: 98,
         fieldOverrides: {
           applicantName: { leftMm: 35, topMm: 62, widthMm: 135, fontSizePt: 14 },
+          signatoryTitle: { hidden: true },
           examTime: { hidden: true },
         },
       },
@@ -214,13 +218,176 @@ describe('documentPrintGenerator - Admission Slip & Accountable Forms', () => {
     const overlayHtml = generateAccountableFormOverlayHtml(examApp, options, admissionTemplate);
     expect(overlayHtml).toContain('top: 61mm; left: 37mm;');
     expect(overlayHtml).toContain('width: 135mm;');
-    expect(overlayHtml).toContain('font-size: 14pt;');
     expect(overlayHtml).toContain('transform: scale(0.98)');
+    // Core required field (examTime) cannot be silently hidden
+    expect(overlayHtml).toContain('08:00 AM');
 
     const alignmentHtml = generateAlignmentTestSheetHtml(options, admissionTemplate);
     expect(alignmentHtml).toContain('top: 61mm; left: 37mm; width: 135mm;');
     expect(alignmentHtml).toContain('border: 1pt solid #b91c1c');
     expect(alignmentHtml).toContain('transform: scale(0.98)');
-    expect(alignmentHtml).not.toContain('[examTime]');
+    expect(alignmentHtml).not.toContain('[signatoryTitle]');
+    expect(alignmentHtml).toContain('[examTime]');
+  });
+
+  it('sanitizes raw JSON form responses and escapes HTML characters in accountable overlay output', () => {
+    expect(sanitizeDisplayText('["Element 1", "Element 2"]')).toBe('Element 1, Element 2');
+    expect(sanitizeDisplayText('[{"make":"Motorola","model":"GP328"}]', 'Fallback')).toBe('Fallback');
+    expect(sanitizeDisplayText('{"raw":"object"}', 'Fallback')).toBe('Fallback');
+
+    const rslApp = createMockExamApp({
+      serviceCategory: 'Licenses',
+      serviceName: 'Radio Station License (RSL)',
+      applicant: 'ACME <TELECOM> & CORP',
+      note: '[{"rawKey":"shouldNotAppear"}]',
+      formFieldValues: [
+        {
+          fieldId: 'eq-1',
+          fieldLabel: 'Particulars of Equipment',
+          value: '[{"make":"Motorola","model":"GP328","frequency":"145.500 MHz","stationClass":"FX"}]',
+        },
+      ],
+    });
+    const rslTemplate = ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === 'NTC-FORM-101');
+    const options = createPrintOptions({ selectedTemplateId: 'NTC-FORM-101' });
+
+    const fieldMap = buildAccountableFieldValuesMap(rslApp, options);
+    expect(fieldMap.equipmentDetails).toBe('Motorola / GP328');
+    expect(fieldMap.frequencyBand).toBe('145.500 MHz');
+    expect(fieldMap.stationClass).toBe('FX');
+    expect(fieldMap.remarks).toBe('');
+
+    const html = generateAccountableFormOverlayHtml(rslApp, options, rslTemplate);
+    expect(html).toContain('ACME &lt;TELECOM&gt; &amp; CORP');
+    expect(html).toContain('Motorola / GP328');
+    expect(html).not.toContain('shouldNotAppear');
+    expect(html).not.toContain('Make: Standard / Transceiver Power: Compliant');
+  });
+
+  it('extracts nested equipments[] frequencies, serials, call signs, exactLocation, and __sectionInstances cleanly', () => {
+    const nestedRslApp = createMockExamApp({
+      serviceCategory: 'Licenses',
+      serviceName: 'LICENSES FOR GOVERNMENT AND PRIVATE RADIO STATIONS IN THE FIXED AND LAND MOBILE SERVICE',
+      formFieldValues: [
+        {
+          fieldId: 'particulars-1',
+          fieldLabel: 'Particulars of Station',
+          value: JSON.stringify([
+            {
+              stationClass: 'FX - Fixed Station',
+              exactLocation: 'Unit 1405 Skyrise Tower 4B, Cebu IT Park, Brgy. Apas, Cebu City, Cebu 6000',
+              makeTypeModel: 'ICOM IC-F5061D',
+              equipments: JSON.stringify([
+                { id: 'e1', serialNumber: 'SN-1001', frequency: '156.800 MHz', callSign: 'DX7NTC', powerOutput: '50W' },
+                { id: 'e2', serialNumber: 'SN-1002', frequency: '162.450 MHz', callSign: 'DX7NTD', powerOutput: '25W' },
+              ]),
+            },
+          ]),
+        },
+      ],
+    });
+
+    const fieldMap = buildAccountableFieldValuesMap(
+      nestedRslApp,
+      createPrintOptions({ selectedTemplateId: 'NTC-FORM-101' })
+    );
+    expect(fieldMap.frequencyBand).toBe('156.800 MHz, 162.450 MHz');
+    expect(fieldMap.callSign).toBe('DX7NTC, DX7NTD');
+    expect(fieldMap.stationClass).toBe('FX - Fixed Station');
+    expect(fieldMap.equipmentDetails).toContain('ICOM IC-F5061D');
+    expect(fieldMap.equipmentDetails).toContain('SN-1001');
+    expect(fieldMap.address).toContain('Cebu IT Park');
+
+    const rslTemplate = ACCOUNTABLE_FORM_TEMPLATES.find((t) => t.id === 'NTC-FORM-101');
+    const overlayHtml = generateAccountableFormOverlayHtml(
+      nestedRslApp,
+      createPrintOptions({
+        selectedTemplateId: 'NTC-FORM-101',
+        calibration: {
+          offsetXmm: 0,
+          offsetYmm: 0,
+          scalePercent: 100,
+          fieldOverrides: {
+            frequencyBand: { hidden: true },
+            address: { hidden: true },
+          },
+        },
+      }),
+      rslTemplate
+    );
+    expect(overlayHtml).toContain('156.800 MHz, 162.450 MHz');
+    expect(overlayHtml).toContain('Cebu IT Park');
+    expect(overlayHtml).toContain('overflow: visible;');
+  });
+
+  it('routes Amateur Radio Station License to NTC-FORM-101 and populates schedule date/time & AF-51 words', () => {
+    const amateurRsl = createMockExamApp({
+      serviceCategory: 'Licenses',
+      serviceName: 'Amateur Radio Station License',
+    });
+    expect(getEligibleTemplatesForApplication(amateurRsl, 'issuance')[0]?.id).toBe('NTC-FORM-101');
+
+    const scheduledExam = createMockExamApp({
+      scheduleStartDate: '2026-12-20T00:00:00Z',
+      scheduleStartTime: '09:30 AM',
+      totalAmountDue: 1250.5,
+    });
+    const map = buildAccountableFieldValuesMap(scheduledExam, createPrintOptions());
+    expect(map.examDate).toContain('December 20, 2026');
+    expect(map.examTime).toBe('09:30 AM');
+    expect(map.amountInWords).toBe('ONE THOUSAND TWO HUNDRED FIFTY PESOS AND 50/100 ONLY');
+    // Admission Slip must not fabricate a license number or expiry date
+    expect(map.licenseNumber).toBe('');
+    expect(map.expiryDate).toBe('');
+  });
+
+  it('keeps Form Builder, Application Preview, and Accountable Form data consistent (resolves option labels & excludes hidden branches)', () => {
+    const extracted = extractTechnicalFieldsFromFormResponses(
+      [
+        { fieldId: 'mode-field', fieldLabel: 'Band Mode', value: 'VHF' },
+        { fieldId: 'class-field', fieldLabel: 'Station Class', value: 'fx_fixed' },
+        { fieldId: 'hidden-uhf-freq', fieldLabel: 'Assigned Frequency', value: '450.000 MHz' },
+        { fieldId: 'active-vhf-freq', fieldLabel: 'Assigned Frequency', value: '156.800 MHz' },
+      ],
+      {
+        formSchema: {
+          sections: [
+            {
+              id: 'sec-main',
+              fields: [
+                { id: 'mode-field', label: 'Band Mode' },
+                {
+                  id: 'class-field',
+                  label: 'Station Class',
+                  validationRules: JSON.stringify({
+                    options: [
+                      { label: 'FX - Fixed Station', value: 'fx_fixed' },
+                      { label: 'MO - Mobile Station', value: 'mo_mobile' },
+                    ],
+                  }),
+                },
+              ],
+            },
+            {
+              id: 'sec-uhf',
+              visibilityCondition: JSON.stringify({
+                fieldDependencies: [{ fieldId: 'mode-field', operator: 'equals', value: 'UHF' }],
+              }),
+              fields: [{ id: 'hidden-uhf-freq', label: 'Assigned Frequency' }],
+            },
+            {
+              id: 'sec-vhf',
+              visibilityCondition: JSON.stringify({
+                fieldDependencies: [{ fieldId: 'mode-field', operator: 'equals', value: 'VHF' }],
+              }),
+              fields: [{ id: 'active-vhf-freq', label: 'Assigned Frequency' }],
+            },
+          ],
+        },
+      }
+    );
+
+    expect(extracted.stationClass).toBe('FX - Fixed Station');
+    expect(extracted.frequencyBand).toBe('156.800 MHz');
   });
 });

@@ -201,12 +201,14 @@ public static class TenantEndpoints
         return Results.Ok(ApiResponse<List<PublicRegionalOfficeDto>>.Success(result));
     }
 
+    [Microsoft.AspNetCore.Authorization.Authorize]
     public static async Task<IResult> GetMyTenantMemberships(IMediator mediator)
     {
         var result = await mediator.Send(new GetMyTenantMembershipsQuery());
         return Results.Ok(result);
     }
 
+    [Microsoft.AspNetCore.Authorization.Authorize]
     public static async Task<IResult> VerifyTenantMembership(
         VerifyStaffSessionCommand command,
         IValidator<VerifyStaffSessionCommand> validator,
@@ -358,12 +360,27 @@ public static class TenantEndpoints
         Guid id,
         IMediator mediator,
         ITenantDataVisibilityService visibilityService,
+        ITenantContextService tenantContext,
         CancellationToken cancellationToken,
         int pageNumber = 1,
         int pageSize = 10,
         string? searchTerm = null,
         string? search = null)
     {
+        if (!await tenantContext.IsCurrentUserSuperAdminAsync(cancellationToken))
+        {
+            if (id == Guid.Empty || !await tenantContext.IsUserActiveMemberAsync(id, cancellationToken))
+            {
+                return Results.Json(
+                    new
+                    {
+                        code = "TENANT_ACCESS_FORBIDDEN",
+                        message = "Access denied: You can only view client records belonging to your assigned regional office."
+                    },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+        }
+
         if (!await visibilityService.CanCurrentUserViewTenantOperationalDataAsync(id, cancellationToken))
         {
             return CreateTenantDataPrivacyRestrictedResult();
@@ -380,8 +397,23 @@ public static class TenantEndpoints
         Guid clientId,
         IMediator mediator,
         ITenantDataVisibilityService visibilityService,
+        ITenantContextService tenantContext,
         CancellationToken cancellationToken)
     {
+        if (!await tenantContext.IsCurrentUserSuperAdminAsync(cancellationToken))
+        {
+            if (id == Guid.Empty || !await tenantContext.IsUserActiveMemberAsync(id, cancellationToken))
+            {
+                return Results.Json(
+                    new
+                    {
+                        code = "TENANT_ACCESS_FORBIDDEN",
+                        message = "Access denied: You can only view client details belonging to your assigned regional office."
+                    },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+        }
+
         if (!await visibilityService.CanCurrentUserViewTenantOperationalDataAsync(id, cancellationToken))
         {
             return CreateTenantDataPrivacyRestrictedResult();
@@ -583,12 +615,27 @@ public static class TenantEndpoints
         Guid id,
         IMediator mediator,
         ITenantDataVisibilityService visibilityService,
+        ITenantContextService tenantContext,
         CancellationToken cancellationToken,
         int pageNumber = 1,
         int pageSize = 10,
         string? searchTerm = null,
         string? search = null)
     {
+        if (!await tenantContext.IsCurrentUserSuperAdminAsync(cancellationToken))
+        {
+            if (id == Guid.Empty || !await tenantContext.IsUserActiveMemberAsync(id, cancellationToken))
+            {
+                return Results.Json(
+                    new
+                    {
+                        code = "TENANT_ACCESS_FORBIDDEN",
+                        message = "Access denied: You can only view transactions belonging to your assigned regional office."
+                    },
+                    statusCode: StatusCodes.Status403Forbidden);
+            }
+        }
+
         if (!await visibilityService.CanCurrentUserViewTenantOperationalDataAsync(id, cancellationToken))
         {
             return CreateTenantDataPrivacyRestrictedResult();

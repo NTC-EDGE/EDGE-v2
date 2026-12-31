@@ -8,7 +8,7 @@ import {
   TextInput,
   Pressable,
 } from 'react-native';
-import { Meeting, meetService, safeAsync, useUsers } from '@edge/api';
+import { Meeting, meetService, safeAsync } from '@edge/api';
 import { AlertToast, Button, EmptyState, Icon, SkeletonLoader, useTheme } from '@edge/ui';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { useMeetingsList, MeetingFilter } from '../hooks/useMeetingsList';
@@ -42,7 +42,6 @@ export const MeetScreenContent: React.FC = () => {
   const isMobile = width < 768;
 
   const { user } = useAuthContext();
-  const { users } = useUsers();
   const session = useMeetingSession();
 
   const {
@@ -200,15 +199,22 @@ export const MeetScreenContent: React.FC = () => {
 
   const handleCreateDirectMeeting = async (values: CreateDirectMeetingFormValues) => {
     setIsSubmitting(true);
-    const target = users.find(
-      (u) =>
-        u.id === values.colleagueEmailOrId ||
-        u.email.toLowerCase() === values.colleagueEmailOrId.trim().toLowerCase()
+    const trimmed = values.colleagueEmailOrId.trim();
+    const queryLower = trimmed.toLowerCase();
+
+    const [directory] = await safeAsync(
+      meetService.getEligibleMembers({
+        scope: values.scope,
+        search: trimmed,
+        pageSize: 15,
+      })
     );
-    const targetUserId = target ? target.id : values.colleagueEmailOrId;
-    const targetName = target
-      ? `${target.firstName} ${target.lastName}`
-      : values.colleagueEmailOrId;
+    const matchedOfficer = directory?.items.find(
+      (u) => u.userId.toLowerCase() === queryLower || u.email.toLowerCase() === queryLower
+    );
+
+    const targetUserId = matchedOfficer?.userId ?? trimmed;
+    const targetName = matchedOfficer?.fullName || trimmed;
     const title = values.title?.trim() || `Direct Call with ${targetName}`;
 
     const [newMeet, err] = await safeAsync(

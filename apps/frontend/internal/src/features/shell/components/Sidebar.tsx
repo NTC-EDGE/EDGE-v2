@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { Icon as Lucide, TYPOGRAPHY, useTheme } from '@edge/ui';
-import { useAdminApplications } from '@edge/api';
+import { useApplicationActivities } from '@edge/api';
 import { useAuthContext } from '../../auth/context/AuthContext';
 import { useChatConversations } from '../../chat/hooks/useChatConversations';
 import {
@@ -129,26 +129,32 @@ export function Sidebar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Unevaluated applications count for Activities badge
-  const { applications, pagination, statistics } = useAdminApplications(
+  const officerName = user?.name || user?.email || undefined;
+  const hasActivitiesLink = links.some(
+    (link) => link.screen === 'Activities' || link.name === 'Activities',
+  );
+
+  // Role-scoped pending applications count for Activities badge (matches the Pending tab in ActivitiesFeedPane)
+  const { pagination: pendingActivitiesPagination } = useApplicationActivities(
     {
       tenantId: user?.tenantId,
       queueTab: 'pending',
       scope: 'queue',
       role: currentRole,
+      assignedTo: officerName,
+      pageNumber: 1,
+      pageSize: 1,
     },
     {
-      refreshInterval: 30000,
+      enabled: hasActivitiesLink && user !== null && user !== undefined,
+      refreshInterval: 60000,
       revalidateOnFocus: true,
     }
   );
 
-  const pendingCount =
-    statistics?.evaluatingCount ??
-    pagination?.totalCount ??
-    (Array.isArray(applications) ? applications.length : 0);
+  const pendingCount = pendingActivitiesPagination?.totalCount ?? 0;
 
-  const { totalUnreadCount: unreadChatCount } = useChatConversations(user?.tenantId, user?.id);
+  const { totalUnreadCount: unreadChatCount } = useChatConversations(user?.tenantId, user?.id, { syncUrlTab: false });
 
   const enrichedLinks = links.map((link) => {
     if (link.screen === 'Activities' || link.name === 'Activities') {

@@ -94,7 +94,7 @@ public static class OpenApiConfiguration
         endpoints.MapScalarApiReference("/scalar/v2", options =>
         {
             options.AddPreferredSecuritySchemes("Bearer");
-        });
+        }).AllowAnonymous();
         return endpoints;
     }
 }

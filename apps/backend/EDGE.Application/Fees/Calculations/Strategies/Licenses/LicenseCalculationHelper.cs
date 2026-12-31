@@ -13,10 +13,36 @@ public enum LicensePowerTier
 
 public static class LicenseCalculationHelper
 {
-    public static LicensePowerTier ResolvePowerTier(string? text)
+    public static LicensePowerTier ResolvePowerTier(string? text, ExtractedTechnicalContext? techCtx = null)
     {
+        if (techCtx != null)
+        {
+            if (techCtx.PowerWatts.HasValue && techCtx.PowerWatts.Value > 0m)
+            {
+                return techCtx.PowerWatts.Value <= 25m
+                    ? LicensePowerTier.Low
+                    : (techCtx.PowerWatts.Value <= 100m ? LicensePowerTier.Medium : LicensePowerTier.High);
+            }
+
+            if (!string.IsNullOrWhiteSpace(techCtx.PowerTier))
+            {
+                if (techCtx.PowerTier.Equals("Low", StringComparison.OrdinalIgnoreCase)) return LicensePowerTier.Low;
+                if (techCtx.PowerTier.Equals("Medium", StringComparison.OrdinalIgnoreCase)) return LicensePowerTier.Medium;
+                if (techCtx.PowerTier.Equals("High", StringComparison.OrdinalIgnoreCase)) return LicensePowerTier.High;
+            }
+        }
+
         if (string.IsNullOrWhiteSpace(text))
             return LicensePowerTier.High;
+
+        // Try direct numeric wattage first (e.g. "15", "50W", "150 watts")
+        var parsedWatts = ApplicationFeeInputExtractor.TryParsePowerWatts(text);
+        if (parsedWatts.HasValue && parsedWatts.Value > 0m)
+        {
+            return parsedWatts.Value <= 25m
+                ? LicensePowerTier.Low
+                : (parsedWatts.Value <= 100m ? LicensePowerTier.Medium : LicensePowerTier.High);
+        }
 
         var upper = text.ToUpperInvariant();
 
@@ -35,6 +61,12 @@ public static class LicenseCalculationHelper
         return LicensePowerTier.High;
     }
 
+    public static bool IsAdministrativeModificationOnly(ExtractedTechnicalContext? techCtx)
+    {
+        return techCtx != null &&
+               string.Equals(techCtx.ModificationScope, "Administrative", StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// Applies statutory NTC late renewal surcharge (SUR / SUR_RSL) against the ANNUAL base amount
     /// (never the multi-year total). Per NTC CCT 3rd Ed., SUR = (Annual Base) × (50% / 100% / +50% per 6 mos).
@@ -44,21 +76,22 @@ public static class LicenseCalculationHelper
         if (!expirationDate.HasValue || annualBaseAmount <= 0m)
             return;
 
-        var (multiplier, description) = SurchargeCalculator.CalculateSurchargeTier(expirationDate.Value, asOfDate);
-        if (multiplier > 0m)
+        var tier = SurchargeCalculator.CalculateSurchargeTierDetailed(expirationDate.Value, asOfDate);
+        if (tier.RateMultiplier > 0m)
         {
-            var surcharge = SurchargeCalculator.RoundCurrency(annualBaseAmount * multiplier);
+            var surcharge = SurchargeCalculator.RoundCurrency(annualBaseAmount * tier.RateMultiplier);
             lineItems.Add(new CalculatedFeeLineItemDto(
                 Particular: "Surcharge (Late Renewal Penalty)",
                 ItemCode: FeeConstants.Codes.Surcharge,
-                Description: description,
+                Description: tier.Description,
                 ValidityYears: 0,
                 NoOfUnits: 1,
                 FeeRate: surcharge,
                 Amount: surcharge,
                 IsSurcharge: true,
                 IsTax: false,
-                CalculationNote: $"Annual Base ₱{annualBaseAmount:N2} × {multiplier:P0} = ₱{surcharge:N2}"
+                CalculationNote: $"Annual Base ₱{annualBaseAmount:N2} × {tier.RateMultiplier:0.##} ({tier.Percentage:0.##}%) = ₱{surcharge:N2}",
+                Percentage: tier.Percentage
             ));
         }
     }
@@ -76,6 +109,7 @@ public static class LicenseCalculationHelper
         if (multiplier > 0m)
         {
             var surcharge = SurchargeCalculator.RoundCurrency(annualSufBaseAmount * multiplier);
+            var percentage = Math.Round(multiplier * 100m, 2, MidpointRounding.AwayFromZero);
             lineItems.Add(new CalculatedFeeLineItemDto(
                 Particular: "SUF Surcharge (Late Renewal Penalty)",
                 ItemCode: FeeConstants.Codes.SurchargeSuf,
@@ -86,7 +120,8 @@ public static class LicenseCalculationHelper
                 Amount: surcharge,
                 IsSurcharge: true,
                 IsTax: false,
-                CalculationNote: $"Annual SUF Base ₱{annualSufBaseAmount:N2} × {multiplier:P0} = ₱{surcharge:N2}"
+                CalculationNote: $"Annual SUF Base ₱{annualSufBaseAmount:N2} × {multiplier:P0} = ₱{surcharge:N2}",
+                Percentage: percentage
             ));
         }
     }

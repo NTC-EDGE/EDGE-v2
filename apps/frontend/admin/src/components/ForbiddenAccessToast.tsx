@@ -1,35 +1,20 @@
 "use client";
 
 import { useEffect } from "react";
+import { sanitizeUserFacingMessage } from "@edge/api";
 import { toast } from "sonner";
 
-interface ForbiddenEventDetail {
-  url?: string;
-  method?: string;
-  detail?: string;
-}
+const DEFAULT_FORBIDDEN_MSG = "You don't have permission to perform this action.";
 
 export function ForbiddenAccessToast() {
   useEffect(() => {
     const handleForbidden = (evt: Event) => {
-      const customEvt = evt as CustomEvent<ForbiddenEventDetail>;
-      const detail = customEvt.detail?.detail;
-      const url = customEvt.detail?.url;
-      const method = customEvt.detail?.method;
-
-      let msg = "You don't have permission to perform this action.";
-      if (typeof detail === "string" && detail.trim().length > 0) {
-        msg = detail.trim();
-      } else if (typeof url === "string" && url.length > 0) {
-        const cleanPath = url.split("?")[0].replace(/^\/api\/v\d+\//, "");
-        const actionVerb =
-          typeof method === "string"
-            ? method.toUpperCase() === "POST" ? "perform create operation on"
-              : method.toUpperCase() === "PUT" || method.toUpperCase() === "PATCH" ? "perform update operation on"
-              : method.toUpperCase() === "DELETE" ? "perform delete operation on"
-              : "access"
-            : "access";
-        msg = `You don't have permission to ${actionVerb} resource (${cleanPath}).`;
+      let msg = DEFAULT_FORBIDDEN_MSG;
+      if ("detail" in evt && typeof evt.detail === "object" && evt.detail !== null) {
+        const rawDetail = Reflect.get(evt.detail, "detail");
+        if (typeof rawDetail === "string" && rawDetail.trim().length > 0) {
+          msg = sanitizeUserFacingMessage(rawDetail, DEFAULT_FORBIDDEN_MSG);
+        }
       }
 
       toast.error(msg);

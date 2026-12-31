@@ -272,7 +272,7 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
           const fidLower = (f.fieldId ?? "").trim().toLowerCase();
           const fType = normalizeFieldType(f.type ?? "text");
           const normLbl = normalizeAlphaNum(f.label);
-          if (fType !== "divider" && fType !== "repeater" && normLbl.length > 0 && fidLower.startsWith("fd000000-")) {
+          if (fType !== "divider" && fType !== "repeater" && fType !== "spreadsheet" && normLbl.length > 0 && fidLower.startsWith("fd000000-")) {
             canonicalLabelTypes.add(`${normLbl}::${fType}`);
           }
         }
@@ -293,6 +293,7 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
           if (
             normType !== "divider" &&
             normType !== "repeater" &&
+            normType !== "spreadsheet" &&
             !rawFieldIdLower.startsWith("fd000000-") &&
             !hasExplicitVis &&
             !hasCustomRules
@@ -323,7 +324,7 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
           let resolvedOptions: FieldOption[] | undefined;
           let resolvedRepeaterColumns: RepeaterColumn[] | undefined;
 
-          if (normType === "repeater") {
+          if (normType === "repeater" || normType === "spreadsheet") {
             if (rawArrayPayload && rawArrayPayload.length > 0 && isRecord(rawArrayPayload[0])) {
               resolvedRepeaterColumns = parseRepeaterColumns(rawArrayPayload);
             } else if (Array.isArray(parsedRules["repeaterColumns"])) {
@@ -391,6 +392,14 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
             minRows: typeof parsedRules["minRows"] === "number" ? parsedRules["minRows"] : undefined,
             maxRows: typeof parsedRules["maxRows"] === "number" ? parsedRules["maxRows"] : undefined,
             addButtonLabel: typeof parsedRules["addButtonLabel"] === "string" ? parsedRules["addButtonLabel"] : undefined,
+            allowCsvImport: typeof parsedRules["allowCsvImport"] === "boolean" ? parsedRules["allowCsvImport"] : undefined,
+            allowDuplicateRows: typeof parsedRules["allowDuplicateRows"] === "boolean" ? parsedRules["allowDuplicateRows"] : undefined,
+            feeCountTarget:
+              parsedRules["feeCountTarget"] === "none" ||
+              parsedRules["feeCountTarget"] === "units" ||
+              parsedRules["feeCountTarget"] === "channels"
+                ? parsedRules["feeCountTarget"]
+                : undefined,
             accessPolicy: parsedAccessPolicy,
             visibilityCondition: isInheritedOnly ? undefined : f.visibilityCondition || undefined,
             condition: fieldCondition,

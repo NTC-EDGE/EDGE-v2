@@ -1,4 +1,10 @@
 import { Icon } from '@edge/ui';
+import {
+  formatElementsDisplayValue,
+  isInternalFormMetadataKey,
+  isStrictPreviewFileObject,
+  PreviewFileObject,
+} from '@edge/api';
 import { isSuppressedValue } from './formPreviewFieldCheckers';
 
 // ─── Section icon & color ─────────────────────────────────────────────────────
@@ -127,11 +133,14 @@ export const formatFieldKey = (key: string): string => {
 
   const lower = key.toLowerCase().replace(/[-_]/g, '');
   if (map[lower]) return map[lower];
+  const snakeLower = key.toLowerCase().replace(/-/g, '_');
+  if (map[snakeLower]) return map[snakeLower];
 
   return key
-    .replace(/_/g, ' ')
+    .replace(/[_-]+/g, ' ')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
-    .replace(/\b\w/g, (c) => c.toUpperCase());
+    .replace(/\b\w/g, (c) => c.toUpperCase())
+    .trim();
 };
 
 // ─── Type guards ──────────────────────────────────────────────────────────────
@@ -140,10 +149,8 @@ export function isRecord(val: unknown): val is Record<string, unknown> {
   return typeof val === 'object' && val !== null && !Array.isArray(val);
 }
 
-export function isPreviewFileObject(file: unknown): file is { name: string; uri?: string } {
-  if (typeof file !== 'object' || file === null || !('name' in file)) return false;
-  const candidate = file as { name: unknown };
-  return typeof candidate.name === 'string';
+export function isPreviewFileObject(file: unknown): file is PreviewFileObject {
+  return isStrictPreviewFileObject(file);
 }
 
 // ─── Address formatting helpers ───────────────────────────────────────────────
@@ -317,7 +324,7 @@ export function extractSerialNumbers(val: unknown): string[] | null {
         obj.equipment_serial ??
         obj.number ??
         obj.value;
-      if (sn !== undefined && sn !== null && String(sn).trim().length > 0) {
+      if ((typeof sn === 'string' || typeof sn === 'number') && String(sn).trim().length > 0) {
         const sStr = String(sn).trim();
         if (!isSuppressedValue(sStr) && !serials.includes(sStr)) {
           serials.push(sStr);
@@ -326,11 +333,8 @@ export function extractSerialNumbers(val: unknown): string[] | null {
         const nonIdVals = Object.entries(obj)
           .filter(
             ([k, sv]) =>
-              k !== 'id' &&
-              k !== '_id' &&
-              k !== 'key' &&
-              sv !== null &&
-              sv !== undefined &&
+              !isInternalFormMetadataKey(k) &&
+              (typeof sv === 'string' || typeof sv === 'number') &&
               String(sv).trim().length > 0 &&
               !isSuppressedValue(String(sv))
           )
@@ -387,7 +391,7 @@ export function normalizeRepeaterRowEntries(
 
   // Filter out internal metadata keys and null/empty values
   const validKeys = Object.keys(row).filter((k) => {
-    if (!k || k === 'id' || k === '_id' || k === 'key' || k.startsWith('__')) return false;
+    if (!k || isInternalFormMetadataKey(k)) return false;
     const v = row[k];
     if (v === null || v === undefined) return false;
     if (typeof v === 'string') {
@@ -685,53 +689,19 @@ export interface ResolvePreviewElementsParams {
 }
 
 export function resolvePreviewElements(params: ResolvePreviewElementsParams): string | null {
-  const isGuid = (val: string) =>
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(val);
+  const opts = { variantName: params.variantName };
 
-  const isExamineeType = (val: string) =>
-    ['new', 'renewal', 'modification', 'upgrading', 'additional', 'regular'].includes(val.toLowerCase());
+  const fromElements = formatElementsDisplayValue(params.elements, opts);
+  if (fromElements !== null) return fromElements;
 
-  const isStrictVariant = (val: string) => {
-    const lower = val.toLowerCase();
-    const hasElementKeyword = lower.includes('element') || lower.includes('class') || lower.includes('code');
-    if (hasElementKeyword) return false;
-    return (
-      lower === 'amateur' ||
-      lower === 'amateur (firsttaker)' ||
-      lower === 'amateur (first-time)' ||
-      lower === 'amateur (first time)' ||
-      lower === 'amateur (retaker)' ||
-      lower === 'amateur (re-taker)' ||
-      lower === 'firsttaker' ||
-      lower === 'retaker' ||
-      lower === 'commercial radiotelegraphy' ||
-      lower === 'commercial radiotelephony' ||
-      lower === 'radiotelegraphy' ||
-      lower === 'radiotelephony' ||
-      (Boolean(params.variantName) && lower === params.variantName?.trim().toLowerCase())
-    );
-  };
+  const fromTitle = formatElementsDisplayValue(params.selectedElementTitle, opts);
+  if (fromTitle !== null) return fromTitle;
 
-  if (params.elements && params.elements.trim().length > 0) {
-    const trimmed = params.elements.trim();
-    if (!isExamineeType(trimmed) && !isStrictVariant(trimmed) && !isGuid(trimmed)) {
-      return trimmed;
-    }
-  }
-  if (params.selectedElementTitle && params.selectedElementTitle.trim().length > 0) {
-    const trimmed = params.selectedElementTitle.trim();
-    if (!isExamineeType(trimmed) && !isStrictVariant(trimmed) && !isGuid(trimmed)) {
-      return trimmed;
-    }
-  }
-  if (params.selectedOption && params.selectedOption.trim().length > 0) {
-    const trimmed = params.selectedOption.trim();
-    if (!isExamineeType(trimmed) && !isStrictVariant(trimmed) && !isGuid(trimmed)) {
-      return trimmed;
-    }
-  }
+  const fromOption = formatElementsDisplayValue(params.selectedOption, opts);
+  if (fromOption !== null) return fromOption;
+
   if (params.formFieldValues && params.formFieldValues.length > 0) {
-    const elemField = params.formFieldValues.find((fv) => {
+    const elemFields = params.formFieldValues.filter((fv) => {
       const id = (fv.fieldId || '').toLowerCase().trim();
       const lbl = (fv.fieldLabel || '').toLowerCase().trim();
       const val = (fv.value || '').trim();
@@ -756,18 +726,13 @@ export function resolvePreviewElements(params: ResolvePreviewElementsParams): st
         lbl.includes('variant element')
       );
     });
-    if (elemField && elemField.value && elemField.value.trim().length > 0) {
-      const trimmed = elemField.value.trim();
-      if (!isExamineeType(trimmed) && !isStrictVariant(trimmed) && !isGuid(trimmed)) {
-        return trimmed;
+    for (const elemField of elemFields) {
+      const resolved = formatElementsDisplayValue(elemField.value, opts);
+      if (resolved !== null) {
+        return resolved;
       }
     }
   }
-  if (params.element && params.element.trim().length > 0) {
-    const trimmed = params.element.trim();
-    if (!isExamineeType(trimmed) && !isStrictVariant(trimmed) && !isGuid(trimmed)) {
-      return trimmed;
-    }
-  }
-  return null;
+
+  return formatElementsDisplayValue(params.element, opts);
 }

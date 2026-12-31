@@ -28,6 +28,7 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
     private readonly IUserRepository? _userRepository;
     private readonly ITenantMemberRepository? _tenantMemberRepository;
     private readonly ITenantContextService? _tenantContextService;
+    private readonly IInAppNotificationDispatcher? _notificationDispatcher;
 
     public UpdateApplicationStatusCommandHandler(
         IApplicationFullRepository applicationRepository,
@@ -40,7 +41,8 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
         IRegionalConfigurationService? regionalConfigService = null,
         IUserRepository? userRepository = null,
         ITenantMemberRepository? tenantMemberRepository = null,
-        ITenantContextService? tenantContextService = null)
+        ITenantContextService? tenantContextService = null,
+        IInAppNotificationDispatcher? notificationDispatcher = null)
     {
         _applicationRepository = applicationRepository;
         _unitOfWork = unitOfWork;
@@ -53,6 +55,7 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
         _userRepository = userRepository;
         _tenantMemberRepository = tenantMemberRepository;
         _tenantContextService = tenantContextService;
+        _notificationDispatcher = notificationDispatcher;
     }
 
     public async Task<ApiResponse<Guid>> Handle(UpdateApplicationStatusCommand request, CancellationToken cancellationToken)
@@ -208,7 +211,9 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                    newStatus == ApplicationStatus.ForAccountant ? "Evaluating Officer" :
                    newStatus == ApplicationStatus.PendingPayment ? "Accountant" :
                    newStatus == ApplicationStatus.Completed ? "Cashier" :
-                   newStatus == ApplicationStatus.Returned ? "Return Officer" : "NTC Engineer";
+                   newStatus == ApplicationStatus.ReturnedForEvaluation ? "Accountant" :
+                   newStatus == ApplicationStatus.ReturnedForOp ? "Cashier" :
+                   newStatus == ApplicationStatus.Returned ? "Evaluating Officer" : "NTC Engineer";
 
             StaffUserContext? resolvedStaffContext = null;
             if (_userRepository != null &&
@@ -457,8 +462,40 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                         }, cancellationToken);
                     }
 
-                    var existingOp = app.OrdersOfPayment?.FirstOrDefault(o => o.StatementOfAccountId == targetSoa.Id && o.Status != OpStatus.Returned);
-                    if (existingOp == null)
+                    var existingOp = app.OrdersOfPayment?.FirstOrDefault(o => !o.IsDeleted && o.StatementOfAccountId == targetSoa.Id)
+                                     ?? (activeSoas.Count == 1
+                                         ? app.OrdersOfPayment?.OrderByDescending(o => o.CreatedAt).FirstOrDefault(o => !o.IsDeleted && (o.Status == OpStatus.Billed || o.Status == OpStatus.Processing || o.Status == OpStatus.Returned))
+                                         : null);
+
+                    if (existingOp != null && existingOp.Status == OpStatus.Returned)
+                    {
+                        var prevOpStatus = existingOp.Status;
+                        existingOp.Status = OpStatus.Billed;
+                        existingOp.AmountDue = targetSoa.TotalAmount;
+                        existingOp.AmountReceived = 0m;
+                        existingOp.PaymentMethod = null;
+                        existingOp.CheckNumber = null;
+                        existingOp.CheckBank = null;
+                        existingOp.CheckDate = null;
+                        existingOp.PaidAt = null;
+                        existingOp.OfficialReceiptNumber = null;
+                        existingOp.Remarks = request.Remarks ?? "Order of Payment re-issued. Ready for client payment.";
+
+                        await _applicationRepository.AddOpHistoryAsync(new OpHistory
+                        {
+                            Id = Guid.NewGuid(),
+                            OrderOfPaymentId = existingOp.Id,
+                            Action = "Order of Payment re-issued.",
+                            FromStatus = prevOpStatus,
+                            ToStatus = OpStatus.Billed,
+                            PerformedByUserId = actingUserId,
+                            StaffName = staffName,
+                            StaffRole = staffRole,
+                            Remarks = request.Remarks,
+                            Timestamp = DateTime.UtcNow
+                        }, cancellationToken);
+                    }
+                    else if (existingOp == null)
                     {
                         var opNumber = _numberingSeriesService != null
                             ? await _numberingSeriesService.GenerateOpNumberAsync(app.TenantId, cancellationToken)
@@ -492,6 +529,117 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                     }
                 }
             }
+            else if (newStatus == ApplicationStatus.ReturnedForEvaluation && previousAppStatus != ApplicationStatus.ReturnedForEvaluation)
+            {
+                // Internal return to Evaluator: mark active SOAs/OPs Returned without overwriting saved SOA Notes (soa.Remarks / soa.SoaNoteId).
+                if (app.StatementsOfAccount != null)
+                {
+                    foreach (var targetSoa in app.StatementsOfAccount.Where(s => !s.IsDeleted && s.Status != SoaStatus.Returned))
+                    {
+                        var prevSoaStatus = targetSoa.Status;
+                        targetSoa.Status = SoaStatus.Returned;
+                        await _applicationRepository.AddSoaHistoryAsync(new SoaHistory
+                        {
+                            Id = Guid.NewGuid(),
+                            StatementOfAccountId = targetSoa.Id,
+                            Action = $"SOA returned for evaluation. Reason: {request.Remarks}",
+                            FromStatus = prevSoaStatus,
+                            ToStatus = SoaStatus.Returned,
+                            PerformedByUserId = actingUserId,
+                            StaffName = staffName,
+                            StaffRole = staffRole,
+                            Remarks = request.Remarks,
+                            Timestamp = DateTime.UtcNow
+                        }, cancellationToken);
+                    }
+                }
+
+                if (app.OrdersOfPayment != null)
+                {
+                    foreach (var op in app.OrdersOfPayment.Where(o => !o.IsDeleted && (o.Status == OpStatus.Billed || o.Status == OpStatus.Processing)))
+                    {
+                        var prevOpStatus = op.Status;
+                        op.Status = OpStatus.Returned;
+                        op.Remarks = request.Remarks;
+                        await _applicationRepository.AddOpHistoryAsync(new OpHistory
+                        {
+                            Id = Guid.NewGuid(),
+                            OrderOfPaymentId = op.Id,
+                            Action = $"Order of Payment returned to Evaluator. Reason: {request.Remarks}",
+                            FromStatus = prevOpStatus,
+                            ToStatus = OpStatus.Returned,
+                            PerformedByUserId = actingUserId,
+                            StaffName = staffName,
+                            StaffRole = staffRole,
+                            Remarks = request.Remarks,
+                            Timestamp = DateTime.UtcNow
+                        }, cancellationToken);
+                    }
+                }
+            }
+            else if (newStatus == ApplicationStatus.ReturnedForOp && previousAppStatus != ApplicationStatus.ReturnedForOp)
+            {
+                // Internal return to Accountant for OP revision: keep saved SOA Notes untouched and set SOA back to ForOrderOfPayment.
+                if (app.StatementsOfAccount != null)
+                {
+                    foreach (var targetSoa in app.StatementsOfAccount.Where(s => !s.IsDeleted && s.Status == SoaStatus.Approved))
+                    {
+                        var prevSoaStatus = targetSoa.Status;
+                        targetSoa.Status = SoaStatus.ForOrderOfPayment;
+                        await _applicationRepository.AddSoaHistoryAsync(new SoaHistory
+                        {
+                            Id = Guid.NewGuid(),
+                            StatementOfAccountId = targetSoa.Id,
+                            Action = $"SOA returned for Order of Payment revision. Reason: {request.Remarks}",
+                            FromStatus = prevSoaStatus,
+                            ToStatus = SoaStatus.ForOrderOfPayment,
+                            PerformedByUserId = actingUserId,
+                            StaffName = staffName,
+                            StaffRole = staffRole,
+                            Remarks = request.Remarks,
+                            Timestamp = DateTime.UtcNow
+                        }, cancellationToken);
+                    }
+                }
+
+                if (app.OrdersOfPayment != null)
+                {
+                    foreach (var op in app.OrdersOfPayment.Where(o => !o.IsDeleted && (o.Status == OpStatus.Billed || o.Status == OpStatus.Processing)))
+                    {
+                        var prevOpStatus = op.Status;
+                        op.Status = OpStatus.Returned;
+                        op.Remarks = request.Remarks;
+                        await _applicationRepository.AddOpHistoryAsync(new OpHistory
+                        {
+                            Id = Guid.NewGuid(),
+                            OrderOfPaymentId = op.Id,
+                            Action = $"Order of Payment returned to Accountant. Reason: {request.Remarks}",
+                            FromStatus = prevOpStatus,
+                            ToStatus = OpStatus.Returned,
+                            PerformedByUserId = actingUserId,
+                            StaffName = staffName,
+                            StaffRole = staffRole,
+                            Remarks = request.Remarks,
+                            Timestamp = DateTime.UtcNow
+                        }, cancellationToken);
+                    }
+                }
+            }
+
+            if (newStatus == ApplicationStatus.ReturnedForEvaluation || newStatus == ApplicationStatus.Evaluating)
+            {
+                app.IsServiceNotesLocked = false;
+            }
+            else if (newStatus == ApplicationStatus.Approved || newStatus == ApplicationStatus.Completed)
+            {
+                app.IsServiceNotesLocked = true;
+            }
+
+            var isInternalTransition =
+                newStatus == ApplicationStatus.ReturnedForEvaluation ||
+                newStatus == ApplicationStatus.ReturnedForOp ||
+                newStatus == ApplicationStatus.ForAccountant ||
+                (actionTitle != null && actionTitle.Contains("Endorse", StringComparison.OrdinalIgnoreCase));
 
             await _applicationRepository.AddApplicationHistoryAsync(new ApplicationHistory
             {
@@ -500,6 +648,8 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                 Action = actionTitle,
                 FromStatus = previousAppStatus,
                 ToStatus = newStatus,
+                IsInternalOnly = isInternalTransition,
+                TargetStage = EDGE.Application.Applications.Helpers.OfficerHandoffHelper.ResolveTargetStage(newStatus, actionTitle),
                 PerformedByUserId = actingUserId,
                 StaffName = staffName,
                 StaffRole = staffRole,
@@ -527,6 +677,110 @@ public class UpdateApplicationStatusCommandHandler : IRequestHandler<UpdateAppli
                 else if (newStatus == ApplicationStatus.Completed && !isAssessmentCompletion)
                 {
                     await _emailNotificationService.SendApplicationCompletedAsync(app.Id, null, cancellationToken);
+                }
+            }
+
+            // Role-scoped Endorsement & Return-from-Endorsement real-time in-app notifications
+            if (_notificationDispatcher != null)
+            {
+                var refNo = !string.IsNullOrWhiteSpace(app.ReferenceNumber) ? app.ReferenceNumber : app.Id.ToString("N")[..8].ToUpperInvariant();
+                var actionLower = (actionTitle ?? string.Empty).ToLowerInvariant();
+                var remarksLower = (request.Remarks ?? string.Empty).ToLowerInvariant();
+                var combined = $"{actionLower} {remarksLower}";
+
+                if (actionLower.Contains("endorse") || actionLower.Contains("forward") || actionLower.Contains("route") || actionLower.Contains("refer"))
+                {
+                    var targetRoles = new System.Collections.Generic.List<string>();
+                    if (combined.Contains("legal")) targetRoles.Add("legal");
+                    if (combined.Contains("chief of eod") || combined.Contains("chief eod") || combined.Contains("supervisor")) targetRoles.Add("chief_eod");
+                    if (combined.Contains("regional director") || combined.Contains("director")) targetRoles.Add("regional_director");
+                    if (combined.Contains("accountant") || combined.Contains("accounting")) targetRoles.Add("accountant");
+                    if (combined.Contains("cashier")) targetRoles.Add("cashier");
+                    if (combined.Contains("evaluator")) targetRoles.Add("evaluator");
+
+                    if (targetRoles.Count > 0)
+                    {
+                        await _notificationDispatcher.DispatchToTenantRolesAsync(
+                            tenantId: app.TenantId,
+                            roleKeywords: targetRoles,
+                            type: NotificationType.ApplicationEndorsed,
+                            title: $"Application Endorsed ({refNo})",
+                            body: !string.IsNullOrWhiteSpace(request.Remarks)
+                                ? $"{staffName} endorsed application {refNo}: {request.Remarks}"
+                                : $"{staffName} endorsed application {refNo} for your review.",
+                            actionUrl: $"/queue?applicationId={app.Id}",
+                            referenceId: $"APP_ENDORSED:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
+                            soundEvent: NotificationSoundEvents.EndorsedApplication,
+                            fieldOfficeId: null,
+                            excludeUserId: actingUserId,
+                            cancellationToken: cancellationToken);
+                    }
+                }
+                else if (newStatus == ApplicationStatus.ReturnedForOp && previousAppStatus != ApplicationStatus.ReturnedForOp)
+                {
+                    await _notificationDispatcher.DispatchToTenantRolesAsync(
+                        tenantId: app.TenantId,
+                        roleKeywords: new[] { "accountant" },
+                        type: NotificationType.ApplicationReturned,
+                        title: $"Returned for OP ({refNo})",
+                        body: !string.IsNullOrWhiteSpace(request.Remarks)
+                            ? $"{staffName} returned application {refNo} for OP revision: {request.Remarks}"
+                            : $"{staffName} returned application {refNo} to Accounting for OP revision.",
+                        actionUrl: $"/queue?applicationId={app.Id}",
+                        referenceId: $"APP_RETURNED_OP:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
+                        soundEvent: NotificationSoundEvents.ReturnedApplication,
+                        fieldOfficeId: null,
+                        excludeUserId: actingUserId,
+                        cancellationToken: cancellationToken);
+                }
+                else if ((newStatus == ApplicationStatus.ReturnedForEvaluation && previousAppStatus != ApplicationStatus.ReturnedForEvaluation) ||
+                         ((newStatus == ApplicationStatus.Evaluating || newStatus == ApplicationStatus.Submitted) &&
+                          (actionLower.Contains("return") || actionLower.Contains("release") || actionLower.Contains("revert"))))
+                {
+                    var prevEvaluatorId = app.Histories?
+                        .Where(h => h.PerformedByUserId.HasValue &&
+                                    h.PerformedByUserId.Value != Guid.Empty &&
+                                    h.PerformedByUserId != actingUserId &&
+                                    !string.IsNullOrWhiteSpace(h.StaffRole) &&
+                                    h.StaffRole.Contains("Evaluator", StringComparison.OrdinalIgnoreCase))
+                        .OrderByDescending(h => h.Timestamp)
+                        .Select(h => h.PerformedByUserId)
+                        .FirstOrDefault();
+
+                    if (prevEvaluatorId.HasValue)
+                    {
+                        await _notificationDispatcher.DispatchToUsersAsync(
+                            userIds: new[] { prevEvaluatorId.Value },
+                            tenantId: app.TenantId,
+                            type: NotificationType.ApplicationReturned,
+                            title: $"Application Returned to Evaluator ({refNo})",
+                            body: !string.IsNullOrWhiteSpace(request.Remarks)
+                                ? $"{staffName} returned application {refNo}: {request.Remarks}"
+                                : $"{staffName} returned application {refNo} to your evaluation queue.",
+                            actionUrl: $"/queue?applicationId={app.Id}",
+                            referenceId: $"APP_ENDORSE_RETURNED:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
+                            targetRole: "evaluator",
+                            soundEvent: NotificationSoundEvents.ReturnedApplication,
+                            excludeUserId: actingUserId,
+                            cancellationToken: cancellationToken);
+                    }
+                    else
+                    {
+                        await _notificationDispatcher.DispatchToTenantRolesAsync(
+                            tenantId: app.TenantId,
+                            roleKeywords: new[] { "evaluator" },
+                            type: NotificationType.ApplicationReturned,
+                            title: $"Application Returned to Evaluation Queue ({refNo})",
+                            body: !string.IsNullOrWhiteSpace(request.Remarks)
+                                ? $"{staffName} returned application {refNo}: {request.Remarks}"
+                                : $"{staffName} returned application {refNo} to the evaluation queue.",
+                            actionUrl: $"/queue?applicationId={app.Id}",
+                            referenceId: $"APP_QUEUE_RETURNED:{app.Id}:{DateTime.UtcNow:yyyyMMddHHmm}",
+                            soundEvent: NotificationSoundEvents.ReturnedApplication,
+                            fieldOfficeId: null,
+                            excludeUserId: actingUserId,
+                            cancellationToken: cancellationToken);
+                    }
                 }
             }
 

@@ -1,3 +1,4 @@
+import { UploadedFileItem } from "../../../../shared/utils/uploadSlotHelpers";
 import {
   RadioOperatorCertData,
   DeviceRegistrationData,
@@ -113,7 +114,7 @@ export interface GeneralApplicantData {
   element?: string;
   elements?: string;
   serviceId?: string;
-  uploads: Record<string, { name: string; uri: string; type?: string; file?: File | Blob } | string>;
+  uploads: Record<string, UploadedFileItem | UploadedFileItem[] | string>;
   formFieldValues?: Array<{ fieldId: string; fieldLabel: string; value: string }>;
   signatureUrl?: string;
   // Specialized Certificate, License & Permit Models (undefined by default to prevent payload alteration)

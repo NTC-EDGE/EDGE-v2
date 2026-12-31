@@ -1,4 +1,18 @@
-export type TabType = "profile" | "security" | "appearance" | "support";
+import { parseAuthError } from "@edge/api";
+
+export type TabType = "profile" | "security" | "appearance" | "printers" | "support";
+
+let pendingAccountSettingsTab: TabType | null = null;
+
+export function requestAccountSettingsTab(tab: TabType): void {
+  pendingAccountSettingsTab = tab;
+}
+
+export function consumeRequestedAccountSettingsTab(): TabType | null {
+  const next = pendingAccountSettingsTab;
+  pendingAccountSettingsTab = null;
+  return next;
+}
 
 export interface PasswordChecklist {
   hasMinLength: boolean;
@@ -18,16 +32,7 @@ export interface ThemeColorsMinimal {
 }
 
 export function getErrorMessage(error: unknown): string {
-  if (error instanceof Error) return error.message;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof error.message === "string"
-  ) {
-    return error.message;
-  }
-  return "An unexpected error occurred.";
+  return parseAuthError(error, "An unexpected error occurred. Please try again.");
 }
 
 export function isObjectWithCreatePassword(obj: unknown): obj is {

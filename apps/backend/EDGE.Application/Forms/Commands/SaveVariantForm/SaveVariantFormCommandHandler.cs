@@ -7,6 +7,7 @@ using MediatR;
 using EDGE.Domain.Entities;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
+using EDGE.Application.Fees.ComputationRules;
 using EDGE.Application.Forms.Dtos;
 
 namespace EDGE.Application.Forms.Commands.SaveVariantForm;
@@ -15,13 +16,16 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
 {
     private readonly IServiceVariantRepository _serviceVariantRepository;
     private readonly IFormRepository _formRepository;
+    private readonly IComputationRuleFormSyncService? _ruleSyncService;
 
     public SaveVariantFormCommandHandler(
         IServiceVariantRepository serviceVariantRepository,
-        IFormRepository formRepository)
+        IFormRepository formRepository,
+        IComputationRuleFormSyncService? ruleSyncService = null)
     {
         _serviceVariantRepository = serviceVariantRepository;
         _formRepository = formRepository;
+        _ruleSyncService = ruleSyncService;
     }
 
     public async Task<ApiResponse<FormDto>> Handle(SaveVariantFormCommand request, CancellationToken cancellationToken)
@@ -113,6 +117,15 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
             ? request.Name.Trim()
             : existingVariantVersions.FirstOrDefault()?.Name ?? defaultFormName;
 
+        FormRuleSyncSnapshot? beforeSnapshot = null;
+        if (_ruleSyncService != null && variant.ServiceId != Guid.Empty)
+        {
+            beforeSnapshot = await _ruleSyncService.CaptureSnapshotAsync(
+                variant.ServiceId,
+                variant.Id,
+                cancellationToken);
+        }
+
         var savedForm = await _formRepository.SaveFormStructureAsync(
             targetFormId,
             variant.ServiceId,
@@ -130,6 +143,15 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
         if (savedForm.IsActive)
         {
             await _formRepository.SyncVariantFormToBaseFormAsync(savedForm, variant, cancellationToken);
+            if (_ruleSyncService != null && variant.ServiceId != Guid.Empty)
+            {
+                await _ruleSyncService.SyncAfterFormChangeAsync(
+                    variant.ServiceId,
+                    variant.Id,
+                    beforeSnapshot,
+                    isRevert: false,
+                    cancellationToken);
+            }
         }
 
         var customizedVariantIds = await _formRepository.GetCustomizedVariantIdsForServiceGroupAsync(variant.ServiceId, cancellationToken)

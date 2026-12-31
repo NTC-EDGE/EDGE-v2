@@ -164,8 +164,8 @@ public class AdminUpdateFormValuesCommandHandler : IRequestHandler<AdminUpdateFo
                 }
             }
 
-            // Stale-SOA Safeguard: if a fee-driving form field was edited, flag active Pending/Returned SOAs
-            // for recomputation (never touching Approved or Paid historical SOAs).
+            // Stale-SOA Safeguard: if a fee-driving form field was edited, record internal recomputation history
+            // without polluting printable SOA Notes (staleSoa.Remarks) or touching Approved/Paid historical SOAs.
             if (feeDrivingFieldChanged && app.StatementsOfAccount != null)
             {
                 var pendingOrReturnedSoas = app.StatementsOfAccount
@@ -176,16 +176,20 @@ public class AdminUpdateFormValuesCommandHandler : IRequestHandler<AdminUpdateFo
 
                 foreach (var staleSoa in pendingOrReturnedSoas)
                 {
-                    var marker = "[RECOMPUTATION REQUIRED]";
-                    var note = $"{marker} Form fields updated ({string.Join(", ", changedFeeLabels.Distinct())}) by {staffName} on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC. Please recalculate SOA.";
-                    if (string.IsNullOrWhiteSpace(staleSoa.Remarks))
+                    var note = $"Form fields updated ({string.Join(", ", changedFeeLabels.Distinct())}) by {staffName} on {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC. Please recalculate SOA.";
+                    await _applicationRepository.AddSoaHistoryAsync(new SoaHistory
                     {
-                        staleSoa.Remarks = note;
-                    }
-                    else if (!staleSoa.Remarks.Contains(marker, StringComparison.OrdinalIgnoreCase))
-                    {
-                        staleSoa.Remarks = $"{note} | {staleSoa.Remarks}";
-                    }
+                        Id = Guid.NewGuid(),
+                        StatementOfAccountId = staleSoa.Id,
+                        Action = "SOA Recomputation Required",
+                        FromStatus = staleSoa.Status,
+                        ToStatus = staleSoa.Status,
+                        PerformedByUserId = validUserId,
+                        StaffName = staffName,
+                        StaffRole = staffRole,
+                        Remarks = note,
+                        Timestamp = DateTime.UtcNow
+                    }, cancellationToken);
                 }
             }
 

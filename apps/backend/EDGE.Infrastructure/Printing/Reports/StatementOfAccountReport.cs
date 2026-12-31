@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using EDGE.Application.Common.Interfaces;
+using EDGE.Infrastructure.Printing.Helpers;
 using EDGE.Infrastructure.Printing.Models;
 using EDGE.Infrastructure.Printing.Services;
 using QuestPDF.Fluent;
@@ -464,7 +465,19 @@ public class StatementOfAccountReport : IDocument
                 if (!isOverlay && !string.IsNullOrWhiteSpace(model.Remarks))
                 {
                     c.Item().Text("NOTES / REMARKS:").Bold().FontSize(7f);
-                    c.Item().Text(model.Remarks.Trim()).FontSize(6.5f).FontColor(Colors.Grey.Darken2);
+                    var richRuns = SoaRichTextParser.Parse(model.Remarks.Trim());
+                    c.Item().Text(t =>
+                    {
+                        foreach (var run in richRuns)
+                        {
+                            var span = t.Span(run.Text)
+                                .FontSize(6.5f)
+                                .FontColor(run.ColorHex ?? Colors.Grey.Darken2);
+                            if (run.Bold) span.Bold();
+                            if (run.Italic) span.Italic();
+                            if (run.Underline) span.Underline();
+                        }
+                    });
                 }
 
                 c.Item().PaddingTop(4).Border(isOverlay ? 0f : 0.8f).BorderColor(Colors.Black).Padding(3).Column(stamp =>

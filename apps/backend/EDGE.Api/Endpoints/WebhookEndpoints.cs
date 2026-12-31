@@ -66,12 +66,20 @@ public static class WebhookEndpoints
                         var user = await mediator.Send(new GetUserByAuthUserIdQuery(sessionData.UserId));
                         if (user == null)
                         {
-                            var clerkUser = await clerkUserService.GetUserByIdAsync(sessionData.UserId);
+                            EDGE.Application.Common.Interfaces.ClerkUserResponse? clerkUser = null;
+                            try
+                            {
+                                clerkUser = await clerkUserService.GetUserByIdAsync(sessionData.UserId);
+                            }
+                            catch (Exception ex)
+                            {
+                                Serilog.Log.Warning(ex, "Webhook session.created identity lookup failed for {UserId}", sessionData.UserId);
+                            }
                             if (clerkUser != null)
                             {
                                 var cmd = new CreateUserCommand(
                                     clerkUser.Id,
-                                    clerkUser.EmailAddresses.FirstOrDefault()?.EmailAddress ?? "",
+                                    clerkUser.GetPrimaryEmail() ?? "",
                                     clerkUser.FirstName ?? "",
                                     clerkUser.LastName ?? ""
                                 );
@@ -83,8 +91,9 @@ public static class WebhookEndpoints
                     break;
 
                 default:
-                    message = "Unsupported webhook event type";
-                    break;
+                    // Acknowledge unhandled Clerk webhook events (e.g. user.deleted, organization.*) with 200 OK
+                    // so Clerk does not retry endlessly or disable the webhook endpoint.
+                    return Results.Ok(new { Succeeded = true, Ignored = true, EventType = payload.Type });
             }
 
             return success ? Results.Ok(new { Succeeded = true }) : Results.BadRequest(new { Succeeded = false, Message = message });

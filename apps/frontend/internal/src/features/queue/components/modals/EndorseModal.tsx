@@ -231,9 +231,9 @@ export function EndorseModal({
 
   const canSubmit = selectedPerson !== null;
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (selectedPerson !== null) {
-      onConfirm({
+      await onConfirm({
         person: selectedPerson,
         notes: endorsementNotes.trim() ? endorsementNotes.trim() : undefined,
       });
@@ -259,6 +259,7 @@ export function EndorseModal({
       variant="purple"
       maxWidth={540}
       confirmText={selectedPerson !== null ? `Endorse to ${selectedPerson.name.split(' ')[0] ?? selectedPerson.name}` : 'Select a Person'}
+      confirmDisabled={!canSubmit}
       subtitle={
         <View style={{ alignItems: 'center', marginBottom: SPACING[16] }}>
           <Text
@@ -294,7 +295,7 @@ export function EndorseModal({
       }
       onConfirm={() => {
         if (canSubmit) {
-          handleConfirm();
+          return handleConfirm();
         }
       }}
       onCancel={handleCancel}

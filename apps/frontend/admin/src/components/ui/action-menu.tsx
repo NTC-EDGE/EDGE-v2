@@ -9,6 +9,8 @@ export interface ActionMenuItem {
   icon?: LucideIcon;
   onClick: () => void;
   variant?: "default" | "destructive";
+  disabled?: boolean;
+  title?: string;
 }
 
 export interface ActionMenuProps {
@@ -137,26 +139,40 @@ export function ActionMenu({ items }: ActionMenuProps) {
           {items.map((item, index) => {
             const Icon = item.icon;
             const isDestructive = item.variant === "destructive";
+            const isDisabled = item.disabled === true;
             return (
               <button
                 key={index}
                 type="button"
+                disabled={isDisabled}
+                title={item.title}
                 onPointerDown={(e) => {
                   e.stopPropagation();
                 }}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (isDisabled) return;
                   setIsOpen(false);
                   item.onClick();
                 }}
                 className={`w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium transition-colors text-left ${
-                  isDestructive
+                  isDisabled
+                    ? "text-slate-400 dark:text-slate-600 cursor-not-allowed opacity-60"
+                    : isDestructive
                     ? "text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 hover:text-rose-700 dark:hover:text-rose-300"
                     : "text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:hover:text-white"
                 }`}
               >
                 {Icon !== undefined && Icon !== null && (
-                  <Icon className={`w-4 h-4 ${isDestructive ? "text-rose-500 dark:text-rose-400" : "text-slate-500 dark:text-slate-400"}`} />
+                  <Icon
+                    className={`w-4 h-4 ${
+                      isDisabled
+                        ? "text-slate-400 dark:text-slate-600"
+                        : isDestructive
+                        ? "text-rose-500 dark:text-rose-400"
+                        : "text-slate-500 dark:text-slate-400"
+                    }`}
+                  />
                 )}
                 <span>{item.label}</span>
               </button>

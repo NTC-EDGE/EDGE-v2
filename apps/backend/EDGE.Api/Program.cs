@@ -37,6 +37,8 @@ try
     // Add HTTP context accessor (required for extracting active user session details)
     builder.Services.AddHttpContextAccessor();
     builder.Services.AddScoped<ICurrentUserService, CurrentUserService>();
+    builder.Services.AddSingleton<IHumanVerificationService, HumanVerificationService>();
+    builder.Services.AddScoped<FluentValidation.IValidator<VerifyHumanChallengeRequest>, VerifyHumanChallengeRequestValidator>();
 
     // Add Clean Architecture layers
     builder.Services.AddApplication();
@@ -64,7 +66,7 @@ try
     builder.Services.AddApiOpenApi();
 
     // Configure CORS
-    builder.Services.AddApiCors(builder.Configuration);
+    builder.Services.AddApiCors(builder.Configuration, builder.Environment);
 
     // Configure Anti-DDoS, ForwardedHeaders, Kestrel payload limits, and Rate Limiting
     builder.AddApiRequestProtection();
@@ -77,22 +79,31 @@ try
     // Forward client IP and protocol headers from reverse proxies (Cloudflare, NGINX, ALB)
     app.UseForwardedHeaders();
 
+    // Emit hardened HTTP security response headers on every response
+    app.UseMiddleware<SecurityHeadersMiddleware>();
+
     // Apply CORS before exception handling so even error responses and preflight OPTIONS requests include CORS headers
     app.UseApiCors();
+
+    // Edge request guard: drops exploit probes, denylisted IPs, invalid direct-origin requests, and unauthorized-probe bursts
+    app.UseMiddleware<EdgeRequestGuardMiddleware>();
 
     // Use global exception handling middleware
     app.UseMiddleware<ExceptionHandlingMiddleware>();
 
-    // Prevent browser HTTP disk/memory caching on dynamic API responses
+    // Prevent browser HTTP disk/memory caching on dynamic API responses unless the endpoint explicitly sets Cache-Control (e.g., versioned report logos)
     app.Use(async (context, next) =>
     {
         if (context.Request.Path.StartsWithSegments("/api"))
         {
             context.Response.OnStarting(() =>
             {
-                context.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
-                context.Response.Headers["Pragma"] = "no-cache";
-                context.Response.Headers["Expires"] = "0";
+                if (!context.Response.Headers.ContainsKey("Cache-Control"))
+                {
+                    context.Response.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0";
+                    context.Response.Headers["Pragma"] = "no-cache";
+                    context.Response.Headers["Expires"] = "0";
+                }
                 return Task.CompletedTask;
             });
         }
@@ -106,19 +117,33 @@ try
     // Configure HTTP request pipeline
     if (app.Environment.IsDevelopment())
     {
-        app.MapOpenApi();
+        app.MapOpenApi().AllowAnonymous();
         app.UseApiScalar();
         app.UseHangfireDashboard("/hangfire");
     }
 
-    app.MapApiEndpoints();
+    app.MapApiEndpoints(includeDemoPrintingEndpoints: app.Environment.IsDevelopment());
 
-    app.MapGet("/", () => "NTC-EDGE Clean Architecture API (.NET 10)");
+    app.MapGet("/", () => "NTC-EDGE Clean Architecture API (.NET 10)").AllowAnonymous();
 
     // Map SignalR Hubs
     app.MapHub<NotificationHub>("/hubs/notifications");
     app.MapHub<ChatHub>("/hubs/chat");
     app.MapHub<MeetingHub>("/hubs/meet");
+
+    // Register recurring daily renewal reminder job (safe no-op if Hangfire storage is unavailable)
+    try
+    {
+        var recurringJobManager = app.Services.GetService<Hangfire.IRecurringJobManager>();
+        recurringJobManager?.AddOrUpdate<EDGE.Infrastructure.Jobs.ProcessExpiringApplicationsJob>(
+            "process-expiring-applications-daily",
+            job => job.ExecuteAsync(CancellationToken.None),
+            Hangfire.Cron.Daily);
+    }
+    catch (Exception jobEx)
+    {
+        Log.Warning(jobEx, "Skipped scheduling ProcessExpiringApplicationsJob recurring job.");
+    }
 
     app.Run();
 }

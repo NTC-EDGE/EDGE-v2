@@ -1,5 +1,6 @@
 import { userService, tenantMemberService, Role, FieldOffice, ReassignFieldOfficeResultDto } from '@edge/api';
 import { Employee } from '../types/employeeTypes';
+import { EmployeeOnboardingResult } from '../components/EmployeeOnboardingResultModal';
 
 interface UseEmployeeActionsParams {
   currentTenantId?: string;
@@ -7,6 +8,7 @@ interface UseEmployeeActionsParams {
   liveFieldOffices: FieldOffice[];
   refetch: () => Promise<unknown>;
   showToast: (msg: string, variant?: 'success' | 'error' | 'info') => void;
+  setOnboardingResult?: (result: EmployeeOnboardingResult | null) => void;
   subView: 'list' | 'details';
   viewingEmployee: Employee | null;
   setViewingEmployee: (emp: Employee | null) => void;
@@ -27,6 +29,7 @@ export function useEmployeeActions({
   liveFieldOffices,
   refetch,
   showToast,
+  setOnboardingResult,
   subView,
   viewingEmployee,
   setViewingEmployee,
@@ -195,10 +198,37 @@ export function useEmployeeActions({
 
       await refetch();
       const employeeName = `${res?.firstName ?? data.firstName ?? ''} ${res?.lastName ?? data.lastName ?? ''}`.trim();
-      const successMessage = isEmailInvitation
-        ? `Account created for ${employeeName}. An invitation email was sent to ${data.email ?? 'the employee'}.`
-        : `Account manually created for ${employeeName}.`;
-      showToast(successMessage, 'success');
+      const emailSent = res?.welcomeEmailSent === true || res?.invitationSent === true;
+      const tempPwd =
+        typeof res?.temporaryPassword === 'string' && res.temporaryPassword.length > 0
+          ? res.temporaryPassword
+          : null;
+      const emailDeliveryMsg =
+        typeof res?.emailDeliveryMessage === 'string' && res.emailDeliveryMessage.trim().length > 0
+          ? res.emailDeliveryMessage
+          : emailSent
+            ? `Onboarding email sent to ${res.email}.`
+            : 'Onboarding email could not be delivered. Check System Configuration > Email.';
+
+      setOnboardingResult?.({
+        fullName: employeeName || res.email,
+        email: res.email,
+        emailSent,
+        emailMessage: emailDeliveryMsg,
+        temporaryPassword: tempPwd,
+        portalUrl: res.resolvedRedirectUrl ?? redirectUrl ?? null,
+      });
+
+      if (emailSent) {
+        showToast(`Account created for ${employeeName}. Onboarding email sent.`, 'success');
+      } else if (isEmailInvitation) {
+        showToast(
+          `Account created for ${employeeName}, but email delivery failed. Copy the credentials shown.`,
+          'error'
+        );
+      } else {
+        showToast(`Account created for ${employeeName}.`, 'success');
+      }
       setIsFormModalOpen(false);
       setEditingEmployee(null);
     }
@@ -230,8 +260,16 @@ export function useEmployeeActions({
     }
   };
 
+  const handleAssignExistingSuccess = async () => {
+    await refetch();
+    showToast('Existing user assigned to this regional office.', 'success');
+    setIsFormModalOpen(false);
+    setEditingEmployee(null);
+  };
+
   return {
     handleSaveEmployee,
+    handleAssignExistingSuccess,
     handleConfirmDelete,
     handleChangeEmailSuccess,
     handleReassignFieldOfficeSuccess,

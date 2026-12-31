@@ -1,6 +1,7 @@
 import * as React from "react"
 import { Slot } from "@radix-ui/react-slot"
 import { cva, type VariantProps } from "class-variance-authority"
+import { Loader2 } from "lucide-react"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
@@ -37,17 +38,86 @@ export interface ButtonProps
   extends React.ButtonHTMLAttributes<HTMLButtonElement>,
     VariantProps<typeof buttonVariants> {
   asChild?: boolean
+  loading?: boolean
+  loadingText?: string
+}
+
+function isPromiseLike(value: unknown): value is Promise<unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "then" in value &&
+    typeof value.then === "function"
+  )
 }
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
-    const Comp = asChild ? Slot : "button"
+  ({ className, variant, size, asChild = false, loading = false, loadingText, disabled, onClick, children, ...props }, ref) => {
+    const [internalLoading, setInternalLoading] = React.useState(false)
+    const inFlightRef = React.useRef(false)
+    const isMountedRef = React.useRef(true)
+
+    React.useEffect(() => {
+      isMountedRef.current = true
+      return () => {
+        isMountedRef.current = false
+      }
+    }, [])
+
+    const effectiveLoading = loading || internalLoading
+    const isDisabled = Boolean(disabled) || effectiveLoading
+
+    const handleClick: React.MouseEventHandler<HTMLButtonElement> = (event) => {
+      if (isDisabled || inFlightRef.current) {
+        event.preventDefault()
+        return
+      }
+      if (onClick === undefined) {
+        return
+      }
+      const result: unknown = onClick(event)
+      if (isPromiseLike(result)) {
+        inFlightRef.current = true
+        setInternalLoading(true)
+        result.finally(() => {
+          inFlightRef.current = false
+          if (isMountedRef.current) {
+            setInternalLoading(false)
+          }
+        })
+      }
+    }
+
+    if (asChild) {
+      return (
+        <Slot
+          className={cn(buttonVariants({ variant, size, className }))}
+          ref={ref}
+          {...props}
+        >
+          {children}
+        </Slot>
+      )
+    }
+
     return (
-      <Comp
+      <button
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
+        disabled={isDisabled}
+        aria-busy={effectiveLoading}
+        onClick={handleClick}
         {...props}
-      />
+      >
+        {effectiveLoading ? (
+          <>
+            <Loader2 className={cn("h-4 w-4 animate-spin", size !== "icon" && "mr-2")} />
+            {size === "icon" ? null : (loadingText ?? children)}
+          </>
+        ) : (
+          children
+        )}
+      </button>
     )
   }
 )

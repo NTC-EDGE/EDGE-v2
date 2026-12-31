@@ -68,7 +68,10 @@ interface SingleApplicantSectionProps {
   setPreviewLoadingId: (id: string | null) => void;
   canEditRequirements?: boolean;
   uploadingDocId?: string | null;
-  onUploadRequirement?: (doc: ApplicationDocument, matchedReq?: RawRequirement) => void;
+  deletingAttachmentId?: string | null;
+  onUploadRequirement?: (doc: ApplicationDocument, matchedReq?: RawRequirement, replaceSubmittedRequirementId?: string) => void;
+  onAddRequirementFiles?: (doc: ApplicationDocument, matchedReq?: RawRequirement) => void;
+  onDeleteRequirementAttachment?: (doc: ApplicationDocument, submittedRequirementId: string) => void;
 }
 
 export function SingleApplicantSection({
@@ -91,7 +94,10 @@ export function SingleApplicantSection({
   setPreviewLoadingId,
   canEditRequirements,
   uploadingDocId,
+  deletingAttachmentId,
   onUploadRequirement,
+  onAddRequirementFiles,
+  onDeleteRequirementAttachment,
 }: SingleApplicantSectionProps) {
   const effectiveAppType = resolvePreviewApplicationType({
     applicationType: applicationType || (singleApplicant?.applicantType === 'Company' ? undefined : singleApplicant?.examineeType),
@@ -194,7 +200,10 @@ export function SingleApplicantSection({
         setPreviewLoadingId={setPreviewLoadingId}
         canEditRequirements={canEditRequirements}
         uploadingDocId={uploadingDocId}
+        deletingAttachmentId={deletingAttachmentId}
         onUploadRequirement={onUploadRequirement}
+        onAddRequirementFiles={onAddRequirementFiles}
+        onDeleteRequirementAttachment={onDeleteRequirementAttachment}
       />
     </View>
   );

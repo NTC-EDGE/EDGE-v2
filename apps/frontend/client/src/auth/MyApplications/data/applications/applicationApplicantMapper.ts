@@ -81,9 +81,9 @@ export function mapApiApplicantToBulkApplicant(
     findApFv((lbl, id) => id === 'fd000000-0000-0000-0000-000000000042' || lbl.includes('civil') || lbl.includes('marital'));
   const barangay = apDetails.barangayName || apDetails.barangay || findApFv((lbl) => lbl.includes('barangay')) || '';
   const cityMunicipality =
-    apDetails.cityMunicipality || findApFv((lbl) => lbl.includes('city') || lbl.includes('municipality')) || 'N/A';
-  const province = apDetails.province || findApFv((lbl) => lbl.includes('province')) || 'N/A';
-  const region = apDetails.region || findApFv((lbl) => lbl.includes('region')) || 'N/A';
+    apDetails.cityMunicipalityName || apDetails.cityMunicipality || findApFv((lbl) => lbl.includes('city') || lbl.includes('municipality')) || 'N/A';
+  const province = apDetails.provinceName || apDetails.province || findApFv((lbl) => lbl.includes('province')) || 'N/A';
+  const region = apDetails.regionName || apDetails.region || findApFv((lbl) => lbl.includes('region')) || 'N/A';
   const zipCode = apDetails.zipCode || findApFv((lbl) => lbl.includes('zip')) || '';
   const schoolAttended =
     apDetails.schoolAttended || apDetails.schoolName || ap.schoolAttended || ap.schoolName || findApFv((lbl) => lbl.includes('school') || lbl.includes('university'));
@@ -116,7 +116,12 @@ export function mapApiApplicantToBulkApplicant(
   const resolvedApExamineeType: ExamineeType = formatVariantAppType(rawVariantOrAppType);
   const sexValue: 'Male' | 'Female' = apDetails.sex === 'Female' ? 'Female' : 'Male';
   const resolvedElement =
-    ap.element || ap.elements || ap.details?.element || ap.details?.elements || dto.element || dto.elements || resolvePreviewElements({ formFieldValues: apFormFields }) || undefined;
+    resolvePreviewElements({
+      elements: ap.elements || ap.details?.elements || dto.elements,
+      element: ap.element || ap.details?.element || dto.element,
+      formFieldValues: apFormFields,
+      variantName: ap.serviceVariantName || dto.serviceVariantName,
+    }) || undefined;
 
   return {
     id: ap.id || `app-cand-${idx}`,

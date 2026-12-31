@@ -258,7 +258,7 @@ export function useRoleManagement() {
     }
     const trimmedName = newName.trim();
     if (!trimmedName) return { ok: false, error: 'Role name cannot be empty.' };
-    const key = trimmedName.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
+    const key = trimmedName.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
     const [res, err] = await roleService.updateRole(roleId, {
       id: roleId,
       name: trimmedName,
@@ -277,7 +277,7 @@ export function useRoleManagement() {
     description?: string,
     initialPermissionIds?: string[],
   ): Promise<{ ok: boolean; error: string | null }> => {
-    const key = name.toLowerCase().replace(/\s+/g, '_').replace(/[^a-z0-9_]/g, '');
+    const key = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
     const [res, err] = await roleService.createRole({
       name,
       key,

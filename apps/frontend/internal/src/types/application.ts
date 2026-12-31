@@ -1,15 +1,24 @@
+import type {
+  IssuanceApprovalStage,
+  IssuedDocumentDetailDto,
+  OfficerHandoffRemarkDto,
+  PriorLicenseSummaryDto,
+} from '@edge/api';
+
 export type ApplicationStatus =
   | 'Draft'
   | 'Submitted'
   | 'Evaluating'
   | 'Returned'
+  | 'ReturnedForEvaluation'
+  | 'ReturnedForOp'
   | 'Approved'
   | 'Completed'
   | 'ForAccountant'
   | 'PendingPayment'
   | 'ForIssuance';
 
-export type QueueTab = 'activity' | 'pending' | 'issuance' | 'history';
+export type QueueTab = 'activity' | 'pending' | 'issuance' | 'history' | 'archived';
 export type ApplicantType = 'Individual' | 'Company';
 export type ApplicationCategory =
   | 'Exams'
@@ -85,6 +94,8 @@ export interface AuditTrailEntry {
   remarks?: string;
   fromStatus?: string;
   status?: string;
+  isInternalOnly?: boolean;
+  targetStage?: string;
   timestamp: string;
 }
 
@@ -292,6 +303,7 @@ export interface ApplicationData {
   endorsedTo?: string;
   endorsedBy?: string;
   applicationType: 'SINGLE' | 'BULK';
+  applicantCount?: number;
   applicantsList?: ApplicantItem[];
   services?: ApplicationServiceItem[];
   isBeingViewed: boolean;
@@ -303,6 +315,7 @@ export interface ApplicationData {
   serviceId?: string;
   serviceName?: string;
   serviceCategory?: string;
+  serviceVariantId?: string;
   serviceVariantName?: string;
   serviceVariantType?: string;
   secondaryServiceVariantId?: string | null;
@@ -367,8 +380,26 @@ export interface ApplicationData {
     email: string;
   };
   formFieldValues?: Array<{ fieldId: string; fieldLabel: string; value: string }>;
+  issuanceApprovalStage?: IssuanceApprovalStage;
+  issuanceEndorsedToUserId?: string;
+  issuanceEndorsedToName?: string;
+  issuanceEndorsedToRole?: string;
+  issuancePreparedByName?: string;
+  issuanceChiefApprovedByName?: string;
+  issuanceChiefApprovedAt?: string;
+  issuanceRdApprovedByName?: string;
+  issuanceRdApprovedAt?: string;
+  issuanceReturnRemarks?: string;
+  issuedDocumentDetails?: IssuedDocumentDetailDto[];
+  renewedFromApplicationId?: string;
+  priorLicenseSummary?: PriorLicenseSummaryDto;
   note: string;
   remarks?: string;
   soaRemarks?: string;
   soaNoteText?: string;
+  serviceNoteId?: string | null;
+  serviceNotes?: string | null;
+  defaultServiceNotes?: string | null;
+  isServiceNotesLocked?: boolean;
+  latestOfficerHandoff?: OfficerHandoffRemarkDto | null;
 }

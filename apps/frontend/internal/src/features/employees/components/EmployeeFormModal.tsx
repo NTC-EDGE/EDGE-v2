@@ -14,6 +14,7 @@ interface EmployeeFormModalProps {
   visible: boolean;
   onClose: () => void;
   onSave: (employeeData: Partial<Employee>) => Promise<void> | void;
+  onAssignSuccess?: () => Promise<void> | void;
   initialEmployee?: Employee | null;
   tenantId?: string;
 }
@@ -22,6 +23,7 @@ export function EmployeeFormModal({
   visible,
   onClose,
   onSave,
+  onAssignSuccess,
   initialEmployee = null,
   tenantId,
 }: EmployeeFormModalProps) {
@@ -88,7 +90,9 @@ export function EmployeeFormModal({
       : '';
 
   const handleAssignSuccess = async () => {
-    await onSave({});
+    if (onAssignSuccess !== undefined) {
+      await onAssignSuccess();
+    }
     onClose();
   };
 

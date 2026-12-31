@@ -1,8 +1,10 @@
 import { ApplicationData } from '../../../types/application';
+import { renderSoaRichTextHtml } from '@edge/ui';
 import {
   buildDocumentVerificationUrl,
   buildReportLogoConfig,
   extractOrNumbers,
+  formatDisplayScalar,
   formatOrDisplay,
   ReportLogoConfig,
 } from '@edge/api';
@@ -10,8 +12,8 @@ import { generateScannableQrSvg } from './qrSvgGenerator';
 
 function safeString(val: unknown, fallback = 'N/A'): string {
   if (val === null || val === undefined) return fallback;
-  const str = String(val).trim();
-  return str.length > 0 ? str : fallback;
+  const formatted = formatDisplayScalar(val).trim();
+  return formatted.length > 0 ? formatted : fallback;
 }
 
 export function formatAddress(app: ApplicationData): string {
@@ -110,7 +112,7 @@ export const OFFICIAL_SOA_FORM_ROWS: OfficialSoaFormRow[] = [
 
   // 3. FOR AMATUER AND ROC
   { code: '4-02-01-060', description: 'Radio Station License', category: 'FOR AMATUER AND ROC', matchKeys: ['amateur station', 'amateur license', 'amatuer'] },
-  { code: '4-02-01-060', description: "Radio Operator's Cert.", category: 'FOR AMATUER AND ROC', matchKeys: ['radio operator', 'roc', 'operator cert', 'amateur cert'] },
+  { code: '4-02-01-060', description: "Radio Operator's Cert.", category: 'FOR AMATUER AND ROC', matchKeys: ["radio operator's cert", "radio operator's certificate", 'radio operator certificate', 'radio operator', 'operator cert', 'amateur cert', 'roc'] },
   { code: '4-02-01-130', description: 'Application Fee/Filing Fee', category: 'FOR AMATUER AND ROC', matchKeys: ['application fee', 'amateur application'] },
   { code: '4-02-02-040', description: 'Seminar Fee', category: 'FOR AMATUER AND ROC', matchKeys: ['seminar fee', 'seminar'] },
   {
@@ -342,13 +344,21 @@ export function getPopulatedSoaRows(app: ApplicationData): { rows: (OfficialSoaF
       const itemCode = safeString(item.code, '').toLowerCase();
       const amount = typeof item.amount === 'number' && !isNaN(item.amount) ? item.amount : 0;
 
-      // 1. Try exact code matching
-      let matched = rowMap.find((r) => r.code.length > 0 && r.code.toLowerCase() === itemCode);
+      // 1. Match specific particular descriptions FIRST so shared UACS codes like 4-02-01-060
+      //    route "Radio Operator's Certificate" to FOR AMATUER AND ROC instead of Radio Station License
+      let matched = rowMap.find((r) =>
+        r.matchKeys.some((k) => itemParticular.includes(k))
+      );
 
-      // 2. Try matchKeys
-      if (!matched) {
+      // 2. Fallback to UACS / item code matching when description has no explicit keyword match
+      if (!matched && itemCode.length > 0) {
+        matched = rowMap.find((r) => r.code.length > 0 && r.code.toLowerCase() === itemCode);
+      }
+
+      // 3. Fallback to keyword match on item code
+      if (!matched && itemCode.length > 0) {
         matched = rowMap.find((r) =>
-          r.matchKeys.some((k) => itemParticular.includes(k) || (itemCode.length > 0 && itemCode.includes(k)))
+          r.matchKeys.some((k) => itemCode.includes(k))
         );
       }
 
@@ -539,10 +549,11 @@ export function generateSoaPrintableHtml(
       .join('');
 
     const sheetTotalLabel = sheet.totalPages > 1 ? `SHEET ${sheet.pageNumber} SUB-TOTAL` : 'TOTAL';
+    const grandTotalSuffix = !isForAssessmentOnly && soaNumber.length > 0 ? ` — SOA NO. ${soaNumber}` : '';
     const grandTotalRow = sheet.totalPages > 1 && sheet.pageNumber === sheet.totalPages
       ? `
         <tr style="height: 22px; background: #ffffff;">
-          <td colspan="14" class="total-label-cell" style="font-size: 9.5px;">${isOverlay ? '' : `GRAND TOTAL (ALL ${sheet.totalPages} SHEETS — SOA NO. ${soaNumber})`}</td>
+          <td colspan="14" class="total-label-cell" style="font-size: 9.5px;">${isOverlay ? '' : `GRAND TOTAL (ALL ${sheet.totalPages} SHEETS${grandTotalSuffix})`}</td>
           <td class="total-amount-cell" style="font-size: 9.5px;">₱ ${fmtNum(sheet.overallGrandTotal)}</td>
         </tr>
       `
@@ -573,21 +584,37 @@ export function generateSoaPrintableHtml(
     `;
   };
 
+  const isForAssessmentOnly = app.intent === 'AssessmentOnly' || app.isAssessmentOnly === true;
+  const isOfficialApplication = !isForAssessmentOnly;
+  const isEndorsedForPayment = isOfficialApplication;
+
   const tenantName = isOptionsObj ? optionsOrTenantName.tenantName : (typeof optionsOrTenantName === 'string' ? optionsOrTenantName : undefined);
   const officeName = safeString(app.office || app.assignedTo || tenantName, 'National Telecommunications Commission');
   const payorName = safeString(app.soaIssuedToName || app.applicant, 'Applicant');
   const payorAddress = safeString(app.soaIssuedToAddress || formatAddress(app), 'N/A');
   const refNum = safeString(app.referenceNumber, app.id ? app.id.slice(0, 8).toUpperCase() : 'NTC-SOA');
   const particularNumber = resolveParticularNumber(app);
-  const soaNumber = safeString(app.soaNumber || app.soasList?.[0]?.soaNumber, `SOA-${refNum}`);
+  const soaNumber = isForAssessmentOnly
+    ? ''
+    : safeString(app.soaNumber || app.soasList?.[0]?.soaNumber, `SOA-${refNum}`);
   const totalInWords = numberToWords(totalAmount);
 
-  // Compute due date (30 days from created date)
-  const dueDateObj = new Date(dateObj.getTime() + 30 * 24 * 60 * 60 * 1000);
+  // Use the persisted SOA payment due date when available (Row 69), falling back to +30 days
+  const rawSavedDueDate = safeString(app.dueDate || app.soaDueDate || app.soasList?.[0]?.dueDate, '').trim();
+  const parsedSavedDueDate = (() => {
+    if (rawSavedDueDate.length === 0) return null;
+    const ymdMatch = rawSavedDueDate.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (ymdMatch !== null) {
+      return new Date(Number(ymdMatch[1]), Number(ymdMatch[2]) - 1, Number(ymdMatch[3]));
+    }
+    const parsed = new Date(rawSavedDueDate);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  })();
+  const dueDateObj = parsedSavedDueDate ?? new Date(dateObj.getTime() + 30 * 24 * 60 * 60 * 1000);
   const dueDateStr = dueDateObj.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
   const formattedDate = dateObj.toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
 
-  // Classify transaction type checkboxes (supports multi-checkbox combination filings: REN + MOD + DUP)
+  // Classify transaction type checkboxes based on the selected transaction variant (not service category name)
   const variantText = [
     app.combinationLabel || '',
     app.serviceVariantName || '',
@@ -595,7 +622,6 @@ export function generateSoaPrintableHtml(
     app.applicantsList?.find((a) => typeof a.serviceVariantName === 'string' && a.serviceVariantName.length > 0)?.serviceVariantName || '',
     app.services?.find((s) => typeof s.combinationLabel === 'string' && s.combinationLabel.length > 0)?.combinationLabel || '',
     app.services?.find((s) => typeof s.serviceVariantName === 'string' && s.serviceVariantName.length > 0)?.serviceVariantName || '',
-    app.category || '',
   ]
     .filter((s) => s.length > 0)
     .join(' ')
@@ -609,19 +635,18 @@ export function generateSoaPrintableHtml(
     Boolean(app.includeDuplicate) ||
     Boolean(app.applicantsList?.some((a) => a.includeDuplicate));
 
+  const isExplicitNewVariant =
+    /\bnew\b/i.test(variantText) ||
+    (typeof app.serviceVariantType === 'string' && app.serviceVariantType.trim().toLowerCase() === 'new');
   const isRen = /\b(renew|renewal)\b/i.test(variantText);
   const isMod = hasCombinedModFlag || /\b(mod|modification|upgrade|amend|amendment)\b/i.test(variantText);
   const isDup = hasCombinedDupFlag || /\b(dup|duplicate|replacement|lost)\b/i.test(variantText);
   const isCv = /\bcv\b/i.test(variantText) || variantText.includes('change of vehicle');
-  const isRoc = /\broc\b/i.test(variantText) || variantText.includes('radio operator certificate');
   const isCo = /\bco\b/i.test(variantText) || variantText.includes('change of ownership');
   const isMa = /\bma\b/i.test(variantText) || variantText.includes('mobile amateur');
   const isMs = /\bms\b/i.test(variantText) || variantText.includes('mobile station');
-  const isNew = !isRen && !isMod && !isDup && !isCv && !isRoc && !isCo && !isMa && !isMs;
-
-  const isForAssessmentOnly = app.intent === 'AssessmentOnly' || app.isAssessmentOnly === true;
-  const isOfficialApplication = !isForAssessmentOnly;
-  const isEndorsedForPayment = isOfficialApplication;
+  const isRoc = !isExplicitNewVariant && !isRen && !isMod && !isDup && !isCv && !isCo && !isMa && !isMs && (/\broc\b/i.test(variantText) || variantText.includes('radio operator certificate'));
+  const isNew = !isRen && !isMod && !isDup && !isCv && !isCo && !isMa && !isMs && (isExplicitNewVariant || !isRoc);
 
   const orList = extractOrNumbers(app.payment?.orNumbers, app.orNumbers, app.payment?.orNumber, app.officialReceiptNumber);
   const orDisplay = formatOrDisplay(orList);
@@ -649,7 +674,7 @@ export function generateSoaPrintableHtml(
 <html>
 <head>
   <meta charset="utf-8">
-  <title>Statement of Account - ${soaNumber}</title>
+  <title>${isForAssessmentOnly ? `Fee Assessment - ${refNum}` : `Statement of Account - ${soaNumber}`}</title>
   <style>
     @page {
       size: A4 portrait;
@@ -1017,7 +1042,7 @@ export function generateSoaPrintableHtml(
   ${sheets.map((sheet, sheetIdx) => `
   <div class="page-container${sheetIdx < sheets.length - 1 ? ' page-break-sheet' : ''}">
     ${sheetIdx === 0 ? `<div class="mode-indicator no-print">
-      ${isOverlay ? '⚡ Pre-Printed Accountable Form Overlay Mode (Background artwork & borders suppressed for physical stationery)' : '📄 Official Plain Paper Electronic Form (National Telecommunications Commission)'}${sheets.length > 1 ? ` • ${sheets.length} Sheets (Same SOA No.: ${soaNumber})` : ''}
+      ${isOverlay ? '⚡ Pre-Printed Accountable Form Overlay Mode (Background artwork & borders suppressed for physical stationery)' : '📄 Official Plain Paper Electronic Form (National Telecommunications Commission)'}${sheets.length > 1 ? ` • ${sheets.length} Sheets${!isForAssessmentOnly && soaNumber.length > 0 ? ` (Same SOA No.: ${soaNumber})` : ''}` : ''}
     </div>` : ''}
 
     <!-- Official Header with Color Logos -->
@@ -1143,11 +1168,11 @@ export function generateSoaPrintableHtml(
 
     <!-- Official SOA Remarks Box -->
     ${(() => {
-      const remarksText = (app.soaRemarks || app.soaNoteText || app.remarks || '').trim();
+      const remarksText = (app.soaRemarks || app.soaNoteText || '').trim();
       if (!remarksText) return '';
       return `
     <div style="border: ${isOverlay ? '1px solid transparent' : '1px solid #000000'}; border-top: none; padding: 3px 8px; font-size: 8.5px; font-family: Arial, sans-serif; background: ${isOverlay ? 'transparent' : '#ffffff'};">
-      <span style="font-weight: bold;">REMARKS: </span><span style="white-space: pre-line;">${safeString(remarksText, '')}</span>
+      <span style="font-weight: bold;">REMARKS: </span><span>${renderSoaRichTextHtml(remarksText)}</span>
     </div>
     `;
     })()}
@@ -1204,12 +1229,14 @@ export function generateSoaPrintableHtml(
     <div class="footnote" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px;">
       <span>NTC-EDGE Official Digital System • Generated on ${formattedDate} • RA 11032 Ease of Doing Business Act Certified</span>
       ${!isOverlay ? (() => {
-        const soaQrCode = `NTC-SOA-${safeString(app.soaNumber || app.soasList?.[0]?.soaNumber || app.referenceNumber, 'OFFICIAL')}`;
+        const soaQrCode = isForAssessmentOnly
+          ? `NTC-ASSESS-${refNum}`
+          : `NTC-SOA-${safeString(app.soaNumber || app.soasList?.[0]?.soaNumber || app.referenceNumber, 'OFFICIAL')}`;
         const portalBase = isOptionsObj ? optionsOrTenantName.verificationPortalBaseUrl : undefined;
         const soaQrPayload = buildDocumentVerificationUrl(soaQrCode, portalBase);
         return `<span style="display: inline-flex; align-items: center; gap: 5px; border: 0.5px solid #cbd5e1; padding: 2px 5px; border-radius: 3px; background: #ffffff;">
           <span style="width: 34px; height: 34px; display: inline-block;">${generateScannableQrSvg(soaQrPayload)}</span>
-          <span style="font-size: 6.5px; text-align: left; line-height: 1.2; color: #334155;"><strong>VERIFY SOA</strong><br/><span style="font-family: monospace;">${soaQrCode}</span></span>
+          <span style="font-size: 6.5px; text-align: left; line-height: 1.2; color: #334155;"><strong>${isForAssessmentOnly ? 'VERIFY ASSESSMENT' : 'VERIFY SOA'}</strong><br/><span style="font-family: monospace;">${soaQrCode}</span></span>
         </span>`;
       })() : ''}
     </div>
@@ -1697,7 +1724,10 @@ export function resolveParticularNumber(app: ApplicationData): string {
       );
     });
     if (match && match.value && match.value.trim().length > 0) {
-      return match.value.trim();
+      const cleanVal = formatDisplayScalar(match.value);
+      if (cleanVal.length > 0) {
+        return cleanVal;
+      }
     }
   }
 

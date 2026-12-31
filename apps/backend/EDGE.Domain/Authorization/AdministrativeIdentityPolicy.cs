@@ -36,13 +36,21 @@ public static class AdministrativeIdentityPolicy
         "superadmin",
         "super_admin",
         "super-admin",
+        "systemadmin",
+        "system_admin",
+        "system-admin",
         "org:superadmin",
         "org:super_admin",
         "org:super-admin",
+        "org:systemadmin",
+        "org:system_admin",
+        "org:system-admin",
         "org:superadministrator",
         "org:super administrator",
         "super administrator",
-        "superadministrator"
+        "superadministrator",
+        "system administrator",
+        "systemadministrator"
     };
 
     private static readonly HashSet<string> SeedAdministrativeEmails = new(StringComparer.OrdinalIgnoreCase)
@@ -161,5 +169,98 @@ public static class AdministrativeIdentityPolicy
             }
         }
         return false;
+    }
+
+    /// <summary>
+    /// Checks whether a role key or display name indicates a Chief of EOD / Division Chief / Supervisor role.
+    /// </summary>
+    public static bool IsChiefEodRole(string? roleKeyOrName)
+    {
+        if (string.IsNullOrWhiteSpace(roleKeyOrName)) return false;
+        var trimmed = roleKeyOrName.Trim().ToLowerInvariant();
+        var normalized = trimmed.Replace("-", "").Replace("_", "").Replace(" ", "");
+        if (normalized.Contains("chiefeod") || normalized.Contains("chiefofeod"))
+        {
+            return true;
+        }
+        var tokens = trimmed.Split(new[] { '.', '-', '_', ' ', '(', ')', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var token in tokens)
+        {
+            if (token is "chief" or "chiefeod" or "supervisor")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Checks whether a role key or display name indicates a Regional Director role.
+    /// </summary>
+    public static bool IsRegionalDirectorRole(string? roleKeyOrName)
+    {
+        if (string.IsNullOrWhiteSpace(roleKeyOrName)) return false;
+        var trimmed = roleKeyOrName.Trim().ToLowerInvariant();
+        var normalized = trimmed.Replace("-", "").Replace("_", "").Replace(" ", "");
+        if (normalized.Contains("regionaldirector"))
+        {
+            return true;
+        }
+        var tokens = trimmed.Split(new[] { '.', '-', '_', ' ', '(', ')', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var token in tokens)
+        {
+            if (token is "director" or "regionaldirector" or "rd")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Checks whether a role key or display name indicates a Legal / Hearing Officer role.
+    /// </summary>
+    public static bool IsLegalRole(string? roleKeyOrName)
+    {
+        if (string.IsNullOrWhiteSpace(roleKeyOrName)) return false;
+        var trimmed = roleKeyOrName.Trim().ToLowerInvariant();
+        if (trimmed.Contains("hearing officer", StringComparison.Ordinal)) return true;
+        var tokens = trimmed.Split(new[] { '.', '-', '_', ' ', '(', ')', ',' }, StringSplitOptions.RemoveEmptyEntries);
+        foreach (var token in tokens)
+        {
+            if (token is "legal" or "legalofficer" or "attorney" or "lawyer")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// Checks whether a role key or display name indicates Head of Licensing / Licensing Chief.
+    /// </summary>
+    public static bool IsHeadOfLicensingRole(string? roleKeyOrName)
+    {
+        if (string.IsNullOrWhiteSpace(roleKeyOrName)) return false;
+        var trimmed = roleKeyOrName.Trim().ToLowerInvariant();
+        var normalized = trimmed.Replace("-", "").Replace("_", "").Replace(" ", "");
+        return normalized.Contains("headoflicensing") ||
+               normalized.Contains("licensinghead") ||
+               normalized.Contains("licensingchief") ||
+               normalized.Contains("chiefoflicensing") ||
+               (trimmed.Contains("head", StringComparison.Ordinal) && trimmed.Contains("licensing", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Regional-level leadership/specialist roles (RD, CEOD, Head of Licensing, Legal, Admins)
+    /// operate across all field offices within their assigned region (Row 99).
+    /// </summary>
+    public static bool HasRegionWideFieldOfficeAccess(string? roleKeyOrName)
+    {
+        return IsAdministrativeRole(roleKeyOrName) ||
+               IsRegionalDirectorRole(roleKeyOrName) ||
+               IsChiefEodRole(roleKeyOrName) ||
+               IsHeadOfLicensingRole(roleKeyOrName) ||
+               IsLegalRole(roleKeyOrName);
     }
 }

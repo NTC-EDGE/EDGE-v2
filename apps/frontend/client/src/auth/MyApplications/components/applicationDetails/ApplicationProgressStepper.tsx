@@ -44,6 +44,8 @@ export function ApplicationProgressStepper({
     !isAssessmentOnly &&
     (statusLower === 'foraccountant' ||
       statusLower === 'for_accountant' ||
+      statusLower === 'returnedforop' ||
+      statusLower === 'returned_for_op' ||
       remarksLower.includes('accountant'));
 
   const isPaymentSubmitted =

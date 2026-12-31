@@ -7,7 +7,8 @@ import {
   Globe,
   FileText,
   Laptop,
-  Ticket
+  Ticket,
+  Trash2
 } from "lucide-react";
 import { GlobalSupportUser, UserDiagnosticDetails } from "@edge/api";
 import { Button } from "@/components/ui/button";
@@ -28,7 +29,8 @@ interface TroubleshootingWorkbenchModalProps {
   actionFeedback: { type: "success" | "error"; msg: string } | null;
   actionLoading: boolean;
   onUnlockAccount: (userId: string) => void;
-  onResetPassword: (userId: string) => void;
+  onOpenChangePassword: (user: GlobalSupportUser) => void;
+  canChangePassword?: boolean;
   onRevokeSessions: (userId: string) => void;
   onToggleMfa: (userId: string, currentMfa: boolean) => void;
   onTerminateSession: (sessionId: string) => void;
@@ -37,7 +39,9 @@ interface TroubleshootingWorkbenchModalProps {
   actionTag: string;
   onActionTagChange: (tag: string) => void;
   onAddNoteSubmit: (e: React.FormEvent) => void;
-  onUserUpdated?: (updated: { firstName: string; lastName: string; isSuperAdmin: boolean }) => void;
+  onUserUpdated?: (updated: { firstName: string; lastName: string; isSuperAdmin: boolean; email?: string }) => void;
+  canDeleteUser?: boolean;
+  onRequestDeleteAccount?: (user: GlobalSupportUser) => void;
 }
 
 export function TroubleshootingWorkbenchModal({
@@ -49,7 +53,8 @@ export function TroubleshootingWorkbenchModal({
   actionFeedback,
   actionLoading,
   onUnlockAccount,
-  onResetPassword,
+  onOpenChangePassword,
+  canChangePassword = true,
   onRevokeSessions,
   onToggleMfa,
   onTerminateSession,
@@ -59,6 +64,8 @@ export function TroubleshootingWorkbenchModal({
   onActionTagChange,
   onAddNoteSubmit,
   onUserUpdated,
+  canDeleteUser = false,
+  onRequestDeleteAccount,
 }: TroubleshootingWorkbenchModalProps) {
   return (
     <Dialog open={selectedUser !== null} onOpenChange={(open) => { if (!open) onClose(); }}>
@@ -80,7 +87,7 @@ export function TroubleshootingWorkbenchModal({
                     <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 flex items-center gap-x-3 gap-y-1 flex-wrap break-all">
                       <span>Email: <strong className="text-slate-900 dark:text-slate-200">{selectedUser.email}</strong></span>
                       <span>Region: <strong className="text-cyan-600 dark:text-cyan-300">{selectedUser.regionName}</strong></span>
-                      <span>Auth Provider: <strong className="text-indigo-600 dark:text-indigo-300">{selectedUser.authProvider}</strong></span>
+                      <span>Auth Method: <strong className="text-indigo-600 dark:text-indigo-300">{selectedUser.authProvider === "Clerk" ? "Managed Identity" : selectedUser.authProvider}</strong></span>
                     </p>
                   </div>
                 </div>
@@ -93,6 +100,22 @@ export function TroubleshootingWorkbenchModal({
                       className="bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-xs px-3.5 py-2 rounded-xl flex items-center gap-1.5 shadow-lg shadow-emerald-600/20"
                     >
                       <Unlock className="w-4 h-4" /> Unlock Account
+                    </Button>
+                  )}
+                  {canDeleteUser && onRequestDeleteAccount !== undefined && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => onRequestDeleteAccount(selectedUser)}
+                      disabled={actionLoading || selectedUser.hasTransactions === true}
+                      title={
+                        selectedUser.hasTransactions === true
+                          ? "Cannot delete — account has existing transactions"
+                          : undefined
+                      }
+                      className="border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 font-semibold text-xs px-3 py-2 rounded-xl flex items-center gap-1.5 disabled:opacity-50"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" /> Delete Account
                     </Button>
                   )}
                 </div>
@@ -184,8 +207,9 @@ export function TroubleshootingWorkbenchModal({
                 <HealthTab
                   user={selectedUser}
                   actionLoading={actionLoading}
+                  canChangePassword={canChangePassword}
                   onUnlockAccount={onUnlockAccount}
-                  onResetPassword={onResetPassword}
+                  onChangePassword={onOpenChangePassword}
                   onToggleMfa={onToggleMfa}
                   onRevokeSessions={onRevokeSessions}
                 />

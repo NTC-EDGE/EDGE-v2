@@ -445,21 +445,44 @@ public class SubmitApplicationCommandHandler
         }
 
         // Enforce per-tenant Regional Configuration: AllowCombinationApplications (disabled by default)
-        bool? tenantAllowsCombinations = null;
-        async Task<bool> IsCombinationAllowedForTenantAsync()
+        // and AllowAssessmentApplications (enabled by default)
+        RegionalConfigurationDto? cachedRegionalConfig = null;
+        async Task<RegionalConfigurationDto?> GetTenantRegionalConfigAsync()
         {
-            if (tenantAllowsCombinations.HasValue)
+            if (cachedRegionalConfig != null)
             {
-                return tenantAllowsCombinations.Value;
+                return cachedRegionalConfig;
             }
             if (_regionalConfigurationService == null)
             {
-                tenantAllowsCombinations = true;
-                return true;
+                return null;
             }
-            var cfg = await _regionalConfigurationService.GetConfigurationAsync(tenant?.Id ?? request.TenantId, cancellationToken);
-            tenantAllowsCombinations = cfg.AllowCombinationApplications;
-            return tenantAllowsCombinations.Value;
+            cachedRegionalConfig = await _regionalConfigurationService.GetConfigurationAsync(tenant?.Id ?? request.TenantId, cancellationToken);
+            return cachedRegionalConfig;
+        }
+
+        async Task<bool> IsCombinationAllowedForTenantAsync()
+        {
+            var cfg = await GetTenantRegionalConfigAsync();
+            return cfg == null || cfg.AllowCombinationApplications;
+        }
+
+        var isAssessmentIntent = request.Intent.Equals("AssessmentOnly", StringComparison.OrdinalIgnoreCase);
+        var effectiveAssessmentIntent = isAssessmentIntent;
+        if (isAssessmentIntent)
+        {
+            var cfg = await GetTenantRegionalConfigAsync();
+            if (cfg != null && !cfg.AllowAssessmentApplications)
+            {
+                if (!request.IsDraft)
+                {
+                    return ApiResponse<Guid>.Fail(
+                        $"Validation Error: Regional Office '{tenant?.Name ?? "Selected Region"}' currently does not offer Applications for Assessment. Please submit an Official Application instead.");
+                }
+
+                // When creating/updating a draft for a region that disabled assessment, silently default to Official Application (Regular).
+                effectiveAssessmentIntent = false;
+            }
         }
 
         var rootIsCombined = CombinationApplicationPolicyHelper.IsCombinedApplication(
@@ -511,7 +534,7 @@ public class SubmitApplicationCommandHandler
         try
         {
             var submissionMode = isBulk ? SubmissionMode.Bulk : SubmissionMode.Single;
-            var intent = request.Intent.Equals("AssessmentOnly", StringComparison.OrdinalIgnoreCase)
+            var intent = effectiveAssessmentIntent
                 ? ApplicationIntent.AssessmentOnly
                 : ApplicationIntent.Regular;
             var status = request.IsDraft
@@ -613,7 +636,8 @@ public class SubmitApplicationCommandHandler
                     SubmissionMode = submissionMode,
                     DataEntryMethod = DataEntryMethod.Manual, // CSV deferred
                     UserId = submitterUserId,
-                    IsGuest = isGuest
+                    IsGuest = isGuest,
+                    RenewedFromApplicationId = request.RenewedFromApplicationId.HasValue && request.RenewedFromApplicationId.Value != Guid.Empty ? request.RenewedFromApplicationId : null
                 };
                 await _applicationRepository.AddAsync(application, cancellationToken);
             }

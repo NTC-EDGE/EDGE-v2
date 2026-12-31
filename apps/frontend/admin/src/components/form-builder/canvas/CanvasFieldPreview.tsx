@@ -131,6 +131,57 @@ export function CanvasFieldPreview({
     );
   }
 
+  if (field.type === "spreadsheet") {
+    const cols =
+      field.repeaterColumns && field.repeaterColumns.length > 0
+        ? field.repeaterColumns
+        : [{ id: "1", key: "frequency", label: "Frequency (MHz)", type: "text" as const }];
+
+    return (
+      <div className="border border-emerald-200 dark:border-emerald-800/70 rounded-xl overflow-hidden pointer-events-none bg-emerald-50/30 dark:bg-emerald-950/20">
+        <div className="px-3 py-2 bg-emerald-50/70 dark:bg-emerald-950/40 border-b border-emerald-200/70 dark:border-emerald-800/60 flex items-center justify-between text-[11px]">
+          <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+            Excel / Bulk Paste Grid (Drag-Drop .xlsx/.csv or Paste)
+          </span>
+          <span className="text-[10px] font-medium text-emerald-600 dark:text-emerald-400">
+            Up to {(field.maxRows ?? 10000).toLocaleString()} rows
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-[11px] text-left">
+            <thead className="bg-slate-100 dark:bg-slate-800/70 text-slate-600 dark:text-slate-300 font-semibold border-b border-slate-200 dark:border-slate-700">
+              <tr>
+                <th className="px-2.5 py-1.5 w-8 text-center text-slate-400">#</th>
+                {cols.map((col, colIdx) => (
+                  <th key={`${col.id || col.key}-${colIdx}`} className="px-2.5 py-1.5">
+                    {col.label}
+                    {col.required && <span className="text-red-500 ml-0.5">*</span>}
+                  </th>
+                ))}
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200/60 dark:divide-slate-800">
+              {[1, 2].map((rNum) => (
+                <tr key={rNum} className="bg-white/70 dark:bg-slate-900/40">
+                  <td className="px-2.5 py-1.5 text-center text-slate-400 font-mono">{rNum}</td>
+                  {cols.map((col, colIdx) => (
+                    <td key={`${col.id || col.key}-${colIdx}`} className="px-2.5 py-1.5 text-[10px] text-slate-400 truncate">
+                      {col.placeholder || col.label}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <div className="px-3 py-1.5 bg-slate-100/60 dark:bg-slate-800/40 border-t border-slate-200/60 dark:border-slate-700/60 flex items-center justify-between text-[10px] text-slate-500">
+          <span>{cols.length} Column(s) · Fee Target: {field.feeCountTarget ?? "channels"}</span>
+          <span>Paginated 50 rows/page</span>
+        </div>
+      </div>
+    );
+  }
+
   if (field.type === "repeater") {
     const cols =
       field.repeaterColumns && field.repeaterColumns.length > 0

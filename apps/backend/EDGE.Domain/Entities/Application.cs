@@ -21,6 +21,10 @@ public class Application : AuditableEntity
     public SubmissionMode SubmissionMode { get; set; } = SubmissionMode.Single;
     public DataEntryMethod? DataEntryMethod { get; set; }
     public string? Remarks { get; set; }
+    public Guid? ServiceNoteId { get; set; }
+    public ServiceNote? ServiceNote { get; set; }
+    public string? ServiceNotes { get; set; }
+    public bool IsServiceNotesLocked { get; set; }
     public Guid? UserId { get; set; }
     public User? User { get; set; }
     public bool IsGuest { get; set; }

@@ -23,17 +23,17 @@ export async function uploadCheckProof(
       if (res.ok) {
         fileBlob = await res.blob();
       } else {
+        console.warn('[uploadCheckProof] Non-OK response reading proof file:', res.status);
         return {
           success: false,
-          error: `Could not retrieve file data for "${proof.name || 'check proof'}" (HTTP ${res.status}).`,
+          error: `Could not read "${proof.name || 'check proof'}". Please select the file again.`,
         };
       }
     } catch (fetchErr: unknown) {
-      const detail = fetchErr instanceof Error ? fetchErr.message : 'Network error reading check proof file.';
       console.warn('Could not read check proof file:', fetchErr);
       return {
         success: false,
-        error: `Network error reading check proof file "${proof.name || 'proof'}": ${detail}`,
+        error: `Could not read "${proof.name || 'check proof'}". Please select the file again.`,
       };
     }
   }

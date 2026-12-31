@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Platform } from 'react-native';
 import { createBrowserAudioContext, isWebMediaSupported } from '../utils/webDomHelpers';
 
@@ -48,8 +48,22 @@ export function useMediaDevices(enablePreviewCapture = false, isMicMuted = false
   const [selectedSpeakerId, setSelectedSpeakerIdState] = useState<string>(() => getStoredDevice(STORAGE_AUDIO_OUT));
 
   const [previewStream, setPreviewStream] = useState<MediaStream | null>(null);
+  const previewStreamRef = useRef<MediaStream | null>(null);
   const [previewMicLevel, setPreviewMicLevel] = useState<number>(0);
   const [previewError, setPreviewError] = useState<string | null>(null);
+
+  const stopPreview = useCallback(() => {
+    if (previewStreamRef.current !== null) {
+      previewStreamRef.current.getTracks().forEach((t) => t.stop());
+      previewStreamRef.current = null;
+    }
+    setPreviewStream((prev) => {
+      if (prev !== null) {
+        prev.getTracks().forEach((t) => t.stop());
+      }
+      return null;
+    });
+  }, []);
 
   const refreshDevices = useCallback(async () => {
     if (!isWebMediaSupported() || typeof navigator.mediaDevices.enumerateDevices !== 'function') {
@@ -158,6 +172,7 @@ export function useMediaDevices(enablePreviewCapture = false, isMicMuted = false
         }
 
         capturedStream = stream;
+        previewStreamRef.current = stream;
         stream.getAudioTracks().forEach((t) => {
           t.enabled = !isMicMuted;
         });
@@ -189,6 +204,7 @@ export function useMediaDevices(enablePreviewCapture = false, isMicMuted = false
             return;
           }
           capturedStream = audioStream;
+          previewStreamRef.current = audioStream;
           audioStream.getAudioTracks().forEach((t) => {
             t.enabled = !isMicMuted;
           });
@@ -214,6 +230,9 @@ export function useMediaDevices(enablePreviewCapture = false, isMicMuted = false
       isCancelled = true;
       if (capturedStream !== null) {
         capturedStream.getTracks().forEach((t) => t.stop());
+        if (previewStreamRef.current === capturedStream) {
+          previewStreamRef.current = null;
+        }
       }
     };
   }, [enablePreviewCapture, selectedMicId, selectedCameraId, refreshDevices]);
@@ -305,6 +324,7 @@ export function useMediaDevices(enablePreviewCapture = false, isMicMuted = false
     setSelectedCameraId,
     setSelectedSpeakerId,
     refreshDevices,
+    stopPreview,
     previewStream,
     previewMicLevel,
     previewError,

@@ -8,11 +8,11 @@ import {
   Pressable,
   Platform,
   Linking,
-  Animated,
   useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
+  EdgeCircleSpinner,
   useTheme,
   Button,
   Icon as Lucide,
@@ -30,12 +30,23 @@ import {
 import { FieldOfficeFilterOption } from '../hooks/useReportsState';
 import {
   ApplicationSummaryDto,
+  parseApiError,
   TenantTransactionDto,
   OfficialReceiptDto,
   FeedbackDto,
   UacsAccountDto,
   reportService,
   PrintStatutoryReportParams,
+  StaffProcessingReportDto,
+  ExpiringAuthorizationsReportDto,
+  ExpiryStatusFilterValue,
+  RenewalStatusFilterValue,
+  SoaReportDto,
+  OpReportDto,
+  SoaStatusFilterValue,
+  FilingIntentFilterValue,
+  OpStatusFilterValue,
+  PaymentMethodFilterValue,
 } from '@edge/api';
 import {
   generateStatutoryCsv,
@@ -48,63 +59,51 @@ import {
   filterApplicationsForStatutoryReport,
 } from '../utils/statutoryReportGenerator';
 
-interface PdfLoadBarProps {
-  height?: number;
-}
+const EXPIRY_FILTER_OPTIONS: ReadonlyArray<{ id: ExpiryStatusFilterValue; label: string }> = [
+  { id: 'all', label: 'All Expired & <=90d' },
+  { id: 'expired', label: 'Expired Only' },
+  { id: 'expiring-30', label: 'Expiring <= 30d' },
+  { id: 'expiring-60', label: 'Expiring <= 60d' },
+  { id: 'expiring-90', label: 'Expiring <= 90d' },
+  { id: 'custom', label: 'Custom Date Range' },
+];
 
-function PdfLoadBar({ height = 5 }: PdfLoadBarProps) {
-  const { colors, isDark } = useTheme();
-  const anim = React.useRef(new Animated.Value(0)).current;
-  const [containerWidth, setContainerWidth] = useState(300);
+const RENEWAL_FILTER_OPTIONS: ReadonlyArray<{ id: RenewalStatusFilterValue; label: string }> = [
+  { id: 'unrenewed', label: 'Unrenewed Only' },
+  { id: 'in-progress', label: 'Renewal In Progress' },
+  { id: 'renewed', label: 'Already Renewed' },
+  { id: 'all', label: 'All' },
+];
 
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(anim, {
-        toValue: 1,
-        duration: 1200,
-        useNativeDriver: false,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [anim]);
+const SOA_STATUS_OPTIONS: ReadonlyArray<{ id: SoaStatusFilterValue; label: string }> = [
+  { id: 'all', label: 'All Statuses' },
+  { id: 'Approved', label: 'Approved' },
+  { id: 'ForOrderOfPayment', label: 'For OP' },
+  { id: 'Pending', label: 'Pending' },
+  { id: 'Returned', label: 'Returned' },
+];
 
-  const translateX = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-containerWidth * 0.4, containerWidth],
-  });
+const FILING_INTENT_OPTIONS: ReadonlyArray<{ id: FilingIntentFilterValue; label: string }> = [
+  { id: 'all', label: 'All' },
+  { id: 'Regular', label: 'Regular' },
+  { id: 'AssessmentOnly', label: 'Assessment Only' },
+];
 
-  return (
-    <View
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0) {
-          setContainerWidth(w);
-        }
-      }}
-      style={{
-        width: '100%',
-        height,
-        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[200],
-        borderRadius: height / 2,
-        overflow: 'hidden',
-        position: 'relative',
-      }}
-    >
-      <Animated.View
-        style={{
-          position: 'absolute',
-          top: 0,
-          bottom: 0,
-          width: '35%',
-          backgroundColor: isDark ? colors.brand[400] : colors.brand[600],
-          borderRadius: height / 2,
-          transform: [{ translateX }],
-        }}
-      />
-    </View>
-  );
-}
+const OP_STATUS_OPTIONS: ReadonlyArray<{ id: OpStatusFilterValue; label: string }> = [
+  { id: 'all', label: 'All Statuses' },
+  { id: 'Paid', label: 'Paid' },
+  { id: 'Processing', label: 'Processing' },
+  { id: 'Billed', label: 'Billed (Unpaid)' },
+  { id: 'Returned', label: 'Returned' },
+];
+
+const PAYMENT_METHOD_OPTIONS: ReadonlyArray<{ id: PaymentMethodFilterValue; label: string }> = [
+  { id: 'all', label: 'All Methods' },
+  { id: 'Cash', label: 'Cash' },
+  { id: 'Check', label: 'Check' },
+  { id: 'Online', label: 'Online' },
+  { id: 'Unpaid', label: 'Unpaid' },
+];
 
 export interface StatutoryReportPreviewModalProps {
   visible: boolean;
@@ -176,10 +175,26 @@ export function StatutoryReportPreviewModal({
     end: endDate,
   });
 
-  // Report-specific secondary filter (Evaluator / Service / Entity / Exam Class)
+  // Report-specific secondary filter (Evaluator / Officer / Service / Entity / Exam Class)
   const [selectedSecondaryFilter, setSelectedSecondaryFilter] = useState<string>('all');
   // Optional Service Type filter (Row 14: Application Summary Report by Service)
   const [selectedServiceTypeFilter, setSelectedServiceTypeFilter] = useState<string>('all');
+  // Optional Role filter (NTC-STAFF-PROC: Staff Application Processing Summary Report)
+  const [selectedRoleFilter, setSelectedRoleFilter] = useState<string>('all');
+  // Live staff processing summary for filter options & 1:1 CSV export
+  const [staffProcessingData, setStaffProcessingData] = useState<StaffProcessingReportDto | null>(null);
+  // Expiry / Document Type / Renewal filters (NTC-EXP-AUTH)
+  const [selectedExpiryStatus, setSelectedExpiryStatus] = useState<ExpiryStatusFilterValue>('all');
+  const [selectedDocumentType, setSelectedDocumentType] = useState<string>('all');
+  const [selectedRenewalStatus, setSelectedRenewalStatus] = useState<RenewalStatusFilterValue>('unrenewed');
+  const [expiringAuthData, setExpiringAuthData] = useState<ExpiringAuthorizationsReportDto | null>(null);
+  // SOA & OP Register filters (NTC-SOA-REG / NTC-OP-REG)
+  const [selectedSoaStatus, setSelectedSoaStatus] = useState<SoaStatusFilterValue>('all');
+  const [selectedFilingIntent, setSelectedFilingIntent] = useState<FilingIntentFilterValue>('all');
+  const [soaReportData, setSoaReportData] = useState<SoaReportDto | null>(null);
+  const [selectedOpStatus, setSelectedOpStatus] = useState<OpStatusFilterValue>('all');
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<PaymentMethodFilterValue>('all');
+  const [opReportData, setOpReportData] = useState<OpReportDto | null>(null);
   // Report Format selector (Existing Standard Statutory vs. NTC Sheet Format)
   const [selectedFormat, setSelectedFormat] = useState<StatutoryReportFormatId>('standard');
 
@@ -193,6 +208,18 @@ export function StatutoryReportPreviewModal({
     if (visible) {
       setSelectedSecondaryFilter('all');
       setSelectedServiceTypeFilter('all');
+      setSelectedRoleFilter('all');
+      setStaffProcessingData(null);
+      setSelectedExpiryStatus('all');
+      setSelectedDocumentType('all');
+      setSelectedRenewalStatus('unrenewed');
+      setExpiringAuthData(null);
+      setSelectedSoaStatus('all');
+      setSelectedFilingIntent('all');
+      setSoaReportData(null);
+      setSelectedOpStatus('all');
+      setSelectedPaymentMethod('all');
+      setOpReportData(null);
       setSelectedFormat('standard');
       setShowActionMenu(false);
       setShowMobileFilters(false);
@@ -200,6 +227,152 @@ export function StatutoryReportPreviewModal({
       setPdfError(null);
     }
   }, [report?.code, visible]);
+
+  useEffect(() => {
+    if (!visible || report === null || report.code !== 'NTC-STAFF-PROC') {
+      return;
+    }
+    let cancelled = false;
+    const loadStaffData = async () => {
+      const [res] = await reportService.getStaffProcessingReport({
+        tenantId: tenantId ?? undefined,
+        startDate: activeDateRange.start,
+        endDate: activeDateRange.end,
+        fieldOffices: fieldOfficesParam,
+        roleFilter: selectedRoleFilter !== 'all' ? selectedRoleFilter : undefined,
+        officerName: selectedSecondaryFilter !== 'all' ? selectedSecondaryFilter : undefined,
+        includeDetails: selectedFormat === 'ntc-sheet',
+      });
+      if (!cancelled && res && res.succeeded && res.data) {
+        setStaffProcessingData(res.data);
+      }
+    };
+    void loadStaffData();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    visible,
+    report,
+    tenantId,
+    activeDateRange.start,
+    activeDateRange.end,
+    fieldOfficesParam,
+    selectedRoleFilter,
+    selectedSecondaryFilter,
+    selectedFormat,
+    reloadKey,
+  ]);
+
+  useEffect(() => {
+    if (!visible || report === null || report.code !== 'NTC-EXP-AUTH') {
+      return;
+    }
+    let cancelled = false;
+    const loadExpiringData = async () => {
+      const [res] = await reportService.getExpiringAuthorizationsReport({
+        tenantId: tenantId ?? undefined,
+        expiryStatus: selectedExpiryStatus,
+        startDate: selectedExpiryStatus === 'custom' ? activeDateRange.start : undefined,
+        endDate: selectedExpiryStatus === 'custom' ? activeDateRange.end : undefined,
+        fieldOffices: fieldOfficesParam,
+        documentType: selectedDocumentType !== 'all' ? selectedDocumentType : undefined,
+        serviceName: selectedSecondaryFilter !== 'all' ? selectedSecondaryFilter : undefined,
+        renewalStatus: selectedRenewalStatus,
+      });
+      if (!cancelled && res && res.succeeded && res.data) {
+        setExpiringAuthData(res.data);
+      }
+    };
+    void loadExpiringData();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    visible,
+    report,
+    tenantId,
+    selectedExpiryStatus,
+    activeDateRange.start,
+    activeDateRange.end,
+    fieldOfficesParam,
+    selectedDocumentType,
+    selectedSecondaryFilter,
+    selectedRenewalStatus,
+    reloadKey,
+  ]);
+
+  useEffect(() => {
+    if (!visible || report === null || report.code !== 'NTC-SOA-REG') {
+      return;
+    }
+    let cancelled = false;
+    const loadSoaData = async () => {
+      const [res] = await reportService.getSoaReport({
+        tenantId: tenantId ?? undefined,
+        startDate: activeDateRange.start,
+        endDate: activeDateRange.end,
+        fieldOffices: fieldOfficesParam,
+        soaStatus: selectedSoaStatus,
+        filingIntent: selectedFilingIntent,
+        serviceName: selectedSecondaryFilter !== 'all' ? selectedSecondaryFilter : undefined,
+      });
+      if (!cancelled && res && res.succeeded && res.data) {
+        setSoaReportData(res.data);
+      }
+    };
+    void loadSoaData();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    visible,
+    report,
+    tenantId,
+    activeDateRange.start,
+    activeDateRange.end,
+    fieldOfficesParam,
+    selectedSoaStatus,
+    selectedFilingIntent,
+    selectedSecondaryFilter,
+    reloadKey,
+  ]);
+
+  useEffect(() => {
+    if (!visible || report === null || report.code !== 'NTC-OP-REG') {
+      return;
+    }
+    let cancelled = false;
+    const loadOpData = async () => {
+      const [res] = await reportService.getOpReport({
+        tenantId: tenantId ?? undefined,
+        startDate: activeDateRange.start,
+        endDate: activeDateRange.end,
+        fieldOffices: fieldOfficesParam,
+        opStatus: selectedOpStatus,
+        paymentMethod: selectedPaymentMethod,
+        serviceName: selectedSecondaryFilter !== 'all' ? selectedSecondaryFilter : undefined,
+      });
+      if (!cancelled && res && res.succeeded && res.data) {
+        setOpReportData(res.data);
+      }
+    };
+    void loadOpData();
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    visible,
+    report,
+    tenantId,
+    activeDateRange.start,
+    activeDateRange.end,
+    fieldOfficesParam,
+    selectedOpStatus,
+    selectedPaymentMethod,
+    selectedSecondaryFilter,
+    reloadKey,
+  ]);
 
   useEffect(() => {
     if (!showActionMenu) return;
@@ -240,6 +413,34 @@ export function StatutoryReportPreviewModal({
         report.code === 'NTC-APP-SUM-SVC' && selectedServiceTypeFilter !== 'all'
           ? selectedServiceTypeFilter
           : undefined,
+      roleFilter:
+        report.code === 'NTC-STAFF-PROC' && selectedRoleFilter !== 'all'
+          ? selectedRoleFilter
+          : undefined,
+      expiryStatus: report.code === 'NTC-EXP-AUTH' ? selectedExpiryStatus : undefined,
+      documentType:
+        report.code === 'NTC-EXP-AUTH' && selectedDocumentType !== 'all'
+          ? selectedDocumentType
+          : undefined,
+      renewalStatus: report.code === 'NTC-EXP-AUTH' ? selectedRenewalStatus : undefined,
+      billingStatus:
+        report.code === 'NTC-SOA-REG'
+          ? selectedSoaStatus !== 'all'
+            ? selectedSoaStatus
+            : undefined
+          : report.code === 'NTC-OP-REG'
+            ? selectedOpStatus !== 'all'
+              ? selectedOpStatus
+              : undefined
+            : undefined,
+      filingIntent:
+        report.code === 'NTC-SOA-REG' && selectedFilingIntent !== 'all'
+          ? selectedFilingIntent
+          : undefined,
+      paymentMethod:
+        report.code === 'NTC-OP-REG' && selectedPaymentMethod !== 'all'
+          ? selectedPaymentMethod
+          : undefined,
     };
   }, [
     report,
@@ -249,6 +450,14 @@ export function StatutoryReportPreviewModal({
     activeDateRange.end,
     selectedSecondaryFilter,
     selectedServiceTypeFilter,
+    selectedRoleFilter,
+    selectedExpiryStatus,
+    selectedDocumentType,
+    selectedRenewalStatus,
+    selectedSoaStatus,
+    selectedFilingIntent,
+    selectedOpStatus,
+    selectedPaymentMethod,
     selectedFormat,
     fieldOfficesParam,
   ]);
@@ -290,9 +499,8 @@ export function StatutoryReportPreviewModal({
           }
         } catch (fetchErr: unknown) {
           if (!active) return;
-          const errorMessage =
-            fetchErr instanceof Error ? fetchErr.message : 'Error generating official PDF report';
-          setPdfError(errorMessage);
+          console.error('[StatutoryReportPreviewModal] PDF load failed:', fetchErr);
+          setPdfError(parseApiError(fetchErr, 'Error generating official PDF report.'));
           setIsLoadingPdf(false);
         }
       };
@@ -581,10 +789,274 @@ export function StatutoryReportPreviewModal({
   if (report === null || report === undefined) return null;
 
   const isCsmReport = report.code === 'ARTA-CSM-EXT' || report.code === 'NTC-CSMR-8888';
-  const totalApps = isCsmReport ? dateFilteredFeedback.length : filteredApps.length;
-  const totalRevenue = paidTx.reduce((sum, tx) => sum + (tx.amount ?? 0), 0);
+  const supportsExcelExport = isCsmReport || report.code === 'NTC-EXAM-MST-01';
+  const isStaffProcessingReport = report.code === 'NTC-STAFF-PROC';
+  const isExpiringAuthReport = report.code === 'NTC-EXP-AUTH';
+  const isSoaReport = report.code === 'NTC-SOA-REG';
+  const isOpReport = report.code === 'NTC-OP-REG';
+  const totalApps = isSoaReport
+    ? (soaReportData?.totalSoaCount ?? 0)
+    : isOpReport
+      ? (opReportData?.totalOpCount ?? 0)
+      : isExpiringAuthReport
+        ? (expiringAuthData?.totalMonitoredCount ?? 0)
+        : isStaffProcessingReport
+          ? (staffProcessingData?.totalDistinctApplications ?? filteredApps.length)
+          : isCsmReport
+            ? dateFilteredFeedback.length
+            : filteredApps.length;
+  const totalRevenue = isSoaReport
+    ? (soaReportData?.totalAssessedAmount ?? 0)
+    : isOpReport
+      ? (opReportData?.totalAmountReceived ?? 0)
+      : paidTx.reduce((sum, tx) => sum + (tx.amount ?? 0), 0);
 
   const handleCsvDownload = () => {
+    const escapeCsv = (val: string | number): string => {
+      const s = String(val);
+      return s.includes(',') || s.includes('"') || s.includes('\n')
+        ? `"${s.replace(/"/g, '""')}"`
+        : s;
+    };
+
+    if (isSoaReport && soaReportData !== null) {
+      const lines: string[] = [];
+      if (selectedFormat === 'ntc-sheet') {
+        lines.push(
+          'SOA No.,Date Issued,Due Date,Application Ref #,Payor / Issued To,Issued To Type,Service,Field Office,Filing Intent,Status,Prepared By,Approved By,Linked OP No.,Linked OP Status,Line Items,Total Amount (PHP)'
+        );
+        for (const item of soaReportData.items) {
+          lines.push(
+            [
+              item.soaNumber,
+              item.createdAt.slice(0, 10),
+              item.dueDate.slice(0, 10),
+              item.referenceNumber,
+              item.payorName,
+              item.issuedToType,
+              item.serviceName,
+              item.fieldOfficeName,
+              item.filingIntent,
+              item.status,
+              item.preparedByName,
+              item.approvedByName,
+              item.linkedOpNumber ?? '',
+              item.linkedOpStatus ?? '',
+              item.lineItemCount,
+              item.totalAmount.toFixed(2),
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      } else {
+        lines.push('Service / Application,SOAs Count,Approved (PHP),Pending / Other (PHP),Total Assessed (PHP)');
+        for (const grp of soaReportData.serviceBreakdown) {
+          lines.push(
+            [
+              grp.groupName,
+              grp.count,
+              grp.collectedAmount.toFixed(2),
+              grp.balanceAmount.toFixed(2),
+              grp.totalAmount.toFixed(2),
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      }
+      const suffix = selectedFormat === 'ntc-sheet' ? '_register' : '_summary';
+      downloadCsvFile(
+        lines.join('\n'),
+        `NTC-SOA-REG${suffix}_${activeDateRange.start}_to_${activeDateRange.end}.csv`
+      );
+      return;
+    }
+
+    if (isOpReport && opReportData !== null) {
+      const lines: string[] = [];
+      if (selectedFormat === 'ntc-sheet') {
+        lines.push(
+          'OP No.,SOA No.,Date Billed,Application Ref #,Payor,Service,Field Office,Status,Payment Method,OR No.,Date Paid,Verified By (Cashier),Amount Due (PHP),Amount Paid (PHP),Balance (PHP)'
+        );
+        for (const item of opReportData.items) {
+          lines.push(
+            [
+              item.opNumber,
+              item.soaNumber,
+              item.createdAt.slice(0, 10),
+              item.referenceNumber,
+              item.payorName,
+              item.serviceName,
+              item.fieldOfficeName,
+              item.status,
+              item.paymentMethod,
+              item.officialReceiptNumber ?? '',
+              item.paidAt ? item.paidAt.slice(0, 10) : '',
+              item.verifiedByCashierName,
+              item.amountDue.toFixed(2),
+              item.amountReceived.toFixed(2),
+              item.balance.toFixed(2),
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      } else {
+        lines.push('Service / Application,OPs Count,Amount Due (PHP),Collected (PHP),Outstanding Balance (PHP)');
+        for (const grp of opReportData.serviceBreakdown) {
+          lines.push(
+            [
+              grp.groupName,
+              grp.count,
+              grp.totalAmount.toFixed(2),
+              grp.collectedAmount.toFixed(2),
+              grp.balanceAmount.toFixed(2),
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      }
+      const suffix = selectedFormat === 'ntc-sheet' ? '_register' : '_summary';
+      downloadCsvFile(
+        lines.join('\n'),
+        `NTC-OP-REG${suffix}_${activeDateRange.start}_to_${activeDateRange.end}.csv`
+      );
+      return;
+    }
+
+    if (isExpiringAuthReport && expiringAuthData !== null) {
+      const escapeCsv = (val: string | number): string => {
+        const s = String(val);
+        return s.includes(',') || s.includes('"') || s.includes('\n')
+          ? `"${s.replace(/"/g, '""')}"`
+          : s;
+      };
+      const lines: string[] = [];
+      if (selectedFormat === 'ntc-sheet') {
+        lines.push(
+          'License / Permit No.,Form No.,Document Type,Application / Service,Category,Grantee / Entity,Call Sign,Application #,Field Office,Issue Date,Expiry Date,Days Until Expiry,Expiry Bucket,Renewal Status,Renewal Ref #,Email,Contact #'
+        );
+        for (const item of expiringAuthData.items) {
+          lines.push(
+            [
+              item.licenseNumber,
+              item.formNumber,
+              item.documentType,
+              item.serviceName,
+              item.serviceCategory,
+              item.granteeName,
+              item.callSign,
+              item.applicationNumber || item.referenceNumber,
+              item.fieldOfficeName,
+              item.issueDate.slice(0, 10),
+              item.expiryDate.slice(0, 10),
+              item.daysUntilExpiry,
+              item.expiryBucket,
+              item.renewalStatus,
+              item.activeRenewalReferenceNumber ?? '',
+              item.contactEmail,
+              item.contactNumber,
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      } else {
+        lines.push(
+          'Document Type,Application / Service,Category,Expired,Expiring <= 30d,Expiring 31-60d,Expiring 61-90d,Renewal In Progress,Total'
+        );
+        for (const grp of expiringAuthData.summaryByApplication) {
+          lines.push(
+            [
+              grp.documentType,
+              grp.serviceName,
+              grp.serviceCategory,
+              grp.expiredCount,
+              grp.expiring30Count,
+              grp.expiring60Count,
+              grp.expiring90Count,
+              grp.renewalInProgressCount,
+              grp.totalCount,
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      }
+      const suffix = selectedFormat === 'ntc-sheet' ? '_ledger' : '_summary';
+      downloadCsvFile(
+        lines.join('\n'),
+        `NTC-EXP-AUTH${suffix}_${expiringAuthData.asOfDate.slice(0, 10)}.csv`
+      );
+      return;
+    }
+
+    if (isStaffProcessingReport && staffProcessingData !== null) {
+      const escapeCsv = (val: string | number): string => {
+        const s = String(val);
+        return s.includes(',') || s.includes('"') || s.includes('\n')
+          ? `"${s.replace(/"/g, '""')}"`
+          : s;
+      };
+      const lines: string[] = [];
+      if (selectedFormat === 'ntc-sheet') {
+        lines.push('Date,Application / Ref #,Service,Applicant,Field Office,Officer,Role,Stage,Action,Status,Amount');
+        for (const d of staffProcessingData.details) {
+          lines.push(
+            [
+              d.timestamp,
+              d.applicationNumber || d.referenceNumber,
+              d.serviceName,
+              d.applicantName,
+              d.fieldOfficeName,
+              d.officerName,
+              d.roleName,
+              d.stage,
+              d.action,
+              d.currentStatus,
+              d.amount.toFixed(2),
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      } else {
+        lines.push(
+          'Officer Name,Role,Position,Field Office,Evaluated,Endorsed,SOA Approved,Payments Verified,Issuance Approved,Issued / Released,Returned,Unique Applications,Total Actions,Collections (PHP)'
+        );
+        for (const o of staffProcessingData.officers) {
+          lines.push(
+            [
+              o.officerName,
+              o.roleName,
+              o.position,
+              o.fieldOfficeName || 'Regional Office',
+              o.evaluatedCount,
+              o.endorsedCount,
+              o.soaApprovedCount,
+              o.paymentsVerifiedCount,
+              o.issuanceApprovedCount,
+              o.issuedReleasedCount,
+              o.returnedCount,
+              o.uniqueApplicationsCount,
+              o.totalActionsCount,
+              o.totalAmountCollected.toFixed(2),
+            ]
+              .map(escapeCsv)
+              .join(',')
+          );
+        }
+      }
+      const suffix = selectedFormat === 'ntc-sheet' ? '_ledger' : '_summary';
+      downloadCsvFile(
+        lines.join('\n'),
+        `NTC-STAFF-PROC${suffix}_${activeDateRange.start}_to_${activeDateRange.end}.csv`
+      );
+      return;
+    }
+
     const { content, filename } = generateStatutoryCsv(
       report.code,
       tenantName,
@@ -601,6 +1073,7 @@ export function StatutoryReportPreviewModal({
     (selectedFieldOffices.length > 0 ? 1 : 0) +
     (selectedSecondaryFilter !== 'all' ? 1 : 0) +
     (selectedServiceTypeFilter !== 'all' ? 1 : 0) +
+    (selectedRoleFilter !== 'all' ? 1 : 0) +
     (selectedFormat !== 'standard' ? 1 : 0);
 
   const availableFormats = report.formatOptions ?? [];
@@ -721,7 +1194,7 @@ export function StatutoryReportPreviewModal({
                 </Pressable>
               )}
 
-              {!isMobile && isCsmReport && (
+              {!isMobile && supportsExcelExport && (
                 <Pressable
                   style={[
                     styles.downloadHeaderBtn,
@@ -916,7 +1389,7 @@ export function StatutoryReportPreviewModal({
                   />
                 </Pressable>
 
-                {isCsmReport && (
+                {supportsExcelExport && (
                   <Pressable
                     style={styles.dropdownMenuItem}
                     disabled={isDownloadingExcel}
@@ -933,7 +1406,11 @@ export function StatutoryReportPreviewModal({
                           { color: isDark ? colors.neutral[100] : colors.neutral[900] },
                         ]}
                       >
-                        {isDownloadingExcel ? 'Exporting Excel...' : 'Download ARTA Excel (.xlsx)'}
+                        {isDownloadingExcel
+                          ? 'Exporting Excel...'
+                          : isCsmReport
+                            ? 'Download ARTA Excel (.xlsx)'
+                            : 'Download Exam Masterlist (.xlsx)'}
                       </Text>
                       <Text
                         style={[
@@ -1012,7 +1489,7 @@ export function StatutoryReportPreviewModal({
                             { color: isDark ? colors.neutral[100] : colors.neutral[900] },
                           ]}
                         >
-                          Reload Official PDF Template
+                          Reload Report
                         </Text>
                         <Text
                           style={[
@@ -1020,7 +1497,7 @@ export function StatutoryReportPreviewModal({
                             { color: isDark ? colors.neutral[400] : colors.neutral[500] },
                           ]}
                         >
-                          Fetch fresh QuestPDF document from backend
+                          Refresh report preview
                         </Text>
                       </View>
                     </Pressable>
@@ -1078,7 +1555,7 @@ export function StatutoryReportPreviewModal({
                   {isDownloadingPdf ? 'Downloading...' : 'Download PDF'}
                 </Text>
               </Pressable>
-              {isCsmReport && (
+              {supportsExcelExport && (
                 <Pressable
                   onPress={() => void handleDownloadExcel()}
                   disabled={isDownloadingExcel}
@@ -1439,6 +1916,820 @@ export function StatutoryReportPreviewModal({
                 </ScrollView>
               )}
 
+              {/* Staff Processing Role & Officer Filters (NTC-STAFF-PROC) */}
+              {isStaffProcessingReport && staffProcessingData !== null && (
+                <>
+                  {staffProcessingData.availableRoles.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingTop: 2,
+                      }}
+                    >
+                      <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                        ROLE:
+                      </Text>
+                      <Pressable
+                        style={[
+                          {
+                            paddingHorizontal: 10,
+                            paddingVertical: 4,
+                            borderRadius: 6,
+                            borderWidth: 1,
+                            borderColor:
+                              selectedRoleFilter === 'all'
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                            backgroundColor:
+                              selectedRoleFilter === 'all'
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                          },
+                          Platform.select({ web: { cursor: 'pointer' } }),
+                        ]}
+                        onPress={() => {
+                          setSelectedRoleFilter('all');
+                          setSelectedSecondaryFilter('all');
+                        }}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: selectedRoleFilter === 'all' ? '700' : '500',
+                            color:
+                              selectedRoleFilter === 'all'
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                          }}
+                        >
+                          All Roles
+                        </Text>
+                      </Pressable>
+                      {staffProcessingData.availableRoles.map((roleOpt) => {
+                        const isActive = selectedRoleFilter === roleOpt;
+                        return (
+                          <Pressable
+                            key={roleOpt}
+                            style={[
+                              {
+                                paddingHorizontal: 10,
+                                paddingVertical: 4,
+                                borderRadius: 6,
+                                borderWidth: 1,
+                                borderColor: isActive
+                                  ? isDark
+                                    ? colors.brand[500]
+                                    : colors.brand.primary
+                                  : colors.border,
+                                backgroundColor: isActive
+                                  ? isDark
+                                    ? colors.neutral[800]
+                                    : colors.brand.light
+                                  : 'transparent',
+                              },
+                              Platform.select({ web: { cursor: 'pointer' } }),
+                            ]}
+                            onPress={() => {
+                              setSelectedRoleFilter(roleOpt);
+                              setSelectedSecondaryFilter('all');
+                            }}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: isActive ? '700' : '500',
+                                color: isActive
+                                  ? isDark
+                                    ? colors.brand[400]
+                                    : colors.brand.primary
+                                  : colors.textMuted,
+                              }}
+                            >
+                              {roleOpt}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+
+                  {staffProcessingData.availableOfficers.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingTop: 2,
+                      }}
+                    >
+                      <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                        OFFICER:
+                      </Text>
+                      <Pressable
+                        style={[
+                          {
+                            paddingHorizontal: 10,
+                            paddingVertical: 4,
+                            borderRadius: 6,
+                            borderWidth: 1,
+                            borderColor:
+                              selectedSecondaryFilter === 'all'
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                            backgroundColor:
+                              selectedSecondaryFilter === 'all'
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                          },
+                          Platform.select({ web: { cursor: 'pointer' } }),
+                        ]}
+                        onPress={() => setSelectedSecondaryFilter('all')}
+                      >
+                        <Text
+                          style={{
+                            fontSize: 11,
+                            fontWeight: selectedSecondaryFilter === 'all' ? '700' : '500',
+                            color:
+                              selectedSecondaryFilter === 'all'
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                          }}
+                        >
+                          All Officers ({staffProcessingData.officers.length})
+                        </Text>
+                      </Pressable>
+                      {staffProcessingData.availableOfficers
+                        .filter(
+                          (o) =>
+                            selectedRoleFilter === 'all' ||
+                            o.roleName.toLowerCase() === selectedRoleFilter.toLowerCase()
+                        )
+                        .map((officer) => {
+                          const optVal = officer.userId ?? officer.fullName;
+                          const isActive = selectedSecondaryFilter === optVal;
+                          return (
+                            <Pressable
+                              key={optVal}
+                              style={[
+                                {
+                                  paddingHorizontal: 10,
+                                  paddingVertical: 4,
+                                  borderRadius: 6,
+                                  borderWidth: 1,
+                                  borderColor: isActive
+                                    ? isDark
+                                      ? colors.brand[500]
+                                      : colors.brand.primary
+                                    : colors.border,
+                                  backgroundColor: isActive
+                                    ? isDark
+                                      ? colors.neutral[800]
+                                      : colors.brand.light
+                                    : 'transparent',
+                                },
+                                Platform.select({ web: { cursor: 'pointer' } }),
+                              ]}
+                              onPress={() => setSelectedSecondaryFilter(optVal)}
+                            >
+                              <Text
+                                style={{
+                                  fontSize: 11,
+                                  fontWeight: isActive ? '700' : '500',
+                                  color: isActive
+                                    ? isDark
+                                      ? colors.brand[400]
+                                      : colors.brand.primary
+                                    : colors.textMuted,
+                                }}
+                              >
+                                {officer.fullName}
+                              </Text>
+                            </Pressable>
+                          );
+                        })}
+                    </ScrollView>
+                  )}
+                </>
+              )}
+
+              {/* Expired & Expiring Licenses / Permits / Certificates Filters (NTC-EXP-AUTH) */}
+              {isExpiringAuthReport && (
+                <>
+                  {/* Expiry Window Row */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                      EXPIRY:
+                    </Text>
+                    {EXPIRY_FILTER_OPTIONS.map((opt) => {
+                      const isActive = selectedExpiryStatus === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 16,
+                              borderWidth: 1,
+                              borderColor: isActive
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                              backgroundColor: isActive
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                            },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => setSelectedExpiryStatus(opt.id)}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: isActive ? '700' : '500',
+                              color: isActive
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {/* Document Type Row */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                      DOCUMENT TYPE:
+                    </Text>
+                    {[
+                      'all',
+                      ...(expiringAuthData !== null && expiringAuthData.availableDocumentTypes.length > 0
+                        ? expiringAuthData.availableDocumentTypes
+                        : ['License', 'Permit', 'Certificate', 'Accreditation']),
+                    ].map((docOpt) => {
+                      const isActive = selectedDocumentType === docOpt;
+                      return (
+                        <Pressable
+                          key={docOpt}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 16,
+                              borderWidth: 1,
+                              borderColor: isActive
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                              backgroundColor: isActive
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                            },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => setSelectedDocumentType(docOpt)}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: isActive ? '700' : '500',
+                              color: isActive
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                            }}
+                          >
+                            {docOpt === 'all' ? 'All Types' : docOpt}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {/* Application / Service Row */}
+                  {expiringAuthData !== null && expiringAuthData.availableServices.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingTop: 2,
+                      }}
+                    >
+                      <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                        APPLICATION:
+                      </Text>
+                      {['all', ...expiringAuthData.availableServices].map((svcOpt) => {
+                        const isActive = selectedSecondaryFilter === svcOpt;
+                        return (
+                          <Pressable
+                            key={svcOpt}
+                            style={[
+                              {
+                                paddingHorizontal: 10,
+                                paddingVertical: 4,
+                                borderRadius: 16,
+                                borderWidth: 1,
+                                borderColor: isActive
+                                  ? isDark
+                                    ? colors.brand[500]
+                                    : colors.brand.primary
+                                  : colors.border,
+                                backgroundColor: isActive
+                                  ? isDark
+                                    ? colors.neutral[800]
+                                    : colors.brand.light
+                                  : 'transparent',
+                              },
+                              Platform.select({ web: { cursor: 'pointer' } }),
+                            ]}
+                            onPress={() => setSelectedSecondaryFilter(svcOpt)}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: isActive ? '700' : '500',
+                                color: isActive
+                                  ? isDark
+                                    ? colors.brand[400]
+                                    : colors.brand.primary
+                                  : colors.textMuted,
+                              }}
+                            >
+                              {svcOpt === 'all' ? 'All Applications' : svcOpt}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+
+                  {/* Renewal Status Row */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                      RENEWAL:
+                    </Text>
+                    {RENEWAL_FILTER_OPTIONS.map((opt) => {
+                      const isActive = selectedRenewalStatus === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 16,
+                              borderWidth: 1,
+                              borderColor: isActive
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                              backgroundColor: isActive
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                            },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => setSelectedRenewalStatus(opt.id)}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: isActive ? '700' : '500',
+                              color: isActive
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+                </>
+              )}
+
+              {/* Statement of Account (SOA) Filters (NTC-SOA-REG) */}
+              {isSoaReport && (
+                <>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                      SOA STATUS:
+                    </Text>
+                    {SOA_STATUS_OPTIONS.map((opt) => {
+                      const isActive = selectedSoaStatus === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 16,
+                              borderWidth: 1,
+                              borderColor: isActive
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                              backgroundColor: isActive
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                            },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => setSelectedSoaStatus(opt.id)}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: isActive ? '700' : '500',
+                              color: isActive
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                      INTENT:
+                    </Text>
+                    {FILING_INTENT_OPTIONS.map((opt) => {
+                      const isActive = selectedFilingIntent === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 16,
+                              borderWidth: 1,
+                              borderColor: isActive
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                              backgroundColor: isActive
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                            },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => setSelectedFilingIntent(opt.id)}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: isActive ? '700' : '500',
+                              color: isActive
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {soaReportData !== null && soaReportData.availableServices.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingTop: 2,
+                      }}
+                    >
+                      <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                        SERVICE:
+                      </Text>
+                      {['all', ...soaReportData.availableServices].map((svcOpt) => {
+                        const isActive = selectedSecondaryFilter === svcOpt;
+                        return (
+                          <Pressable
+                            key={svcOpt}
+                            style={[
+                              {
+                                paddingHorizontal: 10,
+                                paddingVertical: 4,
+                                borderRadius: 16,
+                                borderWidth: 1,
+                                borderColor: isActive
+                                  ? isDark
+                                    ? colors.brand[500]
+                                    : colors.brand.primary
+                                  : colors.border,
+                                backgroundColor: isActive
+                                  ? isDark
+                                    ? colors.neutral[800]
+                                    : colors.brand.light
+                                  : 'transparent',
+                              },
+                              Platform.select({ web: { cursor: 'pointer' } }),
+                            ]}
+                            onPress={() => setSelectedSecondaryFilter(svcOpt)}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: isActive ? '700' : '500',
+                                color: isActive
+                                  ? isDark
+                                    ? colors.brand[400]
+                                    : colors.brand.primary
+                                  : colors.textMuted,
+                              }}
+                            >
+                              {svcOpt === 'all' ? 'All Services' : svcOpt}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                </>
+              )}
+
+              {/* Order of Payment (OP) Filters (NTC-OP-REG) */}
+              {isOpReport && (
+                <>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                      OP STATUS:
+                    </Text>
+                    {OP_STATUS_OPTIONS.map((opt) => {
+                      const isActive = selectedOpStatus === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 16,
+                              borderWidth: 1,
+                              borderColor: isActive
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                              backgroundColor: isActive
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                            },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => setSelectedOpStatus(opt.id)}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: isActive ? '700' : '500',
+                              color: isActive
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{
+                      flexDirection: 'row',
+                      alignItems: 'center',
+                      gap: 6,
+                      paddingTop: 2,
+                    }}
+                  >
+                    <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                      METHOD:
+                    </Text>
+                    {PAYMENT_METHOD_OPTIONS.map((opt) => {
+                      const isActive = selectedPaymentMethod === opt.id;
+                      return (
+                        <Pressable
+                          key={opt.id}
+                          style={[
+                            {
+                              paddingHorizontal: 10,
+                              paddingVertical: 4,
+                              borderRadius: 16,
+                              borderWidth: 1,
+                              borderColor: isActive
+                                ? isDark
+                                  ? colors.brand[500]
+                                  : colors.brand.primary
+                                : colors.border,
+                              backgroundColor: isActive
+                                ? isDark
+                                  ? colors.neutral[800]
+                                  : colors.brand.light
+                                : 'transparent',
+                            },
+                            Platform.select({ web: { cursor: 'pointer' } }),
+                          ]}
+                          onPress={() => setSelectedPaymentMethod(opt.id)}
+                        >
+                          <Text
+                            style={{
+                              fontSize: 11,
+                              fontWeight: isActive ? '700' : '500',
+                              color: isActive
+                                ? isDark
+                                  ? colors.brand[400]
+                                  : colors.brand.primary
+                                : colors.textMuted,
+                            }}
+                          >
+                            {opt.label}
+                          </Text>
+                        </Pressable>
+                      );
+                    })}
+                  </ScrollView>
+
+                  {opReportData !== null && opReportData.availableServices.length > 0 && (
+                    <ScrollView
+                      horizontal
+                      showsHorizontalScrollIndicator={false}
+                      contentContainerStyle={{
+                        flexDirection: 'row',
+                        alignItems: 'center',
+                        gap: 6,
+                        paddingTop: 2,
+                      }}
+                    >
+                      <Text style={[styles.dateLabel, { color: colors.textMuted, marginRight: 4 }]}>
+                        SERVICE:
+                      </Text>
+                      {['all', ...opReportData.availableServices].map((svcOpt) => {
+                        const isActive = selectedSecondaryFilter === svcOpt;
+                        return (
+                          <Pressable
+                            key={svcOpt}
+                            style={[
+                              {
+                                paddingHorizontal: 10,
+                                paddingVertical: 4,
+                                borderRadius: 16,
+                                borderWidth: 1,
+                                borderColor: isActive
+                                  ? isDark
+                                    ? colors.brand[500]
+                                    : colors.brand.primary
+                                  : colors.border,
+                                backgroundColor: isActive
+                                  ? isDark
+                                    ? colors.neutral[800]
+                                    : colors.brand.light
+                                  : 'transparent',
+                              },
+                              Platform.select({ web: { cursor: 'pointer' } }),
+                            ]}
+                            onPress={() => setSelectedSecondaryFilter(svcOpt)}
+                          >
+                            <Text
+                              style={{
+                                fontSize: 11,
+                                fontWeight: isActive ? '700' : '500',
+                                color: isActive
+                                  ? isDark
+                                    ? colors.brand[400]
+                                    : colors.brand.primary
+                                  : colors.textMuted,
+                              }}
+                            >
+                              {svcOpt === 'all' ? 'All Services' : svcOpt}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                </>
+              )}
+
               {/* Secondary Report-Specific Filter (Evaluator / Service / Entity / Exam Class) */}
               {secondaryFilterOptions.length > 0 && (
                 <ScrollView
@@ -1659,12 +2950,6 @@ export function StatutoryReportPreviewModal({
             </View>
           )}
 
-          {Platform.OS === 'web' && isLoadingPdf && (
-            <View style={{ width: '100%', height: 3, overflow: 'hidden' }}>
-              <PdfLoadBar height={3} />
-            </View>
-          )}
-
           {/* Document Preview Body — Exclusively Fixed-Layout Backend PDF */}
           <View
             style={[
@@ -1689,64 +2974,15 @@ export function StatutoryReportPreviewModal({
                     ]}
                   >
                     <View style={styles.stateInnerContent}>
-                      <View
+                      <EdgeCircleSpinner />
+                      <Text
                         style={[
-                          styles.stateIconCircle,
-                          {
-                            backgroundColor: isDark ? colors.brand[900] : colors.brand[50],
-                            borderColor: isDark ? colors.brand[700] : colors.brand[200],
-                          },
+                          styles.stateTitle,
+                          { color: isDark ? colors.neutral[100] : colors.neutral[900] },
                         ]}
                       >
-                        <Lucide
-                          name="file-text"
-                          size={28}
-                          color={isDark ? colors.brand[400] : colors.brand[600]}
-                        />
-                      </View>
-
-                      <View style={{ alignItems: 'center', gap: 6 }}>
-                        <Text
-                          style={[
-                            styles.stateTitle,
-                            { color: isDark ? colors.neutral[100] : colors.neutral[900] },
-                          ]}
-                        >
-                          Generating Official {report.title}...
-                        </Text>
-                        <Text
-                          style={[
-                            styles.stateDesc,
-                            { color: isDark ? colors.neutral[400] : colors.neutral[600] },
-                          ]}
-                        >
-                          Synthesizing fixed-layout official NTC vector PDF ({report.code}) from backend services.
-                        </Text>
-                      </View>
-
-                      <View style={{ width: '100%', marginTop: SPACING[8] }}>
-                        <PdfLoadBar height={6} />
-                      </View>
-
-                      <View
-                        style={[
-                          styles.contextPill,
-                          {
-                            backgroundColor: isDark ? colors.neutral[800] : colors.neutral[100],
-                            borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            fontSize: 11,
-                            fontWeight: '600',
-                            color: isDark ? colors.neutral[300] : colors.neutral[700],
-                          }}
-                        >
-                          {tenantName} • {effectivePeriod}
-                        </Text>
-                      </View>
+                        Loading {report.title}...
+                      </Text>
                     </View>
                   </View>
                 ) : pdfError !== null ? (

@@ -11,6 +11,7 @@ public class ApplicationActivityDto
     public string ApplicantName { get; set; } = string.Empty;
     public string ApplicantType { get; set; } = "Individual";
     public string SubmissionMode { get; set; } = "Single";
+    public int ApplicantCount { get; set; } = 1;
     public string ServiceName { get; set; } = string.Empty;
     public string? ServiceCategory { get; set; }
     public string? ServiceVariantName { get; set; }
@@ -41,6 +42,9 @@ public class ApplicationActivityDto
     public bool IsPinned { get; set; }
     public bool IsArchived { get; set; }
     public string? OfficialReceiptNumber { get; set; }
+    public string? IssuanceApprovalStage { get; set; }
+    public string? IssuanceEndorsedToName { get; set; }
+    public string? IssuanceEndorsedToRole { get; set; }
 }
 
 public class PagedApplicationActivitiesDto

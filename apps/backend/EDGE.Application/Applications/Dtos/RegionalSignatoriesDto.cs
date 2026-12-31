@@ -5,6 +5,9 @@ namespace EDGE.Application.Applications.Dtos;
 /// </summary>
 public class RegionalSignatoriesDto
 {
+    public string? CommissionerName { get; set; }
+    public string? CommissionerTitle { get; set; }
+    public string? CommissionerSignature { get; set; }
     public string? ChiefEodName { get; set; }
     public string? ChiefEodTitle { get; set; }
     public string? ChiefEodSignature { get; set; }
@@ -124,7 +127,10 @@ public class RegionalSignatoriesDto
     public string GetResolvedCollectingOfficerTitle(string? customPosition = null)
     {
         if (!string.IsNullOrWhiteSpace(customPosition))
-            return customPosition;
+            return customPosition.Trim();
+
+        if (!string.IsNullOrWhiteSpace(CollectingOfficerTitle))
+            return CollectingOfficerTitle.Trim();
 
         var regionLabel = GetRegionLabel();
         return regionLabel != "NTC" ? $"Special Collecting Officer, {regionLabel}" : "Special Collecting Officer";

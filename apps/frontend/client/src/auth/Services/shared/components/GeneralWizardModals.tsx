@@ -1,9 +1,9 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
+import { beginManualActivity, parseApiError } from "@edge/api";
 import { DeclarationModal } from "./DeclarationModal";
 import { FeedbackModal } from "./FeedbackModal";
 import { PostSubmissionSuccessModal } from "./PostSubmissionSuccessModal";
 import { SubmissionFailureModal } from "./SubmissionFailureModal";
-import { GeneralLoadingOverlay } from "./GeneralLoadingOverlay";
 import { useToast } from "../../../../shared/components/Toast";
 
 interface GeneralWizardModalsProps {
@@ -53,12 +53,17 @@ export function GeneralWizardModals({
   const [failureErrorMessage, setFailureErrorMessage] = useState("");
   const [isRetrying, setIsRetrying] = useState(false);
   const [isSavingDraftState, setIsSavingDraftState] = useState(false);
+  const submittingRef = useRef(false);
 
   const executeSubmission = async () => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     setIsRetrying(true);
+    const endActivity = beginManualActivity("Submitting application...");
     try {
       await submitApplicationPayload(false);
+      setIsConfirmModalOpen(false);
       setIsFailureModalOpen(false);
       toast.success(
         "Application Submitted",
@@ -67,14 +72,15 @@ export function GeneralWizardModals({
       setIsFeedbackModalOpen(false);
       setIsPostSubmissionModalOpen(true);
     } catch (err: unknown) {
-      const message =
-        err instanceof Error && err.message.length > 0
-          ? err.message
-          : "Submission failed. Please try again.";
+      setIsConfirmModalOpen(false);
+      console.error("[GeneralWizardModals] Submission failed:", err);
+      const message = parseApiError(err, "Submission failed. Please try again.");
       setFailureErrorMessage(message);
       setIsFailureModalOpen(true);
       toast.error("Submission Incomplete", message);
     } finally {
+      endActivity();
+      submittingRef.current = false;
       setIsSubmitting(false);
       setIsRetrying(false);
     }
@@ -82,6 +88,7 @@ export function GeneralWizardModals({
 
   const handleSaveDraftAction = async () => {
     setIsSavingDraftState(true);
+    const endActivity = beginManualActivity("Saving draft...");
     try {
       if (onSaveDraft) {
         await onSaveDraft();
@@ -94,12 +101,13 @@ export function GeneralWizardModals({
         "Your application progress and documents have been saved as a draft."
       );
     } catch (draftErr: unknown) {
-      const draftMsg =
-        draftErr instanceof Error && draftErr.message.length > 0
-          ? draftErr.message
-          : "Failed to save draft. Please check your connection.";
-      toast.error("Draft Save Failed", draftMsg);
+      console.error("[GeneralWizardModals] Draft save failed:", draftErr);
+      toast.error(
+        "Draft Save Failed",
+        parseApiError(draftErr, "Failed to save draft. Please check your connection.")
+      );
     } finally {
+      endActivity();
       setIsSavingDraftState(false);
     }
   };
@@ -108,13 +116,11 @@ export function GeneralWizardModals({
     <>
       <DeclarationModal
         visible={isConfirmModalOpen}
-        onClose={() => setIsConfirmModalOpen(false)}
+        onClose={() => { if (!isSubmitting) setIsConfirmModalOpen(false); }}
         isAgreed={isAgreedToTerms}
+        isSubmitting={isSubmitting}
         onToggleAgree={() => setIsAgreedToTerms((prev) => !prev)}
-        onConfirm={async () => {
-          setIsConfirmModalOpen(false);
-          await executeSubmission();
-        }}
+        onConfirm={executeSubmission}
       />
 
       <FeedbackModal
@@ -127,6 +133,10 @@ export function GeneralWizardModals({
           if (feedbackRating > 0 && submitFeedback) {
             await submitFeedback(feedbackRating, feedbackComment);
           }
+          setIsFeedbackModalOpen(false);
+          setIsPostSubmissionModalOpen(true);
+        }}
+        onSkip={() => {
           setIsFeedbackModalOpen(false);
           setIsPostSubmissionModalOpen(true);
         }}
@@ -158,8 +168,6 @@ export function GeneralWizardModals({
         isRetrying={isRetrying}
         isSavingDraft={isSavingDraftState}
       />
-
-      <GeneralLoadingOverlay visible={isSubmitting && !isFailureModalOpen} />
     </>
   );
 }

@@ -8,11 +8,11 @@ import {
   ScrollView,
   Platform,
   Linking,
-  Animated,
   useWindowDimensions,
 } from 'react-native';
 import {
   COLORS,
+  EdgeCircleSpinner,
   useTheme,
   Icon as Lucide,
   SPACING,
@@ -21,71 +21,13 @@ import {
   TYPOGRAPHY,
   toast,
 } from '@edge/ui';
-import { applicationService } from '@edge/api';
+import { applicationService, parseApiError } from '@edge/api';
 import { ApplicationData } from '../../../../types/application';
 import {
   detectCanonicalForm,
   CanonicalFormMetadata,
   resolvePreviewVariant,
 } from '../../../../shared/formPreview';
-
-interface PdfLoadBarProps {
-  height?: number;
-}
-
-function PdfLoadBar({ height = 5 }: PdfLoadBarProps) {
-  const { colors, isDark } = useTheme();
-  const anim = useRef(new Animated.Value(0)).current;
-  const [containerWidth, setContainerWidth] = useState(300);
-
-  useEffect(() => {
-    const loop = Animated.loop(
-      Animated.timing(anim, {
-        toValue: 1,
-        duration: 1200,
-        useNativeDriver: false,
-      })
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [anim]);
-
-  const translateX = anim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [-containerWidth * 0.4, containerWidth],
-  });
-
-  return (
-    <View
-      onLayout={(e) => {
-        const w = e.nativeEvent.layout.width;
-        if (w > 0) {
-          setContainerWidth(w);
-        }
-      }}
-      style={{
-        width: '100%',
-        height,
-        backgroundColor: isDark ? colors.neutral[800] : colors.neutral[200],
-        borderRadius: height / 2,
-        overflow: 'hidden',
-        position: 'relative',
-      }}
-    >
-      <Animated.View
-        style={{
-          position: 'absolute',
-          top: 0,
-          bottom: 0,
-          width: '35%',
-          backgroundColor: isDark ? colors.brand[400] : colors.brand[600],
-          borderRadius: height / 2,
-          transform: [{ translateX }],
-        }}
-      />
-    </View>
-  );
-}
 
 export interface ApplicationFormPdfPreviewModalProps {
   visible: boolean;
@@ -202,11 +144,8 @@ export function ApplicationFormPdfPreviewModal({
           }
         } catch (fetchErr: unknown) {
           if (!active) return;
-          const msg =
-            fetchErr instanceof Error
-              ? fetchErr.message
-              : 'Error generating official application form PDF';
-          setPdfError(msg);
+          console.error('[ApplicationFormPdfPreviewModal] PDF load failed:', fetchErr);
+          setPdfError(parseApiError(fetchErr, 'Error generating official application form PDF.'));
           setIsLoadingPdf(false);
         }
       };
@@ -612,13 +551,6 @@ export function ApplicationFormPdfPreviewModal({
             </View>
           )}
 
-          {/* Animated Load Bar */}
-          {Platform.OS === 'web' && isLoadingPdf && (
-            <View style={{ width: '100%', height: 3, overflow: 'hidden' }}>
-              <PdfLoadBar height={3} />
-            </View>
-          )}
-
           {/* Main Viewer Body */}
           <View style={styles.modalBody}>
             {Platform.OS === 'web' ? (
@@ -633,40 +565,15 @@ export function ApplicationFormPdfPreviewModal({
                   ]}
                 >
                   <View style={styles.stateInnerContent}>
-                    <View
-                      style={[
-                        styles.stateIconCircle,
-                        {
-                          backgroundColor: isDark ? colors.brand[900] : colors.brand[50],
-                          borderColor: isDark ? colors.brand[700] : colors.brand[200],
-                        },
-                      ]}
-                    >
-                      <Lucide
-                        name="file-text"
-                        size={28}
-                        color={isDark ? colors.brand[400] : colors.brand[600]}
-                      />
-                    </View>
+                    <EdgeCircleSpinner />
                     <Text
                       style={[
                         styles.stateTitle,
                         { color: isDark ? colors.neutral[100] : colors.neutral[900] },
                       ]}
                     >
-                      Generating Official {formCodeLabel} PDF...
+                      Loading {formCodeLabel}...
                     </Text>
-                    <Text
-                      style={[
-                        styles.stateDesc,
-                        { color: isDark ? colors.neutral[400] : colors.neutral[600] },
-                      ]}
-                    >
-                      Populating official NTC application form template with applicant details and technical specifications.
-                    </Text>
-                    <View style={{ width: '100%', marginTop: SPACING[8] }}>
-                      <PdfLoadBar height={6} />
-                    </View>
                   </View>
                 </View>
               ) : pdfError !== null ? (
@@ -833,6 +740,7 @@ const styles = StyleSheet.create({
   },
   modalHeader: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: SPACING[16],
@@ -890,6 +798,7 @@ const styles = StyleSheet.create({
   },
   headerRightActions: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     alignItems: 'center',
     gap: SPACING[8],
     flexShrink: 0,

@@ -203,21 +203,31 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(request.PayorName))
+        // Only the Cashier may edit the payee/payor name during receipt issuance.
+        // Client payment submission must preserve the authoritative SOA/Application payee name
+        // and ignore any client-supplied PayorName overrides.
+        var authoritativeSoa = app.StatementsOfAccount
+            .FirstOrDefault(s => s.Id == op.StatementOfAccountId)
+            ?? app.StatementsOfAccount
+                .OrderByDescending(s => s.CreatedAt)
+                .FirstOrDefault();
+
+        var canonicalPayorName = ResolveCanonicalPayorName(app, authoritativeSoa);
+        if (!string.IsNullOrWhiteSpace(canonicalPayorName))
         {
-            op.CheckName = request.PayorName.Trim();
+            op.CheckName = canonicalPayorName;
         }
 
-        // Also check if remarks contains serialized breakdown with check details (e.g. combination or single check)
-        if (string.IsNullOrWhiteSpace(op.CheckBank) || string.IsNullOrWhiteSpace(op.CheckNumber) || string.IsNullOrWhiteSpace(op.CheckName))
+        // Extract check details (number, bank, date) from serialized breakdown without overriding op.CheckName
+        if (string.IsNullOrWhiteSpace(op.CheckBank) || string.IsNullOrWhiteSpace(op.CheckNumber) || !op.CheckDate.HasValue)
         {
             TryExtractCheckDetailsFromRemarks(request.Remarks, op);
         }
 
-        var clientName = !string.IsNullOrWhiteSpace(op.CheckName)
-            ? op.CheckName
-            : (!string.IsNullOrWhiteSpace(request.PayorName)
-                ? request.PayorName.Trim()
+        var clientName = !string.IsNullOrWhiteSpace(canonicalPayorName)
+            ? canonicalPayorName
+            : (!string.IsNullOrWhiteSpace(op.CheckName)
+                ? op.CheckName
                 : (_currentUserService.UserId != null ? $"User {_currentUserService.UserId}" : "Applicant"));
 
         var checkDetailStr = !string.IsNullOrWhiteSpace(op.CheckBank)
@@ -342,15 +352,6 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("payorName", out var payorElem))
-            {
-                var payor = payorElem.GetString()?.Trim();
-                if (!string.IsNullOrWhiteSpace(payor))
-                {
-                    op.CheckName = payor;
-                }
-            }
-
             if (doc.RootElement.TryGetProperty("items", out var itemsElem) && itemsElem.ValueKind == System.Text.Json.JsonValueKind.Array)
             {
                 foreach (var item in itemsElem.EnumerateArray())
@@ -382,5 +383,48 @@ public class SubmitPaymentCommandHandler : IRequestHandler<SubmitPaymentCommand,
         {
             // Ignore parsing error and fallback gracefully
         }
+    }
+
+    private static string? ResolveCanonicalPayorName(Domain.Entities.Application app, StatementOfAccount? soa)
+    {
+        if (!string.IsNullOrWhiteSpace(soa?.IssuedToName))
+        {
+            return soa.IssuedToName.Trim();
+        }
+
+        var userCompanyName = app.User?.CompanyDetail?.Name;
+        if (!string.IsNullOrWhiteSpace(userCompanyName))
+        {
+            return userCompanyName.Trim();
+        }
+
+        var primaryApplicant = app.ApplicationApplicants
+            .Select(aa => aa.Applicant)
+            .FirstOrDefault(a => a != null);
+
+        var applicantCompanyName = primaryApplicant?.CompanyDetail?.Name;
+        if (!string.IsNullOrWhiteSpace(applicantCompanyName))
+        {
+            return applicantCompanyName.Trim();
+        }
+
+        if (primaryApplicant?.ApplicantDetail != null)
+        {
+            var fullName = string.Join(" ", new[]
+            {
+                primaryApplicant.ApplicantDetail.FirstName,
+                primaryApplicant.ApplicantDetail.MiddleName,
+                primaryApplicant.ApplicantDetail.LastName,
+                primaryApplicant.ApplicantDetail.Suffix
+            }.Where(s => !string.IsNullOrWhiteSpace(s)).Select(s => s!.Trim()));
+
+            if (!string.IsNullOrWhiteSpace(fullName))
+            {
+                return fullName;
+            }
+        }
+
+        var userFullName = app.User?.GetFullName();
+        return !string.IsNullOrWhiteSpace(userFullName) ? userFullName.Trim() : null;
     }
 }

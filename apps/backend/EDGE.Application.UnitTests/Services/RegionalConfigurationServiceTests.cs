@@ -234,4 +234,154 @@ public class RegionalConfigurationServiceTests
         var updatedSummary = await _service.GetClientServiceVisibilitySummaryAsync();
         updatedSummary.TenantCombinationApplicationsMap[_testTenantId].Should().BeTrue();
     }
+
+    [Fact]
+    public async Task AllowAssessmentApplications_ShouldDefaultToTrue_AndPersistPerTenantAndClientSummary()
+    {
+        _context.Tenants.Add(new Tenant
+        {
+            Id = _testTenantId,
+            Code = "10",
+            Name = "Region X - Northern Mindanao",
+            IsActive = true
+        });
+        await _context.SaveChangesAsync();
+
+        var initial = await _service.GetConfigurationAsync(_testTenantId);
+        initial.AllowAssessmentApplications.Should().BeTrue();
+
+        var initialSummary = await _service.GetClientServiceVisibilitySummaryAsync();
+        initialSummary.TenantAssessmentApplicationsMap.Should().ContainKey(_testTenantId);
+        initialSummary.TenantAssessmentApplicationsMap[_testTenantId].Should().BeTrue();
+
+        await _service.UpdateConfigurationAsync(new RegionalConfigurationDto
+        {
+            TenantId = _testTenantId,
+            TenantCode = "10",
+            TenantName = "Region X - Northern Mindanao",
+            RcCodeSoa = "61",
+            RcCodeOp = "61",
+            FundCluster = "01",
+            AllowAssessmentApplications = false
+        });
+
+        var disabled = await _service.GetConfigurationAsync(_testTenantId);
+        disabled.AllowAssessmentApplications.Should().BeFalse();
+
+        var disabledSummary = await _service.GetClientServiceVisibilitySummaryAsync();
+        disabledSummary.TenantAssessmentApplicationsMap[_testTenantId].Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task GetClientServiceVisibilitySummary_ShouldRespectLegacyRegionalCodeFallbackForAssessmentPolicy()
+    {
+        _context.Tenants.Add(new Tenant
+        {
+            Id = _testTenantId,
+            Code = "R10",
+            Name = "Region X - Northern Mindanao",
+            IsActive = true
+        });
+        await _context.SaveChangesAsync();
+
+        _configs["RegionalConfig:10:AllowAssessmentApplications"] = new SystemConfig
+        {
+            Key = "RegionalConfig:10:AllowAssessmentApplications",
+            Value = "false",
+            Category = "TenantRegionalConfig",
+            DataType = "Boolean"
+        };
+
+        var summary = await _service.GetClientServiceVisibilitySummaryAsync();
+        summary.TenantAssessmentApplicationsMap.Should().ContainKey(_testTenantId);
+        summary.TenantAssessmentApplicationsMap[_testTenantId].Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task IssuanceApprovalWorkflowSettings_ShouldDefaultSafely_AndRoundTripPerTenant()
+    {
+        _context.Tenants.Add(new Tenant
+        {
+            Id = _testTenantId,
+            Code = "10",
+            Name = "Region X - Northern Mindanao",
+            IsActive = true
+        });
+        await _context.SaveChangesAsync();
+
+        var initial = await _service.GetConfigurationAsync(_testTenantId);
+        initial.RequireIssuanceApprovalChain.Should().BeFalse();
+        initial.ReturnToEvaluatorAfterRdApproval.Should().BeTrue();
+
+        await _service.UpdateConfigurationAsync(new RegionalConfigurationDto
+        {
+            TenantId = _testTenantId,
+            TenantCode = "10",
+            TenantName = "Region X - Northern Mindanao",
+            RcCodeSoa = "61",
+            RcCodeOp = "61",
+            FundCluster = "01",
+            RequireIssuanceApprovalChain = true,
+            ReturnToEvaluatorAfterRdApproval = false
+        });
+
+        var updated = await _service.GetConfigurationAsync(_testTenantId);
+        updated.RequireIssuanceApprovalChain.Should().BeTrue();
+        updated.ReturnToEvaluatorAfterRdApproval.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task SoaApprovalSignatoryMode_ShouldDefaultToApprovingOfficer_AndRoundTripConfiguredModes()
+    {
+        _context.Tenants.Add(new Tenant
+        {
+            Id = _testTenantId,
+            Code = "10",
+            Name = "Region X - Northern Mindanao",
+            IsActive = true
+        });
+        await _context.SaveChangesAsync();
+
+        var initial = await _service.GetConfigurationAsync(_testTenantId);
+        initial.SoaApprovalSignatoryMode.Should().Be(SoaApprovalSignatoryModes.ApprovingOfficer);
+
+        await _service.UpdateConfigurationAsync(new RegionalConfigurationDto
+        {
+            TenantId = _testTenantId,
+            TenantCode = "10",
+            TenantName = "Region X - Northern Mindanao",
+            RcCodeSoa = "61",
+            RcCodeOp = "61",
+            FundCluster = "01",
+            SoaApprovalSignatoryMode = SoaApprovalSignatoryModes.RegionalDirector
+        });
+
+        var rdMode = await _service.GetConfigurationAsync(_testTenantId);
+        rdMode.SoaApprovalSignatoryMode.Should().Be(SoaApprovalSignatoryModes.RegionalDirector);
+
+        await _service.UpdateConfigurationAsync(new RegionalConfigurationDto
+        {
+            TenantId = _testTenantId,
+            TenantCode = "10",
+            TenantName = "Region X - Northern Mindanao",
+            RcCodeSoa = "61",
+            RcCodeOp = "61",
+            FundCluster = "01",
+            SoaApprovalSignatoryMode = SoaApprovalSignatoryModes.ChiefEod
+        });
+
+        var chiefMode = await _service.GetConfigurationAsync(_testTenantId);
+        chiefMode.SoaApprovalSignatoryMode.Should().Be(SoaApprovalSignatoryModes.ChiefEod);
+    }
+
+    [Fact]
+    public void Validator_ShouldRejectInvalidSoaApprovalSignatoryMode_AndAcceptValidModes()
+    {
+        var validator = new EDGE.Application.Tenants.Validators.RegionalConfigurationDtoValidator();
+
+        validator.Validate(new RegionalConfigurationDto { SoaApprovalSignatoryMode = "ApprovingOfficer" }).IsValid.Should().BeTrue();
+        validator.Validate(new RegionalConfigurationDto { SoaApprovalSignatoryMode = "RegionalDirector" }).IsValid.Should().BeTrue();
+        validator.Validate(new RegionalConfigurationDto { SoaApprovalSignatoryMode = "ChiefEod" }).IsValid.Should().BeTrue();
+        validator.Validate(new RegionalConfigurationDto { SoaApprovalSignatoryMode = "InvalidMode" }).IsValid.Should().BeFalse();
+    }
 }

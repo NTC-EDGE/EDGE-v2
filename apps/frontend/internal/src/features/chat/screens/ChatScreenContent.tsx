@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { View, StyleSheet, useWindowDimensions } from 'react-native';
-import { Conversation, chatService, meetService, safeAsync, useUsers } from '@edge/api';
+import { Conversation, chatService, meetService, safeAsync } from '@edge/api';
 import { AlertToast, useTheme } from '@edge/ui';
 import { useAppNavigation } from '../../../navigation/types';
 import { useAuthContext } from '../../auth/context/AuthContext';
@@ -8,6 +8,7 @@ import { useMeetingSession } from '../../meet/context/MeetingSessionContext';
 import { getMeetingJoinLink } from '../../meet/utils/webDomHelpers';
 import { useChatConversations } from '../hooks/useChatConversations';
 import { useChatMessages } from '../hooks/useChatMessages';
+import { StagedChatAttachment } from '../utils/chatAttachmentUtils';
 import { ChatSidebar } from '../components/ChatSidebar';
 import { ChatActivePane } from '../components/ChatActivePane';
 import { CreateGroupChatModal } from '../forms/CreateGroupChatModal';
@@ -20,7 +21,6 @@ export const ChatScreenContent: React.FC = () => {
   const isLargeScreen = width >= 768;
 
   const { user } = useAuthContext();
-  const { users } = useUsers();
   const navigation = useAppNavigation();
   const meetingSession = useMeetingSession();
   const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
@@ -121,10 +121,51 @@ export const ChatScreenContent: React.FC = () => {
 
   const handleCreateDirectChat = async (values: CreateDirectChatFormValues) => {
     setIsSubmitting(true);
-    const targetUser = users.find(
-      (u) => u.id === values.recipientUserId || u.email.toLowerCase() === values.recipientUserId.trim().toLowerCase()
+    const trimmed = values.recipientUserId.trim();
+    const queryLower = trimmed.toLowerCase();
+
+    const [directory] = await safeAsync(
+      meetService.getEligibleMembers({
+        scope: values.scope,
+        search: trimmed,
+        pageSize: 15,
+      })
     );
-    const targetUserId = targetUser ? targetUser.id : values.recipientUserId;
+    const matchedOfficer = directory?.items.find(
+      (u) => u.userId.toLowerCase() === queryLower || u.email.toLowerCase() === queryLower
+    );
+    const targetUserId = matchedOfficer?.userId ?? trimmed;
+
+    // Reuse existing 1-on-1 Direct conversation if already open in list (Row 97)
+    const targetLower = targetUserId.toLowerCase();
+    const existingDirect = targetLower.length > 0
+      ? conversations.find(
+          (c) =>
+            c.type === 'Direct' &&
+            c.participants.length === 2 &&
+            c.participants.some(
+              (p) =>
+                p.userId.toLowerCase() === targetLower ||
+                (p.email.length > 0 && p.email.toLowerCase() === queryLower)
+            )
+        )
+      : undefined;
+
+    if (existingDirect !== undefined) {
+      setIsSubmitting(false);
+      setSelectedConversation(existingDirect);
+      if (values.initialMessage && values.initialMessage.trim().length > 0) {
+        await safeAsync(
+          chatService.sendMessage({
+            conversationId: existingDirect.id,
+            content: values.initialMessage.trim(),
+          })
+        );
+        await refreshConversations();
+      }
+      showToast('Opened existing conversation.', 'success');
+      return;
+    }
 
     const [newConv, err] = await safeAsync(
       chatService.createConversation({
@@ -177,12 +218,12 @@ export const ChatScreenContent: React.FC = () => {
     }
   };
 
-  const handleSendMessage = async (content: string) => {
-    const success = await sendMessage(content);
-    if (!success) {
-      showToast('Failed to send message. Please retry.', 'error');
+  const handleSendMessage = async (content: string, attachments?: StagedChatAttachment[]) => {
+    const result = await sendMessage(content, undefined, attachments);
+    if (!result.ok) {
+      showToast(result.error ?? 'Failed to send message. Please retry.', 'error');
     }
-    return success;
+    return result.ok;
   };
 
   const handleDeleteConversation = (id: string) => {

@@ -80,7 +80,7 @@ export function FormFieldInput<T extends FieldValues>({
               <TextInput
                 style={[styles.textInput, { color: colors.text }]}
                 placeholder={placeholder}
-                placeholderTextColor={colors.neutral[400]}
+                placeholderTextColor={Platform.OS === "web" ? colors.neutral[400] : colors.placeholder}
                 value={typeof value === "string" ? value : ""}
                 onChangeText={onChange}
                 onFocus={() => setIsFocused(true)}

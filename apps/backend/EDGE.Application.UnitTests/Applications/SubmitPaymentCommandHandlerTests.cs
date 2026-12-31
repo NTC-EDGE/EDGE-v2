@@ -129,4 +129,57 @@ public class SubmitPaymentCommandHandlerTests
         op.Remarks.Should().Contain("1,500.00");
         _unitOfWorkMock.Verify(u => u.SaveChangesAsync(It.IsAny<CancellationToken>()), Times.Once);
     }
+
+    [Fact]
+    public async Task Handle_ShouldIgnoreClientSuppliedPayorName_AndPreserveSoaIssuedToName()
+    {
+        // Arrange
+        var soa = new StatementOfAccount
+        {
+            Id = Guid.NewGuid(),
+            SoaNumber = "SOA-2026-0001",
+            IssuedToName = "Official Registered Licensee Corp.",
+            TotalAmount = 2500.00m
+        };
+
+        var op = new OrderOfPayment
+        {
+            Id = Guid.NewGuid(),
+            StatementOfAccountId = soa.Id,
+            OpNumber = "OP-2026-0002",
+            Status = OpStatus.Billed,
+            AmountDue = 2500.00m
+        };
+
+        var app = new Domain.Entities.Application
+        {
+            Id = Guid.NewGuid(),
+            Status = ApplicationStatus.PendingPayment,
+            StatementsOfAccount = new List<StatementOfAccount> { soa },
+            OrdersOfPayment = new List<OrderOfPayment> { op }
+        };
+
+        var command = new SubmitPaymentCommand(
+            ApplicationId: app.Id,
+            OrderOfPaymentId: op.Id,
+            PaymentMethod: PaymentMethod.Check,
+            CheckNumber: "CHK-001",
+            CheckBank: "LandBank",
+            PayorName: "Tampered Client Payee Name",
+            AmountPaid: 2500.00m,
+            Remarks: "[PAYMENT_BREAKDOWN:{\"isCombination\":false,\"totalAmount\":2500,\"payorName\":\"Tampered Breakdown Name\",\"items\":[{\"mode\":\"Check\",\"amount\":2500,\"checkNumber\":\"CHK-001\",\"checkBank\":\"LandBank\"}]}:END_PAYMENT_BREAKDOWN]");
+
+        _repositoryMock
+            .Setup(r => r.GetByIdWithDetailsAsync(app.Id, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(app);
+
+        // Act
+        var result = await _handler.Handle(command, CancellationToken.None);
+
+        // Assert
+        result.Succeeded.Should().BeTrue();
+        op.CheckName.Should().Be("Official Registered Licensee Corp.");
+        op.CheckNumber.Should().Be("CHK-001");
+        op.CheckBank.Should().Be("LandBank");
+    }
 }

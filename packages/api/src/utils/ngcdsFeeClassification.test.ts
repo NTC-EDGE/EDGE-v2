@@ -1,6 +1,8 @@
 import {
   classifyNgcdsFeeBucket,
   computeNgcdsBucketAllocations,
+  computeReceiptsDepositSeparation,
+  isDstDepositoryAccount,
   NGCDS_BUCKET_META,
 } from './ngcdsFeeClassification';
 import {
@@ -82,5 +84,69 @@ describe('NTC MO No. 007-07-2026 NGCDS Fee Classification & Check Separation', (
     expect(combined.checkNumber).toBe('001234 (All Other Fees), 001235 (DST)');
     expect(combined.checkBank).toBe('BDO / BPI');
     expect(combined.checkDate).toBe('2026-07-02');
+  });
+
+  it('detects DST depository accounts and separates DST vs Other Collections for bank deposits', () => {
+    expect(
+      isDstDepositoryAccount({
+        accountNumber: '3402-2829-15',
+        accountName: 'BTr Clearing',
+        fundCluster: '01',
+      })
+    ).toBe(true);
+    expect(
+      isDstDepositoryAccount({
+        accountNumber: '0000-1111-22',
+        accountName: 'NTC DST Remittance',
+        fundCluster: 'DST - Documentary Stamp Tax',
+      })
+    ).toBe(true);
+    expect(
+      isDstDepositoryAccount({
+        accountNumber: '3402-2870-11',
+        accountName: 'BTr-NGAs Fees and Charges',
+        fundCluster: '01 - Regular Agency Fund',
+      })
+    ).toBe(false);
+
+    const summary = computeReceiptsDepositSeparation([
+      {
+        id: 'or-1',
+        amount: 1530,
+        paymentMethod: 'Cash',
+        lineItems: [
+          { feeCode: 'LF', description: 'License Fee', amount: 1500 },
+          { feeCode: 'DST', description: 'Documentary Stamp Tax', amount: 30 },
+        ],
+      },
+    ]);
+
+    expect(summary.requiresSeparation).toBe(true);
+    expect(summary.dstTotal).toBe(30);
+    expect(summary.dstCash).toBe(30);
+    expect(summary.otherTotal).toBe(1500);
+    expect(summary.otherCash).toBe(1500);
+    expect(summary.receiptDstAmounts['or-1']).toBe(30);
+    expect(summary.receiptOtherAmounts['or-1']).toBe(1500);
+
+    // Partial leg: Other Collections already deposited -> only DST remains
+    const partialSummary = computeReceiptsDepositSeparation([
+      {
+        id: 'or-1',
+        amount: 1530,
+        paymentMethod: 'Cash',
+        depositId: 'dep-other-1',
+        dstDepositId: null,
+        lineItems: [
+          { feeCode: 'LF', description: 'License Fee', amount: 1500 },
+          { feeCode: 'DST', description: 'Documentary Stamp Tax', amount: 30 },
+        ],
+      },
+    ]);
+    expect(partialSummary.requiresSeparation).toBe(false);
+    expect(partialSummary.otherTotal).toBe(0);
+    expect(partialSummary.dstTotal).toBe(30);
+    expect(partialSummary.receiptOtherAmounts['or-1']).toBe(0);
+    expect(partialSummary.receiptDstAmounts['or-1']).toBe(30);
   });
 });

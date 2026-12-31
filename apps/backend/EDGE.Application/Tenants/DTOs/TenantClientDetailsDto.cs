@@ -26,7 +26,8 @@ public record TenantClientDetailsDto(
     string ApplicationMode,
     int TotalApplications,
     DateTime RegisteredDate,
-    List<TenantClientTransactionDto> Transactions
+    List<TenantClientTransactionDto> Transactions,
+    List<TenantClientAuthorizationDto>? IssuedAuthorizations = null
 );
 
 public record TenantClientTransactionDto(
@@ -36,4 +37,14 @@ public record TenantClientTransactionDto(
     decimal Amount,
     string Status,
     DateTime Date
+);
+
+public record TenantClientAuthorizationDto(
+    Guid Id,
+    string DocumentNumber,
+    string DocumentType,
+    string ServiceName,
+    string Status,
+    DateTime IssueDate,
+    DateTime? ExpiryDate
 );

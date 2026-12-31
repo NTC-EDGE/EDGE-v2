@@ -6,6 +6,7 @@ import { CPESteps1To3 } from "./CPESteps1To3";
 import { CPEStep4BulkMethod } from "./CPEStep4BulkMethod";
 import { CPEStep5ApplicationForm } from "./CPEStep5ApplicationForm";
 import { CPEStep6DocumentUpload } from "./CPEStep6DocumentUpload";
+import { UploadedFileItem } from "../../../../../../shared/utils/uploadSlotHelpers";
 import { CPEStep7Review } from "./CPEStep7Review";
 
 interface CPEWizardStepsProps {
@@ -31,7 +32,7 @@ interface CPEWizardStepsProps {
   errors: Record<string, string>;
   touched: Record<string, boolean>;
   handleScrollToSection: (offset: number) => void;
-  handleDocumentPick: (key: string, file: { name: string; uri: string }) => void;
+  handleDocumentPick: (key: string, file: UploadedFileItem | UploadedFileItem[]) => void;
   activeRegionObj: any;
   styles: any;
 }

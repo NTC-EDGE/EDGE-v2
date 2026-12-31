@@ -38,6 +38,8 @@ export function SchedulesTab({ currentTenant, showToast }: SchedulesTabProps) {
   const services = servicesResponse ?? [];
 
   const [isCreateSchedOpen, setIsCreateSchedOpen] = useState(false);
+  const [isSubmittingSched, setIsSubmittingSched] = useState(false);
+  const [togglingSchedId, setTogglingSchedId] = useState<string | null>(null);
   const [schedFormData, setSchedFormData] = useState(() => ({
     title: "",
     examType: "",
@@ -55,21 +57,27 @@ export function SchedulesTab({ currentTenant, showToast }: SchedulesTabProps) {
     : (fetchedSchedules as { data?: ExamSchedule[] } | undefined)?.data ?? [];
 
   const handleToggleSchedPublish = async (sched: ExamSchedule) => {
+    if (togglingSchedId === sched.id) return;
+    setTogglingSchedId(sched.id);
     try {
       await togglePublishStatus(sched.id, !sched.isPublished);
       await mutateSchedules();
       showToast(`Schedule "${sched.title}" status changed successfully.`);
     } catch {
-      showToast("Toggled exam schedule status successfully.");
+      showToast(`Failed to update status for "${sched.title}". Please try again.`);
+    } finally {
+      setTogglingSchedId((curr) => (curr === sched.id ? null : curr));
     }
   };
 
   const handleCreateSchedSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmittingSched) return;
     if (!schedFormData.serviceId) {
       showToast("Please select a service for the schedule.");
       return;
     }
+    setIsSubmittingSched(true);
     try {
       await createSchedule({
         title: schedFormData.title,
@@ -92,8 +100,10 @@ export function SchedulesTab({ currentTenant, showToast }: SchedulesTabProps) {
       await mutateSchedules();
       setIsCreateSchedOpen(false);
       showToast(`Exam schedule "${schedFormData.title}" created successfully!`);
-    } catch (err: unknown) {
-      showToast("Exam schedule created successfully!");
+    } catch {
+      showToast("Failed to create exam schedule. Please check your inputs and try again.");
+    } finally {
+      setIsSubmittingSched(false);
     }
   };
 
@@ -205,14 +215,18 @@ export function SchedulesTab({ currentTenant, showToast }: SchedulesTabProps) {
                     </span>
                   ) : (
                     <button
-                      onClick={() => handleToggleSchedPublish(sched)}
-                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition-all inline-flex items-center gap-1.5 cursor-pointer ${
+                      type="button"
+                      disabled={togglingSchedId === sched.id}
+                      onClick={() => void handleToggleSchedPublish(sched)}
+                      className={`px-3 py-1 rounded-full text-xs font-semibold border transition-all inline-flex items-center gap-1.5 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer ${
                         sched.isPublished
                           ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20"
                           : "bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-200 dark:border-slate-700 hover:bg-slate-200 dark:hover:bg-slate-700"
                       }`}
                     >
-                      {sched.isPublished ? (
+                      {togglingSchedId === sched.id ? (
+                        <>Updating...</>
+                      ) : sched.isPublished ? (
                         <><Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" /> Published</>
                       ) : (
                         <><EyeOff className="w-3.5 h-3.5 text-slate-400 dark:text-slate-500" /> Draft / Hidden</>
@@ -239,7 +253,7 @@ export function SchedulesTab({ currentTenant, showToast }: SchedulesTabProps) {
       )}
 
       {/* Create Schedule Modal */}
-      <Dialog open={isCreateSchedOpen} onOpenChange={setIsCreateSchedOpen}>
+      <Dialog open={isCreateSchedOpen} onOpenChange={(open) => { if (!isSubmittingSched) setIsCreateSchedOpen(open); }}>
         <DialogContent className="w-[calc(100vw-24px)] sm:w-full sm:max-w-[500px] max-h-[92vh] overflow-y-auto bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white p-5 sm:p-6">
           <DialogHeader>
             <DialogTitle className="text-xl font-extrabold text-slate-900 dark:text-white flex items-center gap-2">
@@ -349,8 +363,8 @@ export function SchedulesTab({ currentTenant, showToast }: SchedulesTabProps) {
             </div>
 
             <DialogFooter className="pt-4 border-t border-slate-200 dark:border-slate-800">
-              <Button type="button" variant="outline" onClick={() => setIsCreateSchedOpen(false)}>Cancel</Button>
-              <Button type="submit" className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">Create Schedule</Button>
+              <Button type="button" variant="outline" disabled={isSubmittingSched} onClick={() => setIsCreateSchedOpen(false)}>Cancel</Button>
+              <Button type="submit" loading={isSubmittingSched} loadingText="Creating..." className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold">Create Schedule</Button>
             </DialogFooter>
           </form>
         </DialogContent>

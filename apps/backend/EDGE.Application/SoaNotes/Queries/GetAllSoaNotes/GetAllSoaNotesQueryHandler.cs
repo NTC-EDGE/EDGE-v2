@@ -58,6 +58,8 @@ public class GetAllSoaNotesQueryHandler : IRequestHandler<GetAllSoaNotesQuery, P
             Id = n.Id,
             TenantId = n.TenantId,
             TenantName = n.Tenant?.Name,
+            ServiceId = n.ServiceId,
+            ServiceName = n.Service?.Name,
             Code = n.Code,
             Title = n.Title,
             Notes = n.Notes,

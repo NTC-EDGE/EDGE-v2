@@ -110,10 +110,95 @@ export interface VoteMeetingPollPayload {
   selectedOptionIndex: number;
 }
 
+export interface EligibleColleague {
+  userId: string;
+  fullName: string;
+  email: string;
+  avatarUrl?: string | null;
+  tenantId: string;
+  tenantName: string;
+  tenantCode: string;
+  regionId?: string | null;
+  regionName?: string | null;
+  roleId: string;
+  roleKey: string;
+  roleName: string;
+  fieldOfficeName?: string | null;
+  division?: string | null;
+  designation?: string | null;
+}
+
+export interface DirectoryRoleOption {
+  key: string;
+  name: string;
+  shortLabel: string;
+}
+
+export interface DirectoryRegionOption {
+  tenantId: string;
+  tenantName: string;
+  tenantCode: string;
+  regionId?: string | null;
+  regionName?: string | null;
+}
+
+export interface EligibleColleagueDirectoryResponse {
+  items: EligibleColleague[];
+  totalCount: number;
+  callerTenantId?: string | null;
+  availableRoles: DirectoryRoleOption[];
+  availableRegions: DirectoryRegionOption[];
+}
+
+export interface GetEligibleColleaguesParams {
+  scope?: 'IntraRegional' | 'InterRegional';
+  targetTenantId?: string | null;
+  regionId?: string | null;
+  role?: string | null;
+  search?: string | null;
+  excludeSelf?: boolean;
+  pageNumber?: number;
+  pageSize?: number;
+}
+
 export const meetService = {
   async getIceServers(): Promise<IceServerEntry[]> {
     const response = await apiClient.get<IceServersResponse>('/api/v2/meetings/ice-servers');
     return Array.isArray(response.data?.iceServers) ? response.data.iceServers : [];
+  },
+
+  async getEligibleMembers(
+    params?: GetEligibleColleaguesParams
+  ): Promise<EligibleColleagueDirectoryResponse> {
+    const query: Record<string, string> = {};
+    if (params?.scope) query.scope = params.scope;
+    if (params?.targetTenantId && params.targetTenantId.trim().length > 0) {
+      query.targetTenantId = params.targetTenantId.trim();
+    }
+    if (params?.regionId && params.regionId.trim().length > 0) {
+      query.regionId = params.regionId.trim();
+    }
+    if (params?.role && params.role.trim().length > 0 && params.role.trim().toLowerCase() !== 'all') {
+      query.role = params.role.trim();
+    }
+    if (params?.search && params.search.trim().length > 0) {
+      query.search = params.search.trim();
+    }
+    if (params?.excludeSelf !== undefined) {
+      query.excludeSelf = params.excludeSelf ? 'true' : 'false';
+    }
+    if (params?.pageNumber !== undefined) {
+      query.pageNumber = String(params.pageNumber);
+    }
+    if (params?.pageSize !== undefined) {
+      query.pageSize = String(params.pageSize);
+    }
+
+    const response = await apiClient.get<EligibleColleagueDirectoryResponse>(
+      '/api/v2/meetings/eligible-members',
+      { params: Object.keys(query).length > 0 ? query : undefined }
+    );
+    return response.data;
   },
 
   async getMeetings(tenantId?: string, filter?: string): Promise<Meeting[]> {

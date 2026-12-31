@@ -4,6 +4,7 @@ import { useAuthContext } from '../../auth/context/AuthContext';
 import { Employee } from '../types/employeeTypes';
 import { mapTenantMemberToEmployee } from '../utils/employeeMappers';
 import { useEmployeeActions } from './useEmployeeActions';
+import { EmployeeOnboardingResult } from '../components/EmployeeOnboardingResultModal';
 
 const ITEMS_PER_PAGE = 10;
 
@@ -65,10 +66,14 @@ export function useEmployeesData() {
   const [isChangeEmailModalOpen, setIsChangeEmailModalOpen] = useState(false);
   const [changingEmailEmployee, setChangingEmailEmployee] = useState<Employee | null>(null);
 
+  const [isChangePasswordModalOpen, setIsChangePasswordModalOpen] = useState(false);
+  const [changingPasswordEmployee, setChangingPasswordEmployee] = useState<Employee | null>(null);
+
   const [isReassignModalOpen, setIsReassignModalOpen] = useState(false);
   const [reassigningEmployee, setReassigningEmployee] = useState<Employee | null>(null);
 
   const [activePopoverId, setActivePopoverId] = useState<string | null>(null);
+  const [onboardingResult, setOnboardingResult] = useState<EmployeeOnboardingResult | null>(null);
 
   // Toast notification state
   const [toastState, setToastState] = useState<{
@@ -168,8 +173,20 @@ export function useEmployeesData() {
     setIsReassignModalOpen(true);
   };
 
+  const handleOpenChangePasswordModal = (emp: Employee) => {
+    setChangingPasswordEmployee(emp);
+    setIsChangePasswordModalOpen(true);
+  };
+
+  const handleChangePasswordSuccess = (_emp: Employee, message: string) => {
+    showToast(message, 'success');
+    setIsChangePasswordModalOpen(false);
+    setChangingPasswordEmployee(null);
+  };
+
   const {
     handleSaveEmployee: executeSaveEmployee,
+    handleAssignExistingSuccess,
     handleConfirmDelete,
     handleChangeEmailSuccess,
     handleReassignFieldOfficeSuccess,
@@ -179,6 +196,7 @@ export function useEmployeesData() {
     liveFieldOffices,
     refetch,
     showToast,
+    setOnboardingResult,
     subView,
     viewingEmployee,
     setViewingEmployee,
@@ -241,21 +259,30 @@ export function useEmployeesData() {
     setIsChangeEmailModalOpen,
     changingEmailEmployee,
     setChangingEmailEmployee,
+    isChangePasswordModalOpen,
+    setIsChangePasswordModalOpen,
+    changingPasswordEmployee,
+    setChangingPasswordEmployee,
     isReassignModalOpen,
     setIsReassignModalOpen,
     reassigningEmployee,
     setReassigningEmployee,
     toastState,
     setToastState,
+    onboardingResult,
+    setOnboardingResult,
     handleOpenAddModal,
     handleOpenEditModal,
     handleOpenChangeEmailModal,
     handleChangeEmailSuccess,
+    handleOpenChangePasswordModal,
+    handleChangePasswordSuccess,
     handleOpenReassignModal,
     handleReassignFieldOfficeSuccess,
     handleOpenDetailsPage,
     handleOpenDeleteModal,
     handleSaveEmployee,
+    handleAssignExistingSuccess,
     handleConfirmDelete,
   };
 }

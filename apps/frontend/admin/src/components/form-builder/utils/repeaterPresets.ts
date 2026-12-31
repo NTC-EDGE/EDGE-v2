@@ -1,5 +1,16 @@
 import { RepeaterColumn } from "../types";
 
+export const DEFAULT_SINGLE_FREQUENCY_COLUMNS: RepeaterColumn[] = [
+  { id: "col-1", key: "frequency", label: "Frequency (MHz)", type: "text", placeholder: "e.g. 145.000", required: true },
+];
+
+export const DEFAULT_BULK_FREQUENCY_COLUMNS: RepeaterColumn[] = [
+  { id: "col-1", key: "frequency", label: "Frequency (MHz)", type: "text", placeholder: "e.g. 145.000", required: true },
+  { id: "col-2", key: "bandwidth", label: "Bandwidth", type: "text", placeholder: "e.g. 12.5 kHz", required: false },
+  { id: "col-3", key: "location", label: "Station / Location", type: "text", placeholder: "e.g. Manila, NCR", required: false },
+  { id: "col-4", key: "powerOutput", label: "Tx Power (W)", type: "text", placeholder: "e.g. 50 W", required: false },
+];
+
 export const DEFAULT_EQUIPMENT_COLUMNS: RepeaterColumn[] = [
   { id: "col-1", key: "equipmentType", label: "Equipment Type", type: "text", placeholder: "e.g. Transmitter / Transceiver", required: true },
   { id: "col-2", key: "make", label: "Make / Brand", type: "text", placeholder: "e.g. Motorola, Icom", required: true },

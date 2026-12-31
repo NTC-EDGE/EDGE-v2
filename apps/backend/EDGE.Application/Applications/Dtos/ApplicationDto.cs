@@ -24,6 +24,11 @@ public class ApplicationDto
     public string SubmissionMode { get; set; } = string.Empty;
     public string? DataEntryMethod { get; set; }
     public string? Remarks { get; set; }
+    public Guid? ServiceNoteId { get; set; }
+    public string? ServiceNotes { get; set; }
+    public string? DefaultServiceNotes { get; set; }
+    public bool IsServiceNotesLocked { get; set; }
+    public OfficerHandoffRemarkDto? LatestOfficerHandoff { get; set; }
     public Guid? UserId { get; set; }
     public bool IsGuest { get; set; }
     public bool IsPinned { get; set; }
@@ -78,9 +83,22 @@ public class ApplicationDto
     public List<ApplicationHistoryDto> Histories { get; set; } = new();
     public List<CorrectionAuditTrailDto> CorrectionAuditTrails { get; set; } = new();
     public Guid? RenewedFromApplicationId { get; set; }
+    public PriorLicenseSummaryDto? PriorLicenseSummary { get; set; }
     public bool HasActiveRenewal { get; set; }
     public Guid? ActiveRenewalApplicationId { get; set; }
     public string? ActiveRenewalReferenceNumber { get; set; }
+    public Guid? ModificationVariantId { get; set; }
+    public bool CanApplyForModification { get; set; }
+    public string? IssuanceApprovalStage { get; set; }
+    public Guid? IssuanceEndorsedToUserId { get; set; }
+    public string? IssuanceEndorsedToName { get; set; }
+    public string? IssuanceEndorsedToRole { get; set; }
+    public string? IssuancePreparedByName { get; set; }
+    public string? IssuanceChiefApprovedByName { get; set; }
+    public DateTime? IssuanceChiefApprovedAt { get; set; }
+    public string? IssuanceRdApprovedByName { get; set; }
+    public DateTime? IssuanceRdApprovedAt { get; set; }
+    public string? IssuanceReturnRemarks { get; set; }
     public List<IssuedDocumentDetailSummaryDto> IssuedDocumentDetails { get; set; } = new();
 }
 
@@ -91,6 +109,20 @@ public class FilingUserDto
     public string Email { get; set; } = string.Empty;
     public string AccountType { get; set; } = "Individual";
     public CompanyDetailDto? Company { get; set; }
+}
+
+public class PriorLicenseSummaryDto
+{
+    public Guid ApplicationId { get; set; }
+    public string? ReferenceNumber { get; set; }
+    public string? IssuingRegionName { get; set; }
+    public string? LicenseNumber { get; set; }
+    public string? DocumentType { get; set; }
+    public string? ServiceName { get; set; }
+    public string? CallSign { get; set; }
+    public DateTime? IssueDate { get; set; }
+    public DateTime? ExpiryDate { get; set; }
+    public string? Status { get; set; }
 }
 
 public class ApplicationServiceDto

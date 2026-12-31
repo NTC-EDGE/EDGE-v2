@@ -2,8 +2,13 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { useUser } from "@clerk/nextjs";
 import { safeAsync } from "@edge/api";
-import { useSystemConfigService, SystemConfig } from "@/services/systemConfigService";
+import {
+  useSystemConfigService,
+  SystemConfig,
+  SendTestEmailResult,
+} from "@/services/systemConfigService";
 import {
   Sliders,
   Shield,
@@ -11,6 +16,7 @@ import {
   UploadCloud,
   Power,
   Save,
+  Send,
   CheckCircle,
   Settings,
   Search,
@@ -29,6 +35,8 @@ import {
   ChevronUp,
 } from "lucide-react";
 import { ToastNotification, ToastMessage, getErrorMessage } from "@/components/ui/toast-notification";
+import { Button } from "@/components/ui/button";
+import { AdminPageHeader } from "@/components/ui/page-header";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
 import { ReportLogoBrandingSection } from "@/components/system-config/ReportLogoBrandingSection";
@@ -153,7 +161,7 @@ const CONFIG_DESCRIPTIONS: Record<string, string> = {
   MAX_FAILED_LOGINS: "Number of consecutive failed sign-in attempts before temporary account lockout.",
   EMAIL_ENABLED: "Master switch to enable or disable outbound SMTP email delivery across the portal.",
   SMTP_SERVER: "Outbound SMTP server hostname (e.g. smtp.ntc.gov.ph or smtp.gmail.com).",
-  SMTP_PORT: "Outbound SMTP server port (typically 587 for STARTTLS or 465 for SSL).",
+  SMTP_PORT: "Outbound SMTP server port (use 587 for STARTTLS; Port 465 implicit SSL is not supported).",
   SMTP_USE_SSL: "Enable SSL/TLS encryption for SMTP connections.",
   SMTP_USERNAME: "SMTP authentication username or account email address.",
   SMTP_PASSWORD: "SMTP authentication password or App Password.",
@@ -273,7 +281,8 @@ type PendingNavigationTarget = { type: "route"; href: string } | null;
 
 export default function SystemConfigPage() {
   const router = useRouter();
-  const { useSystemConfigs, updateSystemConfig } = useSystemConfigService();
+  const { useSystemConfigs, updateSystemConfig, sendTestEmail } = useSystemConfigService();
+  const { user: clerkUser } = useUser();
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Set<ConfigGroupId>>(() => new Set<ConfigGroupId>());
   const [searchCollapsedGroups, setSearchCollapsedGroups] = useState<Set<ConfigGroupId>>(() => new Set<ConfigGroupId>());
@@ -288,11 +297,23 @@ export default function SystemConfigPage() {
   const [saveSuccess, setSaveSuccess] = useState(false);
   const [isConfirmSaveOpen, setIsConfirmSaveOpen] = useState(false);
 
+  // Test email diagnostic state
+  const [testRecipientEmail, setTestRecipientEmail] = useState("");
+  const [isSendingTestEmail, setIsSendingTestEmail] = useState(false);
+  const [testEmailResult, setTestEmailResult] = useState<SendTestEmailResult | null>(null);
+
+  useEffect(() => {
+    const primaryEmail = clerkUser?.primaryEmailAddress?.emailAddress ?? "";
+    if (primaryEmail.length > 0 && testRecipientEmail.length === 0) {
+      setTestRecipientEmail(primaryEmail);
+    }
+  }, [clerkUser?.primaryEmailAddress?.emailAddress, testRecipientEmail.length]);
+
   // Unsaved changes navigation guard modal state
   const [pendingNavigation, setPendingNavigation] = useState<PendingNavigationTarget>(null);
 
   // Fetch all system configuration records at once so dirty tracking works across all tabs
-  const { data: responseData, mutate, error } = useSystemConfigs(1, 100);
+  const { data: responseData, mutate, error } = useSystemConfigs(1, 500);
 
   const configs: SystemConfig[] = useMemo(() => {
     if (Array.isArray(responseData)) return responseData;
@@ -520,10 +541,70 @@ export default function SystemConfigPage() {
     [matchingGroupsForSearch]
   );
 
+  const validatePendingEmailConfigs = useCallback(
+    (keys: string[]): string | null => {
+      if (keys.includes("SMTP_PORT")) {
+        const rawPort = (configsState["SMTP_PORT"] ?? "").trim();
+        if (rawPort.length > 0) {
+          const parsed = Number.parseInt(rawPort, 10);
+          if (!Number.isFinite(parsed) || String(parsed) !== rawPort || parsed < 1 || parsed > 65535) {
+            return "SMTP Port must be a number between 1 and 65535.";
+          }
+          if (parsed === 465) {
+            return "Port 465 (Implicit SSL) is not supported. Use Port 587 with STARTTLS.";
+          }
+        }
+      }
+
+      if (keys.includes("SMTP_FROM_EMAIL")) {
+        const rawFrom = (configsState["SMTP_FROM_EMAIL"] ?? "").trim();
+        if (rawFrom.length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawFrom)) {
+          return "Sender From Email Address must be a valid email address.";
+        }
+      }
+
+      for (const urlKey of ["CLIENT_PORTAL_BASE_URL", "INTERNAL_PORTAL_BASE_URL"]) {
+        if (keys.includes(urlKey)) {
+          const rawUrl = (configsState[urlKey] ?? "").trim();
+          if (rawUrl.length > 0) {
+            try {
+              const parsed = new URL(rawUrl);
+              if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+                return `${CONFIG_LABELS[urlKey] ?? urlKey} must start with http:// or https://.`;
+              }
+            } catch {
+              return `${CONFIG_LABELS[urlKey] ?? urlKey} must be a valid http:// or https:// URL.`;
+            }
+          }
+        }
+      }
+
+      return null;
+    },
+    [configsState]
+  );
+
   const executeSaveDirtyConfigs = async (afterSaveNavigation?: PendingNavigationTarget) => {
-    const keysToPersist = dirtyKeys;
+    const existingDbKeys = new Set(configs.map((c) => c.key));
+    const hasAnyEmailEdit = dirtyKeys.some((k) => KEY_TO_CATEGORY[k] === "Email");
+    const missingEmailDefaults = hasAnyEmailEdit
+      ? (CATEGORY_KEYS.Email ?? []).filter(
+          (k) => k !== "SMTP_PASSWORD" && !existingDbKeys.has(k) && !dirtyKeys.includes(k)
+        )
+      : [];
+    const keysToPersist = [...dirtyKeys, ...missingEmailDefaults].filter(
+      (k) => !(k === "SMTP_PASSWORD" && (configsState[k] ?? "").trim() === "********")
+    );
+
     if (keysToPersist.length === 0) {
       setIsConfirmSaveOpen(false);
+      return;
+    }
+
+    const validationError = validatePendingEmailConfigs(keysToPersist);
+    if (validationError !== null) {
+      setIsConfirmSaveOpen(false);
+      setToast({ message: validationError, type: "error" });
       return;
     }
 
@@ -533,10 +614,13 @@ export default function SystemConfigPage() {
     let hasError = false;
     let lastErrorMsg = "";
 
-    for (const key of keysToPersist) {
-      const valueToSave = configsState[key] ?? DEFAULT_CONFIG_VALUES[key];
-      const categoryForKey = KEY_TO_CATEGORY[key] ?? "General";
-      if (valueToSave !== undefined) {
+    const results = await Promise.all(
+      keysToPersist.map(async (key) => {
+        const valueToSave = configsState[key] ?? DEFAULT_CONFIG_VALUES[key];
+        const categoryForKey = KEY_TO_CATEGORY[key] ?? "General";
+        if (valueToSave === undefined) {
+          return null;
+        }
         const existingItem = configs.find((c) => c.key === key);
         const [, err] = await safeAsync(
           updateSystemConfig({
@@ -549,10 +633,14 @@ export default function SystemConfigPage() {
               `Global ${categoryForKey} configuration`,
           })
         );
-        if (err) {
-          hasError = true;
-          lastErrorMsg = getErrorMessage(err, "Failed to update configuration setting.");
-        }
+        return err;
+      })
+    );
+
+    for (const err of results) {
+      if (err) {
+        hasError = true;
+        lastErrorMsg = getErrorMessage(err, "Failed to update configuration setting.");
       }
     }
 
@@ -593,6 +681,73 @@ export default function SystemConfigPage() {
   const isEmailEnabled = (configsState["EMAIL_ENABLED"] ?? "true") === "true";
   const isSmtpSslEnabled = (configsState["SMTP_USE_SSL"] ?? "true") === "true";
 
+  const handleSendTestEmail = async () => {
+    const trimmedRecipient = testRecipientEmail.trim();
+    if (trimmedRecipient.length === 0 || !trimmedRecipient.includes("@")) {
+      setToast({ message: "Enter a valid recipient email address.", type: "error" });
+      return;
+    }
+
+    setIsSendingTestEmail(true);
+    setTestEmailResult(null);
+
+    const parsedPort = Number.parseInt((configsState["SMTP_PORT"] ?? "587").trim(), 10);
+    if (parsedPort === 465 && isSmtpSslEnabled) {
+      setToast({
+        message: "Port 465 (Implicit SSL) is not supported. Use Port 587 with STARTTLS.",
+        type: "error",
+      });
+      return;
+    }
+
+    const rawPasswordInput = configsState["SMTP_PASSWORD"] ?? "";
+    const passwordOverride =
+      rawPasswordInput.length > 0 && rawPasswordInput.trim() !== "********"
+        ? rawPasswordInput
+        : undefined;
+
+    const [res, err] = await safeAsync(
+      sendTestEmail({
+        recipientEmail: trimmedRecipient,
+        emailEnabled: isEmailEnabled,
+        smtpServer: (configsState["SMTP_SERVER"] ?? "").trim() || undefined,
+        smtpPort: Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 587,
+        useSsl: isSmtpSslEnabled,
+        smtpUsername: (configsState["SMTP_USERNAME"] ?? "").trim() || undefined,
+        smtpPassword: passwordOverride,
+        fromEmail: (configsState["SMTP_FROM_EMAIL"] ?? "").trim() || undefined,
+        fromName: (configsState["SMTP_FROM_NAME"] ?? "").trim() || undefined,
+      })
+    );
+
+    setIsSendingTestEmail(false);
+
+    if (err !== null || res === null) {
+      const errMsg = getErrorMessage(err, "Failed to send test email.");
+      setTestEmailResult({
+        succeeded: false,
+        simulated: false,
+        message: errMsg,
+        errorDetail: null,
+        resolvedHost: (configsState["SMTP_SERVER"] ?? "").trim() || null,
+        resolvedPort: Number.isFinite(parsedPort) ? parsedPort : 587,
+        useSsl: isSmtpSslEnabled,
+        fromAddress: (configsState["SMTP_FROM_EMAIL"] ?? "").trim() || null,
+        hasCredentials: Boolean((configsState["SMTP_USERNAME"] ?? "").trim()),
+        durationMs: 0,
+      });
+      setToast({ message: errMsg, type: "error" });
+      return;
+    }
+
+    setTestEmailResult(res);
+    if (res.succeeded && !res.simulated) {
+      setToast({ message: `Test email sent to ${trimmedRecipient}.`, type: "success" });
+    } else {
+      setToast({ message: res.message, type: "error" });
+    }
+  };
+
   const renewalMilestonesCount = (configsState["Renewal:DaysBeforeExpiration"] ?? "60,30,15,1,0")
     .split(",")
     .map((s) => s.trim())
@@ -627,58 +782,49 @@ export default function SystemConfigPage() {
   return (
     <div className="w-full pb-28 space-y-6 transition-colors duration-200">
       {/* ── 1. Page Header ─────────────────────────────────────────────────── */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-5 bg-gradient-to-br from-white via-white to-indigo-50/40 dark:from-slate-900 dark:via-slate-900 dark:to-indigo-950/30 p-4 sm:p-6 md:p-7 rounded-2xl border border-slate-200/90 dark:border-slate-800 backdrop-blur-md shadow-sm">
-        <div className="flex items-start sm:items-center gap-4">
-          <div className="p-3.5 bg-gradient-to-br from-indigo-600 to-indigo-500 text-white rounded-2xl shadow-lg shadow-indigo-600/25 shrink-0">
-            <Sliders className="h-7 w-7" />
-          </div>
-          <div>
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-2xl font-bold text-slate-900 dark:text-white tracking-tight">
-                System Configuration Center
-              </h1>
-              {hasUnsavedChanges ? (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
-                  <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
-                  {dirtyKeys.length} Unsaved {dirtyKeys.length === 1 ? "Change" : "Changes"}
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
-                  All Changes Saved
-                </span>
-              )}
-            </div>
-            <p className="text-sm text-slate-600 dark:text-slate-400 mt-1">
-              Manage global portal settings and configurations.
-            </p>
-          </div>
-        </div>
-
-        {/* Save Changes & Discard Buttons — Only visible when changes are made */}
-        {hasUnsavedChanges && (
-          <div className="flex flex-wrap items-center gap-2 sm:gap-3 self-end lg:self-center">
-            <button
-              type="button"
-              onClick={handleDiscardAllChanges}
-              disabled={isSaving}
-              className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-sm font-semibold transition-all disabled:opacity-50"
-            >
-              <RotateCcw className="h-4 w-4" />
-              <span>Discard</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setIsConfirmSaveOpen(true)}
-              disabled={isSaving}
-              className="flex items-center justify-center gap-2 px-6 py-2.5 bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-indigo-600 text-white rounded-xl text-sm font-bold transition-all shadow-lg shadow-indigo-600/25 disabled:opacity-50"
-            >
-              <Save className="h-4 w-4" />
-              <span>{isSaving ? "Saving..." : `Save Changes (${dirtyKeys.length})`}</span>
-            </button>
-          </div>
-        )}
-      </div>
+      <AdminPageHeader
+        title="System Configuration Center"
+        description="Manage global portal settings and configurations."
+        icon={Sliders}
+        accent="indigo"
+        badges={
+          hasUnsavedChanges ? (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+              <span className="h-1.5 w-1.5 rounded-full bg-amber-500 animate-pulse" />
+              {dirtyKeys.length} Unsaved {dirtyKeys.length === 1 ? "Change" : "Changes"}
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              All Changes Saved
+            </span>
+          )
+        }
+        actions={
+          hasUnsavedChanges ? (
+            <>
+              <button
+                type="button"
+                onClick={handleDiscardAllChanges}
+                disabled={isSaving}
+                className="flex items-center gap-2 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 rounded-xl text-sm font-semibold transition-all disabled:opacity-50"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>Discard</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setIsConfirmSaveOpen(true)}
+                disabled={isSaving}
+                className="flex items-center justify-center gap-2 px-5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-sm font-bold transition-all shadow-sm disabled:opacity-50"
+              >
+                <Save className="h-4 w-4" />
+                <span>{isSaving ? "Saving..." : `Save Changes (${dirtyKeys.length})`}</span>
+              </button>
+            </>
+          ) : undefined
+        }
+      />
 
       {/* ── 2. Live System Health & Status Strip ───────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -1217,7 +1363,7 @@ export default function SystemConfigPage() {
                     {
                       key: "SMTP_PASSWORD",
                       label: "SMTP Password / App Password",
-                      placeholder: "Enter SMTP password or app password",
+                      placeholder: "Leave blank to keep saved password, or enter a new password",
                       type: "password",
                     },
                     {
@@ -1287,7 +1433,7 @@ export default function SystemConfigPage() {
                       {renderModifiedBadge("SMTP_USE_SSL")}
                     </div>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Encrypts outbound SMTP traffic using TLS (port 587 STARTTLS or 465 SSL).
+                      Encrypts outbound SMTP traffic using STARTTLS (recommended: Port 587; Port 465 implicit SSL is unsupported).
                     </p>
                   </div>
 
@@ -1298,6 +1444,71 @@ export default function SystemConfigPage() {
                     disabledLabel="DISABLED"
                     onChange={(next) => handleChange("SMTP_USE_SSL", next ? "true" : "false")}
                   />
+                </div>
+
+                {/* Test Email Delivery Card */}
+                <div className="p-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <p className="text-sm font-bold text-slate-900 dark:text-white">
+                        Test Email Delivery
+                      </p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {dirtyCountByCategory.Email > 0
+                          ? "Tests your current form settings before saving."
+                          : "Sends a live test email using the active SMTP settings."}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+                    <input
+                      type="email"
+                      placeholder="Recipient email address"
+                      value={testRecipientEmail}
+                      onChange={(e) => setTestRecipientEmail(e.target.value)}
+                      className="flex-1 px-3.5 py-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-800 rounded-xl text-sm text-slate-900 dark:text-white focus:outline-none focus:border-indigo-500"
+                    />
+                    <Button
+                      type="button"
+                      onClick={() => void handleSendTestEmail()}
+                      loading={isSendingTestEmail}
+                      loadingText="Sending..."
+                      className="bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl px-4 h-10 shrink-0"
+                    >
+                      <Send className="h-4 w-4 mr-2" />
+                      Send Test Email
+                    </Button>
+                  </div>
+
+                  {testEmailResult !== null && (
+                    <div
+                      className={`p-3.5 rounded-xl border text-xs space-y-1 ${
+                        testEmailResult.succeeded && !testEmailResult.simulated
+                          ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-800 dark:text-emerald-300"
+                          : "bg-rose-500/10 border-rose-500/30 text-rose-800 dark:text-rose-300"
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 font-semibold">
+                        {testEmailResult.succeeded && !testEmailResult.simulated ? (
+                          <CheckCircle className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>{testEmailResult.message}</span>
+                      </div>
+                      {testEmailResult.errorDetail !== null && testEmailResult.errorDetail.length > 0 && (
+                        <p className="opacity-90 break-words">{testEmailResult.errorDetail}</p>
+                      )}
+                      {testEmailResult.resolvedHost !== null && testEmailResult.resolvedHost.length > 0 && (
+                        <p className="opacity-75 font-mono text-[11px]">
+                          {testEmailResult.resolvedHost}:{testEmailResult.resolvedPort} ·{" "}
+                          {testEmailResult.useSsl ? "TLS" : "Plain"} · From{" "}
+                          {testEmailResult.fromAddress ?? "n/a"} · {testEmailResult.durationMs}ms
+                        </p>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             </CollapsibleConfigGroup>

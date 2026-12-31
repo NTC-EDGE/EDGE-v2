@@ -8,6 +8,7 @@ import {
   buildReportLogoConfig,
   Fee,
   FeedbackDto,
+  formatElementsDisplayValue,
   OfficialReceiptDto,
   parseNtcCsmSurveyRatings,
   ReportLogoConfig,
@@ -175,6 +176,62 @@ export const STATUTORY_REPORTS_LIST: StatutoryReportMetadata[] = [
     ],
   },
   {
+    code: 'NTC-SOA-REG',
+    title: 'Statement of Account (SOA) Summary & Register Report',
+    subTitle: 'Regional Assessment & SOA Billing Register by Status, Intent & Service',
+    agency: 'National Telecommunications Commission (NTC)',
+    frequency: 'Monthly',
+    legalBasis: 'NTC Revenue Assessment & Billing Guidelines / GAM Vol. I',
+    description:
+      'Aggregated summary and detailed register of all Statements of Account issued in the period, filterable by SOA status, Regular vs Assessment-Only intent, service, and field office.',
+    category: 'Finance',
+    badgeColor: '#0369A1',
+    requiresDateRange: true,
+    filterType: 'soa-register',
+    formatOptions: [
+      {
+        id: 'standard',
+        label: 'Summary Matrix (By Status & Service)',
+        shortLabel: 'Summary Matrix',
+        description: 'KPI totals with SOA breakdown by status (Approved, For OP, Pending, Returned) and service.',
+      },
+      {
+        id: 'ntc-sheet',
+        label: 'Detailed SOA Register (Per SOA)',
+        shortLabel: 'Detailed Register',
+        description: 'Landscape register listing SOA number, date, payor, service, intent, status, linked OP, approver, and assessed amount.',
+      },
+    ],
+  },
+  {
+    code: 'NTC-OP-REG',
+    title: 'Order of Payment (OP) Summary & Register Report',
+    subTitle: 'Regional Order of Payment Billing, Collection & Balance Register',
+    agency: 'National Telecommunications Commission (NTC)',
+    frequency: 'Monthly',
+    legalBasis: 'COA GAM Vol. I Appendix 28 & NTC Treasury Billing Controls',
+    description:
+      'Aggregated summary and detailed register of Orders of Payment billed, paid, processing, or returned, showing collection rate, payment methods, Official Receipt numbers, and outstanding balances.',
+    category: 'Finance',
+    badgeColor: '#1D4ED8',
+    requiresDateRange: true,
+    filterType: 'op-register',
+    formatOptions: [
+      {
+        id: 'standard',
+        label: 'Summary Matrix (By Status, Method & Service)',
+        shortLabel: 'Summary Matrix',
+        description: 'KPI totals (Billed, Collected, Balance, Collection Rate) grouped by OP status, payment method, and service.',
+      },
+      {
+        id: 'ntc-sheet',
+        label: 'Detailed OP Register (Per OP)',
+        shortLabel: 'Detailed Register',
+        description: 'Landscape register listing OP number, SOA number, payor, status, payment method, OR number, date paid, due, paid, and balance.',
+      },
+    ],
+  },
+  {
     code: 'NTC-APP-SUM-EVAL',
     title: 'Application Summary Report by Evaluator',
     subTitle: 'Staff Productivity & Regional Regulatory Evaluator Audit',
@@ -199,6 +256,62 @@ export const STATUTORY_REPORTS_LIST: StatutoryReportMetadata[] = [
         label: 'NTC Sheet Format (12-Column + Summary)',
         shortLabel: 'NTC Sheet (+ Summary)',
         description: 'Official NTC Google Sheet layout with Full Address, Permit No., Date Paid, and bottom Summary counts.',
+      },
+    ],
+  },
+  {
+    code: 'NTC-STAFF-PROC',
+    title: 'Staff Application Processing Summary Report',
+    subTitle: 'Per-Officer Totals Across Evaluation, Accounting, Cashiering & Issuance',
+    agency: 'National Telecommunications Commission (NTC)',
+    frequency: 'Monthly',
+    legalBasis: 'Civil Service Commission SPMS & NTC Internal Processing Accountability',
+    description:
+      'Aggregated totals of applications processed per staff member across all internal roles (Evaluators, Accountants, Cashiers, Chiefs of EOD, Regional Directors, and Issuers), filterable by role, specific user, field office, and date range.',
+    category: 'Operations',
+    badgeColor: '#0F766E',
+    requiresDateRange: true,
+    filterType: 'officer',
+    formatOptions: [
+      {
+        id: 'standard',
+        label: 'Summary Matrix (Per Officer)',
+        shortLabel: 'Summary Matrix',
+        description: 'Per-officer counts across Evaluated, Endorsed, SOA Approved, Payments Verified, Issuance Approved, Issued, Returned, and Unique Applications.',
+      },
+      {
+        id: 'ntc-sheet',
+        label: 'Detailed Action Ledger (Per Application)',
+        shortLabel: 'Detailed Ledger',
+        description: 'Application-by-application ledger of processing actions for the selected role or officer.',
+      },
+    ],
+  },
+  {
+    code: 'NTC-EXP-AUTH',
+    title: 'Expired & Expiring Licenses, Permits & Certificates Report',
+    subTitle: 'Validity Aging & Renewal Monitoring Ledger',
+    agency: 'National Telecommunications Commission (NTC)',
+    frequency: 'Monthly',
+    legalBasis: 'Radio Control Act (Act 3846) & NTC Licensing Renewal Regulations',
+    description:
+      'Monitors expired and soon-to-expire released licenses, permits, certificates, and accreditations with filters by expiry window, document type, application/service, renewal status, and field office.',
+    category: 'Operations',
+    badgeColor: '#E11D48',
+    requiresDateRange: true,
+    filterType: 'application-expiry',
+    formatOptions: [
+      {
+        id: 'standard',
+        label: 'Summary & Expiry Aging Matrix',
+        shortLabel: 'Summary Matrix',
+        description: 'Aging summary grouped by document type and application/service (Expired, <=30d, 31-60d, 61-90d, Renewing).',
+      },
+      {
+        id: 'ntc-sheet',
+        label: 'Detailed Expired & Expiring Ledger',
+        shortLabel: 'Detailed Ledger',
+        description: 'Row-by-row register of licenses, permits, and certificates with issue/expiry dates, days overdue/remaining, and renewal status.',
       },
     ],
   },
@@ -1273,7 +1386,14 @@ export function filterApplicationsForStatutoryReport(
   if (reportCode === 'NTC-EXAM-MST-01' && options.scheduleFilter && options.scheduleFilter !== 'all') {
     const target = options.scheduleFilter.trim().toLowerCase();
     return applications.filter((app) => {
-      const label = (app.serviceVariantName ?? app.element ?? app.serviceName ?? '').trim().toLowerCase();
+      const label = (
+        app.serviceVariantName ||
+        formatElementsDisplayValue(app.element) ||
+        app.serviceName ||
+        ''
+      )
+        .trim()
+        .toLowerCase();
       return label === target || label.includes(target);
     });
   }
@@ -1799,9 +1919,9 @@ export function generateStatutoryCsv(
         const roomNum = Math.floor(i / 30) + 1;
         const room = `Room ${roomNum}`;
         const examClass =
-          c?.serviceVariantName ??
-          c?.element ??
-          c?.serviceName ??
+          c?.serviceVariantName ||
+          formatElementsDisplayValue(c?.element) ||
+          c?.serviceName ||
           'Radio Operator Examination (Commercial / Amateur)';
         const refNo = c?.applicationNumber ?? c?.referenceNumber ?? `EXM-${i + 1}`;
         const examineeName = (c?.applicants?.[0]?.name ?? c?.filingUser?.name ?? 'Candidate Name').toUpperCase();
@@ -2908,7 +3028,7 @@ function renderExamMasterlistHtml(
   const distinctClasses = Array.from(
     new Set(
       candidates
-        .map((c) => c.serviceVariantName ?? c.element ?? c.serviceName ?? '')
+        .map((c) => c.serviceVariantName || formatElementsDisplayValue(c.element) || c.serviceName || '')
         .filter((s) => s.trim().length > 0)
     )
   );
@@ -2920,7 +3040,11 @@ function renderExamMasterlistHtml(
   const rows = candidates.map((c, i) => {
     const name = (c?.applicants?.[0]?.name ?? c?.filingUser?.name ?? 'Candidate Name').toUpperCase();
     const refNo = c?.applicationNumber ?? c?.referenceNumber ?? `EXM-${i + 1}`;
-    const examClass = c?.serviceVariantName ?? c?.element ?? c?.serviceName ?? 'ROCE';
+    const examClass =
+      c?.serviceVariantName ||
+      formatElementsDisplayValue(c?.element) ||
+      c?.serviceName ||
+      'ROCE';
     return `
       <tr>
         <td style="border: 1px solid #000; padding: 6px; text-align: center; font-weight: bold;">${i + 1}</td>

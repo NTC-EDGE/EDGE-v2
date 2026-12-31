@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using FluentValidation;
 using MediatR;
 using Microsoft.AspNetCore.Builder;
@@ -8,8 +9,11 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 using EDGE.Application.Conversations.Commands.AddParticipants;
 using EDGE.Application.Conversations.Commands.CreateConversation;
+using EDGE.Application.Conversations.Commands.DeleteAttachment;
 using EDGE.Application.Conversations.Commands.RemoveParticipant;
 using EDGE.Application.Conversations.Commands.SendMessage;
+using EDGE.Application.Conversations.Commands.UploadAttachment;
+using EDGE.Application.Conversations.Queries.DownloadAttachment;
 using EDGE.Application.Conversations.Queries.GetConversations;
 using EDGE.Application.Conversations.Queries.GetMessages;
 
@@ -134,6 +138,109 @@ public static class ChatEndpoints
             var result = await mediator.Send(command);
             return Results.Ok(result);
         }).WithName("SendMessage").RequireAuthorization();
+
+        chat.MapPost("/conversations/{conversationId:guid}/attachments", async (
+            Guid conversationId,
+            [FromForm] IFormFile file,
+            IValidator<UploadChatAttachmentCommand> validator,
+            IMediator mediator) =>
+        {
+            using var stream = file?.OpenReadStream() ?? Stream.Null;
+            var command = new UploadChatAttachmentCommand(
+                ConversationId: conversationId,
+                FileStream: stream,
+                FileName: file?.FileName ?? string.Empty,
+                ContentType: file?.ContentType ?? string.Empty,
+                FileSizeBytes: file?.Length ?? 0
+            );
+
+            var valResult = await validator.ValidateAsync(command);
+            if (!valResult.IsValid)
+            {
+                return Results.ValidationProblem(valResult.ToDictionary());
+            }
+
+            try
+            {
+                var result = await mediator.Send(command);
+                return Results.Created(result.StoragePath, result);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { message = ex.Message });
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Results.Forbid();
+            }
+            catch (InvalidOperationException ex)
+            {
+                return Results.BadRequest(new { message = ex.Message });
+            }
+        })
+        .DisableAntiforgery()
+        .RequireRateLimiting(EDGE.Api.Services.RateLimitPolicies.FileUpload)
+        .WithName("UploadChatAttachment")
+        .RequireAuthorization();
+
+        chat.MapGet("/conversations/{conversationId:guid}/attachments/{fileId:guid}", async (
+            Guid conversationId,
+            Guid fileId,
+            IMediator mediator) =>
+        {
+            try
+            {
+                var fileData = await mediator.Send(new DownloadChatAttachmentQuery(conversationId, fileId));
+                var contentType = string.IsNullOrWhiteSpace(fileData.ContentType)
+                    ? "application/octet-stream"
+                    : fileData.ContentType;
+                return Results.File(
+                    fileStream: fileData.FileStream,
+                    contentType: contentType,
+                    fileDownloadName: fileData.FileName,
+                    enableRangeProcessing: true);
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { message = ex.Message });
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Results.Forbid();
+            }
+        })
+        .WithName("DownloadChatAttachment")
+        .RequireAuthorization();
+
+        chat.MapDelete("/conversations/{conversationId:guid}/attachments/{fileId:guid}", async (
+            Guid conversationId,
+            Guid fileId,
+            IValidator<DeleteChatAttachmentCommand> validator,
+            IMediator mediator) =>
+        {
+            var command = new DeleteChatAttachmentCommand(conversationId, fileId);
+            var valResult = await validator.ValidateAsync(command);
+            if (!valResult.IsValid)
+            {
+                return Results.ValidationProblem(valResult.ToDictionary());
+            }
+
+            try
+            {
+                var deleted = await mediator.Send(command);
+                return Results.Ok(new { success = deleted });
+            }
+            catch (KeyNotFoundException ex)
+            {
+                return Results.NotFound(new { message = ex.Message });
+            }
+            catch (UnauthorizedAccessException)
+            {
+                return Results.Forbid();
+            }
+        })
+        .WithName("DeleteChatAttachment")
+        .RequireAuthorization();
 
         chat.MapPost("/conversations/{conversationId:guid}/read", async (
             Guid conversationId,

@@ -195,7 +195,7 @@ public class WorkflowAuditLoggingTests
         result.Succeeded.Should().BeTrue();
         capturedHistory.Should().NotBeNull();
         capturedHistory!.FromStatus.Should().Be(ApplicationStatus.PendingPayment);
-        capturedHistory.ToStatus.Should().Be(ApplicationStatus.ForAccountant);
+        capturedHistory.ToStatus.Should().Be(ApplicationStatus.ReturnedForOp);
         capturedHistory.Action.Should().Be("OP Returned to Accountant");
         capturedHistory.StaffName.Should().Be("Ana Cruz");
         capturedHistory.StaffRole.Should().Be("Cashier");

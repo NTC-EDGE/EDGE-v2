@@ -23,6 +23,7 @@ import {
   filterVisibleRequirementsForTenant,
   filterVisibleTenantsForService,
   filterVisibleVariantsForTenant,
+  isAssessmentApplicationsAllowedForTenant,
   isCombinationApplicationsAllowedForTenant,
   parseClientServiceVisibility,
 } from "../helpers/serviceVisibilityHelper";
@@ -157,7 +158,15 @@ export function useGeneralServiceWizard(
   const [offices, setOffices] = useState<OfficeInfo[]>([]);
   const [loadingOffices, setLoadingOffices] = useState(false);
 
-  const { data: clientVisibilityRaw } = api.useQuery<unknown>("/api/v2/services/client-visibility");
+  const { data: clientVisibilityRaw, mutate: mutateClientVisibility } = api.useQuery<unknown>(
+    "/api/v2/services/client-visibility",
+    {
+      revalidateOnFocus: true,
+      revalidateOnReconnect: true,
+      revalidateOnMount: true,
+      dedupingInterval: 1000,
+    }
+  );
   const clientVisibility = React.useMemo(
     () => parseClientServiceVisibility(clientVisibilityRaw),
     [clientVisibilityRaw]
@@ -172,6 +181,29 @@ export function useGeneralServiceWizard(
     () => isCombinationApplicationsAllowedForTenant(selectedRegionId, clientVisibility),
     [selectedRegionId, clientVisibility]
   );
+
+  const isClientVisibilityLoaded = clientVisibilityRaw !== undefined;
+  const allowAssessmentApplications = React.useMemo(() => {
+    if (!isClientVisibilityLoaded || selectedRegionId.trim().length === 0) {
+      return false;
+    }
+    return isAssessmentApplicationsAllowedForTenant(selectedRegionId, clientVisibility);
+  }, [isClientVisibilityLoaded, selectedRegionId, clientVisibility]);
+
+  // Revalidate regional client-visibility rules whenever the user changes Regional Office
+  React.useEffect(() => {
+    if (selectedRegionId.trim().length > 0) {
+      void mutateClientVisibility();
+    }
+  }, [selectedRegionId, mutateClientVisibility]);
+
+  // If the user switches to a Regional Office that has disabled Applications for Assessment,
+  // automatically reset filingIntent back to Regular (Official Application).
+  React.useEffect(() => {
+    if (!allowAssessmentApplications && filingIntent === "AssessmentOnly") {
+      setFilingIntent("Regular");
+    }
+  }, [allowAssessmentApplications, filingIntent]);
 
   // If the user switches to a Regional Office where Combination Applications are disabled (default),
   // automatically clear any combination modifiers so each action is filed separately.
@@ -197,15 +229,7 @@ export function useGeneralServiceWizard(
 
   React.useEffect(() => {
     if (rawTenants.length === 0) return;
-    if (tenants.length > 0) {
-      const isCurrentVisible = tenants.some((t) => t.id === selectedRegionId);
-      if (!selectedRegionId || !isCurrentVisible) {
-        const firstTenant = tenants[0];
-        if (firstTenant !== undefined) {
-          setSelectedRegionId(firstTenant.id);
-        }
-      }
-    } else if (selectedRegionId) {
+    if (selectedRegionId && !tenants.some((t) => t.id === selectedRegionId)) {
       setSelectedRegionId("");
     }
   }, [rawTenants.length, tenants, selectedRegionId]);
@@ -888,9 +912,7 @@ export function useGeneralServiceWizard(
           officeList = res.items;
         }
         setOffices(officeList);
-        if (officeList.length > 0) {
-          setSelectedOfficeId(officeList[0].id);
-        } else {
+        if (selectedOfficeId && !officeList.some((o) => o.id === selectedOfficeId)) {
           setSelectedOfficeId("");
         }
       } catch (err) {
@@ -939,23 +961,32 @@ export function useGeneralServiceWizard(
       }
     }
 
-    const cohortElementId =
-      activeApplicant.selectedElementId ||
-      applicants.find((a) => Boolean(a.selectedElementId))?.selectedElementId;
-    const normalizedApplicants = applicants.map((app) => ({
-      ...app,
-      selectedVariantId: app.selectedVariantId || effectiveVariantId || undefined,
-      secondaryServiceVariantId: allowCombinationApplications
-        ? (app.secondaryServiceVariantId || effectiveSecondaryVariantId || undefined)
-        : undefined,
-      includeModification: allowCombinationApplications
-        ? (app.includeModification ?? effectiveIncludeModification)
-        : false,
-      includeDuplicate: allowCombinationApplications
-        ? (app.includeDuplicate ?? effectiveIncludeDuplicate)
-        : false,
-      selectedElementId: app.selectedElementId || cohortElementId || undefined,
-    }));
+    const cohortElementSource =
+      (activeApplicant.selectedElementId ? activeApplicant : undefined) ??
+      applicants.find((a) => Boolean(a.selectedElementId));
+    const cohortElementId = cohortElementSource?.selectedElementId;
+    const cohortElementVariantId = cohortElementSource?.selectedVariantId;
+
+    const normalizedApplicants = applicants.map((app) => {
+      const resolvedVariantId = app.selectedVariantId || effectiveVariantId || undefined;
+      const canInheritCohortElement =
+        Boolean(cohortElementId) &&
+        (!cohortElementVariantId || !resolvedVariantId || String(cohortElementVariantId) === String(resolvedVariantId));
+      return {
+        ...app,
+        selectedVariantId: resolvedVariantId,
+        secondaryServiceVariantId: allowCombinationApplications
+          ? (app.secondaryServiceVariantId || effectiveSecondaryVariantId || undefined)
+          : undefined,
+        includeModification: allowCombinationApplications
+          ? (app.includeModification ?? effectiveIncludeModification)
+          : false,
+        includeDuplicate: allowCombinationApplications
+          ? (app.includeDuplicate ?? effectiveIncludeDuplicate)
+          : false,
+        selectedElementId: app.selectedElementId || (canInheritCohortElement ? cohortElementId : undefined),
+      };
+    });
 
     const prepareApplicantForSerialization = (app: GeneralApplicantData) => {
       const emptyVisibleFields: Array<{
@@ -1172,7 +1203,7 @@ export function useGeneralServiceWizard(
     const payload = {
       tenantId: selectedRegionId,
       submissionMode: appMode === "BULK" || mappedApplicants.length > 1 ? "Bulk" : "Single",
-      intent: filingIntent,
+      intent: allowAssessmentApplications ? filingIntent : "Regular",
       serviceId: service.id,
       fieldOfficeId: selectedOfficeId,
       serviceVariantId: effectiveVariantId || null,
@@ -1272,6 +1303,7 @@ export function useGeneralServiceWizard(
     variantRequirements,
     loadingRequirements,
     allowCombinationApplications,
+    allowAssessmentApplications,
     isConfirmModalOpen,
     setIsConfirmModalOpen,
     isAgreedToTerms,

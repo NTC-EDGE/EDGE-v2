@@ -29,6 +29,10 @@ import {
   hasExplicitAccountantClaim,
   hasExplicitCashierClaim,
 } from "../data/officerResolutionHelpers";
+import {
+  getIssuanceStageBadge,
+  resolveIssuanceApprovalStage,
+} from "../utils/issuanceApprovalHelpers";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -63,46 +67,22 @@ function isSubjectForPayment(app: ApplicationData): boolean {
   );
 }
 
-function isReturnedToApplicant(application: ApplicationData): boolean {
-  if (application.status.toLowerCase() !== "returned") return false;
-  const noteLower = (application.note ?? "").toLowerCase();
-  if (
-    noteLower.includes("returned by accountant") ||
-    noteLower.includes("soa returned") ||
-    noteLower.includes("returned by cashier")
-  ) {
-    return false;
-  }
-  if (noteLower.includes("notice of discrepancy") || noteLower.includes("returned with notice")) {
-    return true;
-  }
-  if (application.history && application.history.length > 0) {
-    const latestReturn = [...application.history]
-      .reverse()
-      .find((h) => h.status?.toLowerCase() === "returned" || h.action.toLowerCase().includes("return"));
-    if (latestReturn) {
-      const act = latestReturn.action.toLowerCase();
-      const rem = (latestReturn.remarks ?? "").toLowerCase();
-      if (
-        act.includes("accountant") ||
-        act.includes("soa") ||
-        rem.includes("returned by accountant")
-      ) {
-        return false;
-      }
-    }
-  }
-  return true;
-}
-
 function formatStatusDisplay(application: ApplicationData): string {
   const s = application.status.toLowerCase();
   if (s === "foraccountant") return "FOR ORDER OF PAYMENT";
+  if (s === "returnedforop") return "RETURNED FOR OP";
+  if (s === "returnedforevaluation") return "RETURNED FOR EVALUATION";
   if (s === "pendingpayment" || isSubjectForPayment(application)) return "FOR PAYMENT";
   if (s === "submitted") return "FOR EVALUATION";
   if (s === "evaluating") return "EVALUATING";
-  if (s === "forissuance") return "FOR ISSUANCE";
-  if (s === "returned") return isReturnedToApplicant(application) ? "RETURNED TO CLIENT" : "RETURNED";
+  if (s === "forissuance") {
+    const stage = resolveIssuanceApprovalStage(application);
+    if (stage !== null && stage !== "Released") {
+      return getIssuanceStageBadge(stage).shortLabel;
+    }
+    return "FOR ISSUANCE";
+  }
+  if (s === "returned") return "RETURNED TO CLIENT";
   if (s === "completed" || s === "approved") return "COMPLETE";
   return application.status.toUpperCase();
 }
@@ -110,12 +90,21 @@ function formatStatusDisplay(application: ApplicationData): string {
 function getStatusStyle(application: ApplicationData): { bg: string; text: string } {
   const s = application.status.toLowerCase();
   if (s === "foraccountant") return { bg: '#4F46E5', text: COLORS.neutral.white };
+  if (s === "returnedforop") return { bg: '#7C3AED', text: COLORS.neutral.white };
+  if (s === "returnedforevaluation") return { bg: '#D97706', text: COLORS.neutral.white };
   if (s === "pendingpayment" || isSubjectForPayment(application)) return { bg: '#16A34A', text: COLORS.neutral.white };
   if (s === "completed" || s === "approved") return { bg: COLORS.brand[800],    text: COLORS.neutral.white };
   if (s === "evaluating")                   return { bg: COLORS.semantic.warning, text: COLORS.neutral.white };
   if (s === "submitted")                    return { bg: COLORS.semantic.info,    text: COLORS.neutral.white };
   if (s === "returned")                     return { bg: COLORS.semantic.error,   text: COLORS.neutral.white };
-  if (s === "forissuance")                  return { bg: '#059669',               text: COLORS.neutral.white };
+  if (s === "forissuance") {
+    const stage = resolveIssuanceApprovalStage(application);
+    if (stage !== null && stage !== "Released") {
+      const badge = getIssuanceStageBadge(stage);
+      return { bg: badge.bg, text: badge.text };
+    }
+    return { bg: '#059669', text: COLORS.neutral.white };
+  }
   if (s === "draft")                        return { bg: COLORS.neutral[400],     text: COLORS.neutral.white };
   return { bg: COLORS.neutral[200], text: COLORS.neutral[700] };
 }
@@ -209,14 +198,14 @@ export function ActivityCard({
     }
 
     const st = application.status.toLowerCase();
-    if (st === "evaluating" || st === "returned") {
+    if (st === "evaluating" || st === "returnedforevaluation" || st === "returned") {
       const name =
         evaluatingOfficer ||
         application.evaluatingOfficer ||
         (!isGenericOfficer(application.assignedTo, application.office)
           ? application.assignedTo
           : "Unassigned");
-      const prefix = st === "returned" ? "Evaluator" : "Evaluating";
+      const prefix = st === "returned" || st === "returnedforevaluation" ? "Evaluator" : "Evaluating";
       return {
         label: `${prefix}: ${name}`,
         icon: isEvaluatedByOther ? ("lock" as const) : ("user-check" as const),
@@ -225,7 +214,7 @@ export function ActivityCard({
       };
     }
 
-    if (st === "foraccountant") {
+    if (st === "foraccountant" || st === "returnedforop") {
       const hasAccountantClaim = hasExplicitAccountantClaim(application.history);
 
       const isAssignedEvaluator = Boolean(
@@ -366,10 +355,15 @@ export function ActivityCard({
 
   const isBulk =
     application.applicationType === "BULK" ||
+    (application.applicantCount !== undefined && application.applicantCount > 1) ||
     (application.applicantsList !== undefined && application.applicantsList.length > 1);
 
   const totalApplicants = isBulk
-    ? (application.applicantsList && application.applicantsList.length > 0 ? application.applicantsList.length : 1)
+    ? (application.applicantsList && application.applicantsList.length > 0
+        ? application.applicantsList.length
+        : (application.applicantCount !== undefined && application.applicantCount > 0
+            ? application.applicantCount
+            : 1))
     : 1;
 
   const initials    = getAvatarInitials(displayFilingName);

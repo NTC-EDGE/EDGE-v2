@@ -1,7 +1,9 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   View,
   Text,
+  Image,
   StyleSheet,
   Pressable,
   TextInput,
@@ -9,10 +11,87 @@ import {
   Dimensions,
   Platform,
 } from 'react-native';
+import { ChatAttachment, storageService } from '@edge/api';
 import { Button, ConfirmationModal, Icon, SHADOWS, useTheme } from '@edge/ui';
 import { ExtendedChatMessage } from '../hooks/useChatMessages';
+import { formatAttachmentSize, isImageAttachment } from '../utils/chatAttachmentUtils';
 
 const QUICK_REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🎉', '🔥', '👏'];
+const attachmentThumbnailCache = new Map<string, string>();
+
+const ChatImageThumbnail: React.FC<{
+  attachment: ChatAttachment;
+  onPress: () => void;
+}> = ({ attachment, onPress }) => {
+  const { colors, isDark } = useTheme();
+  const [imageUri, setImageUri] = useState<string | null>(
+    () => attachmentThumbnailCache.get(attachment.storagePath) ?? null
+  );
+  const [isLoading, setIsLoading] = useState<boolean>(imageUri === null);
+
+  useEffect(() => {
+    const cached = attachmentThumbnailCache.get(attachment.storagePath);
+    if (cached !== undefined) {
+      setImageUri(cached);
+      setIsLoading(false);
+      return;
+    }
+
+    if (Platform.OS !== 'web') {
+      setImageUri(attachment.storagePath);
+      setIsLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setIsLoading(true);
+    void (async () => {
+      try {
+        const [blob, err] = await storageService.downloadFileByUrl(attachment.storagePath);
+        if (cancelled || err !== null || blob === null) return;
+        const objectUrl = URL.createObjectURL(blob);
+        attachmentThumbnailCache.set(attachment.storagePath, objectUrl);
+        setImageUri(objectUrl);
+      } catch {
+        // Leave imageUri null on error; fallback card still opens preview/download
+      } finally {
+        if (!cancelled) {
+          setIsLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [attachment.storagePath]);
+
+  return (
+    <Pressable onPress={onPress} style={styles.imageAttachmentWrap} accessibilityLabel={`Preview ${attachment.fileName}`}>
+      {isLoading ? (
+        <View
+          style={[
+            styles.imageAttachmentFallback,
+            { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)' },
+          ]}
+        >
+          <ActivityIndicator size="small" color={colors.brand.primary} />
+        </View>
+      ) : imageUri !== null ? (
+        <Image source={{ uri: imageUri }} style={styles.imageAttachmentThumb} resizeMode="cover" />
+      ) : (
+        <View
+          style={[
+            styles.imageAttachmentFallback,
+            { backgroundColor: isDark ? 'rgba(255,255,255,0.08)' : 'rgba(15,23,42,0.06)' },
+          ]}
+        >
+          <Icon name="image" size={20} color={colors.textMuted} />
+        </View>
+      )}
+    </Pressable>
+  );
+};
 
 interface MessageBubbleProps {
   message: ExtendedChatMessage;
@@ -22,6 +101,7 @@ interface MessageBubbleProps {
   onEdit?: (messageId: string, newContent: string) => void;
   onUnsend?: (messageId: string) => void;
   onReact?: (messageId: string, emoji: string) => void;
+  onOpenAttachment?: (attachment: ChatAttachment) => void;
 }
 
 export const MessageBubble: React.FC<MessageBubbleProps> = ({
@@ -32,6 +112,7 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
   onEdit,
   onUnsend,
   onReact,
+  onOpenAttachment,
 }) => {
   const { colors, isDark } = useTheme();
   const [isEditing, setIsEditing] = useState<boolean>(false);
@@ -229,14 +310,97 @@ export const MessageBubble: React.FC<MessageBubbleProps> = ({
               </View>
             </View>
           ) : (
-            <Text
-              style={[
-                styles.messageText,
-                { color: isCurrentUser ? '#FFFFFF' : colors.text },
-              ]}
-            >
-              {message.content}
-            </Text>
+            <>
+              {Array.isArray(message.attachments) && message.attachments.length > 0 && (
+                <View style={styles.attachmentsContainer}>
+                  {message.attachments.map((att, idx) => {
+                    const isImg = isImageAttachment(att.mimeType, att.fileName);
+                    const key = att.id || `${att.storagePath}-${idx}`;
+                    if (isImg) {
+                      return (
+                        <ChatImageThumbnail
+                          key={key}
+                          attachment={att}
+                          onPress={() => onOpenAttachment?.(att)}
+                        />
+                      );
+                    }
+                    return (
+                      <Pressable
+                        key={key}
+                        onPress={() => onOpenAttachment?.(att)}
+                        style={({ pressed }) => [
+                          styles.fileAttachmentCard,
+                          {
+                            backgroundColor: isCurrentUser
+                              ? 'rgba(255,255,255,0.16)'
+                              : isDark
+                                ? 'rgba(255,255,255,0.06)'
+                                : '#FFFFFF',
+                            borderColor: isCurrentUser ? 'rgba(255,255,255,0.28)' : colors.border,
+                          },
+                          pressed && { opacity: 0.85 },
+                        ]}
+                        accessibilityLabel={`Open attachment ${att.fileName}`}
+                      >
+                        <View
+                          style={[
+                            styles.fileAttachmentIconBox,
+                            {
+                              backgroundColor: isCurrentUser
+                                ? 'rgba(255,255,255,0.22)'
+                                : isDark
+                                  ? 'rgba(59,130,246,0.16)'
+                                  : '#EFF6FF',
+                            },
+                          ]}
+                        >
+                          <Icon
+                            name="file-text"
+                            size={16}
+                            color={isCurrentUser ? '#FFFFFF' : colors.brand.primary}
+                          />
+                        </View>
+                        <View style={styles.fileAttachmentMeta}>
+                          <Text
+                            style={[
+                              styles.fileAttachmentName,
+                              { color: isCurrentUser ? '#FFFFFF' : colors.text },
+                            ]}
+                            numberOfLines={1}
+                          >
+                            {att.fileName}
+                          </Text>
+                          <Text
+                            style={[
+                              styles.fileAttachmentSize,
+                              { color: isCurrentUser ? 'rgba(255,255,255,0.75)' : colors.textMuted },
+                            ]}
+                          >
+                            {formatAttachmentSize(att.fileSizeBytes)}
+                          </Text>
+                        </View>
+                        <Icon
+                          name="download"
+                          size={14}
+                          color={isCurrentUser ? 'rgba(255,255,255,0.85)' : colors.textMuted}
+                        />
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              )}
+              {message.content.trim().length > 0 && (
+                <Text
+                  style={[
+                    styles.messageText,
+                    { color: isCurrentUser ? '#FFFFFF' : colors.text },
+                  ]}
+                >
+                  {message.content}
+                </Text>
+              )}
+            </>
           )}
 
           <View style={styles.metaRow}>
@@ -687,5 +851,65 @@ const styles = StyleSheet.create({
   menuItemText: {
     fontSize: 13,
     fontWeight: '500',
+  },
+  attachmentsContainer: {
+    gap: 6,
+    marginBottom: 4,
+  },
+  imageAttachmentWrap: {
+    borderRadius: 10,
+    overflow: 'hidden',
+    ...Platform.select({
+      web: {
+        cursor: 'pointer',
+      },
+    }),
+  },
+  imageAttachmentThumb: {
+    width: 220,
+    height: 156,
+    borderRadius: 10,
+  },
+  imageAttachmentFallback: {
+    width: 220,
+    height: 110,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fileAttachmentCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    borderWidth: 1,
+    minWidth: 190,
+    maxWidth: 260,
+    ...Platform.select({
+      web: {
+        cursor: 'pointer',
+      },
+    }),
+  },
+  fileAttachmentIconBox: {
+    width: 32,
+    height: 32,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fileAttachmentMeta: {
+    flex: 1,
+    minWidth: 0,
+  },
+  fileAttachmentName: {
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  fileAttachmentSize: {
+    fontSize: 11,
+    marginTop: 1,
   },
 });

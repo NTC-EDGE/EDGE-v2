@@ -1,6 +1,7 @@
 import { Icon } from '@edge/ui';
 import { NTCService } from '../../../data/servicesData';
 import { TenantInfo, OfficeInfo, GeneralApplicantData, ServiceRequirementItem } from '../../hooks/useGeneralServiceWizard';
+import { UploadedFileItem } from '../../../../../shared/utils/uploadSlotHelpers';
 
 export interface GeneralReviewSubmitStepProps {
   service: NTCService;
@@ -18,7 +19,12 @@ export interface GeneralReviewSubmitStepProps {
   selectedScheduleId?: string | null;
   filingIntent?: 'Regular' | 'AssessmentOnly';
   onFilingIntentChange?: (intent: 'Regular' | 'AssessmentOnly') => void;
+  allowAssessmentApplications?: boolean;
   onSelectApplicant?: (idx: number) => void;
+  onUpdateUpload?: (
+    key: string,
+    file: UploadedFileItem | UploadedFileItem[]
+  ) => void;
 }
 
 export interface PreviewFileObject {

@@ -32,6 +32,7 @@ import {
 } from "../utils/variantConditionUtils";
 import { ToastMessage } from "@/components/ui/toast-notification";
 import { useFormBuilderService } from "@/services/formBuilderService";
+import { useFeesService } from "@/services/feesService";
 import { PendingNavState } from "./useFormSaveAndNavigation";
 
 export interface BlockedDeletionNotice {
@@ -89,6 +90,13 @@ export function useBuilderFieldActions(params: {
     setBlockedDeletion,
     isDirty,
   } = params;
+
+  const { useFormFieldFeeRuleLinks } = useFeesService();
+  const { data: formFeeLinks = [] } = useFormFieldFeeRuleLinks(
+    activeForm?.serviceId ?? null,
+    activeForm?.id ?? null,
+    Boolean(activeForm?.serviceId || activeForm?.id)
+  );
 
   const isDedicatedVariantLoaded = Boolean(
     selectedVariant && selectedVariant !== "ALL" && activeForm?.serviceVariantId
@@ -576,6 +584,16 @@ export function useBuilderFieldActions(params: {
         ? deleteFieldWithSection(activeForm.fields, id)
         : deleteFieldOrSectionForVariant(activeForm.fields, id, selectedVariant, allVariantNames);
 
+      const remainingIds = new Set(fields.map((f) => f.id.toLowerCase()));
+      const removedFieldIds = activeForm.fields
+        .filter((f) => !remainingIds.has(f.id.toLowerCase()))
+        .map((f) => f.id.toLowerCase());
+      const impactedRuleIds = new Set(
+        formFeeLinks
+          .filter((l) => l.fieldId && removedFieldIds.includes(l.fieldId.toLowerCase()))
+          .map((l) => l.ruleId)
+      );
+
       if (selectedFieldId !== null && !fields.some((f) => f.id === selectedFieldId)) {
         setSelectedFieldId(null);
       }
@@ -585,11 +603,16 @@ export function useBuilderFieldActions(params: {
         setMasterBaseForm?.(nextForm);
       }
       setIsDirty(true);
-      if (forceDeleteAllVariants) {
-        const label =
-          id === "default-section"
-            ? "General Information"
-            : deletedItem?.sectionTitle || deletedItem?.label || "item";
+      const label =
+        id === "default-section"
+          ? "General Information"
+          : deletedItem?.sectionTitle || deletedItem?.label || "item";
+      if (impactedRuleIds.size > 0) {
+        setToast({
+          message: `Removed "${label}" — ${impactedRuleIds.size} fee rule(s) will be flagged for sync review after saving.`,
+          type: "info",
+        });
+      } else if (forceDeleteAllVariants) {
         setToast({
           message: `Removed "${label}" from the Base Form. Click Save Changes to persist across variants.`,
           type: "info",
@@ -598,6 +621,7 @@ export function useBuilderFieldActions(params: {
     },
     [
       activeForm,
+      formFeeLinks,
       originalFormRef,
       selectedFieldId,
       selectedVariant,

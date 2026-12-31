@@ -2,6 +2,15 @@ import React from 'react';
 import { View, Text } from 'react-native';
 import { TYPOGRAPHY } from '@edge/ui';
 import {
+  extractHumanReadableOptionOrObject,
+  formatDisplayScalar,
+  FormDisplayOption,
+  isPlaceholderDisplayValue,
+  isStrictPreviewFileObject,
+  resolveOptionLabel,
+  unwrapJsonValue,
+} from '@edge/api';
+import {
   formatFieldKey,
   isRecord,
   extractSerialNumbers,
@@ -16,33 +25,52 @@ interface JsonTableSummaryRowProps {
   repeaterColumns?: PreviewRepeaterColumnDef[];
 }
 
+interface ResolvedRepeaterEntry {
+  key: string;
+  label: string;
+  value: unknown;
+  type?: string;
+  options?: FormDisplayOption[];
+}
+
+const COLUMN_ALIAS_GROUPS: readonly (readonly string[])[] = [
+  ['devicetype', 'typeofequipmentdevice', 'deviceequipmenttype', 'deviceequipment', 'equipmenttype'],
+  ['maketypemodel', 'nametypemodel', 'make_type_model', 'typemodel'],
+  ['equipmentserials', 'serialnumbers', 'serialnumber', 'serial_number', 'serials'],
+  ['stationclass', 'classofstation', 'station_class', 'class_of_station'],
+];
+
+function normalizeKeyToken(k: string): string {
+  return k.toLowerCase().replace(/[-_\s]/g, '');
+}
+
+function findMatchingRowKey(colKey: string, rowKeys: string[]): string | undefined {
+  const exact = rowKeys.find((rk) => rk === colKey || rk.toLowerCase() === colKey.toLowerCase());
+  if (exact !== undefined) return exact;
+
+  const colNorm = normalizeKeyToken(colKey);
+  const normMatch = rowKeys.find((rk) => normalizeKeyToken(rk) === colNorm);
+  if (normMatch !== undefined) return normMatch;
+
+  const aliasGroup = COLUMN_ALIAS_GROUPS.find((group) => group.includes(colNorm));
+  if (aliasGroup !== undefined) {
+    return rowKeys.find((rk) => aliasGroup.includes(normalizeKeyToken(rk)));
+  }
+
+  return undefined;
+}
+
 function getRowStringValues(raw: unknown): string[] {
   if (raw === null || raw === undefined) return [];
-  if (typeof raw === 'boolean') return [raw ? 'true' : 'false'];
-  if (typeof raw === 'number') return [String(raw)];
-  if (Array.isArray(raw)) {
-    return raw
-      .map((item) => (typeof item === 'string' ? item.trim() : String(item).trim()))
-      .filter(Boolean);
+  const unwrapped = unwrapJsonValue(raw, 2);
+  if (unwrapped === null || unwrapped === undefined) return [];
+  if (typeof unwrapped === 'boolean') return [unwrapped ? 'true' : 'false'];
+  if (typeof unwrapped === 'number') return [String(unwrapped)];
+  if (Array.isArray(unwrapped)) {
+    return unwrapped.map((item) => formatDisplayScalar(item)).filter(Boolean);
   }
-  if (typeof raw === 'string') {
-    const trimmed = raw.trim();
-    if (!trimmed) return [];
-    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        if (Array.isArray(parsed)) {
-          return parsed
-            .map((item) => (typeof item === 'string' ? item.trim() : String(item).trim()))
-            .filter(Boolean);
-        }
-      } catch {
-        // fall through
-      }
-    }
-    return [trimmed];
-  }
-  return [];
+  const scalar = formatDisplayScalar(unwrapped);
+  return scalar.length > 0 ? [scalar] : [];
 }
 
 export function isPreviewRepeaterColumnVisible(
@@ -66,9 +94,7 @@ export function isPreviewRepeaterColumnVisible(
     return false;
   }
 
-  const matchedKey = Object.keys(row).find(
-    (rk) => rk === depKey || rk.toLowerCase() === depKey.toLowerCase()
-  );
+  const matchedKey = findMatchingRowKey(depKey, Object.keys(row));
   const rawVal = matchedKey !== undefined ? row[matchedKey] : undefined;
   const values = getRowStringValues(rawVal);
   const normalizedValues = values.map((v) => v.toLowerCase());
@@ -97,7 +123,7 @@ export function isPreviewRepeaterColumnVisible(
 export function resolveRepeaterSummaryEntries(
   row: Record<string, unknown>,
   repeaterColumns?: PreviewRepeaterColumnDef[]
-): Array<{ key: string; label: string; value: unknown }> {
+): ResolvedRepeaterEntry[] {
   if (!repeaterColumns || repeaterColumns.length === 0) {
     return normalizeRepeaterRowEntries(row).map(([k, v]) => ({
       key: k,
@@ -106,19 +132,20 @@ export function resolveRepeaterSummaryEntries(
     }));
   }
 
-  const result: Array<{ key: string; label: string; value: unknown }> = [];
+  const result: ResolvedRepeaterEntry[] = [];
   const rowKeys = Object.keys(row);
   for (const col of repeaterColumns) {
     if (!isPreviewRepeaterColumnVisible(col, row, repeaterColumns)) {
       continue;
     }
-    const matchedRowKey = rowKeys.find(
-      (rk) => rk === col.key || rk.toLowerCase() === col.key.toLowerCase()
-    );
+    const matchedRowKey = findMatchingRowKey(col.key, rowKeys);
     if (matchedRowKey === undefined) continue;
     const val = row[matchedRowKey];
     if (val === null || val === undefined) continue;
-    if (typeof val === 'string' && (val.trim() === '' || isSuppressedValue(val.trim()))) {
+    if (
+      typeof val === 'string' &&
+      (val.trim() === '' || isPlaceholderDisplayValue(val) || isSuppressedValue(val.trim()))
+    ) {
       continue;
     }
     if (Array.isArray(val) && val.length === 0) continue;
@@ -126,6 +153,8 @@ export function resolveRepeaterSummaryEntries(
       key: col.key,
       label: col.label || formatFieldKey(col.key),
       value: val,
+      type: col.type,
+      options: col.options,
     });
   }
   return result;
@@ -144,7 +173,7 @@ function renderSerialBadges(serials: string[]): React.ReactNode {
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 4 }}>
       {serials.map((sn, idx) => (
         <View
-          key={idx}
+          key={`${sn}-${idx}`}
           style={{
             flexDirection: 'row',
             alignItems: 'center',
@@ -172,20 +201,22 @@ function renderSerialBadges(serials: string[]): React.ReactNode {
   );
 }
 
-function renderCellValue(v: unknown, fieldKey?: string): React.ReactNode {
+function renderCellValue(
+  v: unknown,
+  fieldKey?: string,
+  colType?: string,
+  colOptions?: FormDisplayOption[]
+): React.ReactNode {
   if (v === null || v === undefined) return null;
 
-  // 1. Detect serial number values (by key or by value content)
-  const isSerialField = Boolean(
-    fieldKey &&
-      (fieldKey.toLowerCase().includes('serial') ||
-        fieldKey.toLowerCase().includes('equipmentserial') ||
-        fieldKey.toLowerCase().includes('sn') ||
-        fieldKey.toLowerCase().includes('imei'))
-  );
+  const unwrapped = unwrapJsonValue(v, 3);
+  if (unwrapped === null || unwrapped === undefined) return null;
 
-  // Detect file attachment object
-  if (isRecord(v) && typeof v.name === 'string') {
+  const keyLower = (fieldKey ?? '').toLowerCase();
+  const typeLower = (colType ?? '').toLowerCase();
+
+  // 1. Strict file attachment object (must have real file markers, not just a `name` property)
+  if (isStrictPreviewFileObject(unwrapped)) {
     return (
       <View
         style={{
@@ -201,48 +232,67 @@ function renderCellValue(v: unknown, fieldKey?: string): React.ReactNode {
           marginTop: 2,
         }}
       >
-        <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 11, fontWeight: '600', color: '#1D4ED8' }}>
-          📄 {v.name}
+        <Text
+          style={{
+            fontFamily: TYPOGRAPHY.fonts.primary,
+            fontSize: 11,
+            fontWeight: '600',
+            color: '#1D4ED8',
+          }}
+        >
+          📄 {unwrapped.name}
         </Text>
       </View>
     );
   }
 
-  const extractedSerials = extractSerialNumbers(v);
-  if (extractedSerials !== null && extractedSerials.length > 0) {
-    return renderSerialBadges(extractedSerials);
-  }
+  // 2. Serial number rendering — strictly gated to serial columns or pure serial-object arrays
+  const isSerialField =
+    typeLower === 'serials' ||
+    keyLower.includes('serial') ||
+    keyLower.includes('equipmentserial') ||
+    keyLower === 'sn' ||
+    keyLower.includes('imei');
 
-  if (isSerialField && typeof v === 'string' && v.trim().length > 0) {
-    return renderSerialBadges([v.trim()]);
-  }
+  const isPureSerialObjectArray =
+    Array.isArray(unwrapped) &&
+    unwrapped.length > 0 &&
+    unwrapped.every(
+      (item) =>
+        isRecord(item) &&
+        Object.keys(item).every(
+          (k) => k === 'id' || k === '_id' || k.toLowerCase().includes('serial')
+        )
+    );
 
-  // 2. Check if string is serialized JSON
-  if (typeof v === 'string') {
-    const trimmed = v.trim();
-    if (
-      (trimmed.startsWith('[') && trimmed.endsWith(']')) ||
-      (trimmed.startsWith('{') && trimmed.endsWith('}'))
-    ) {
-      try {
-        const parsed: unknown = JSON.parse(trimmed);
-        return renderCellValue(parsed, fieldKey);
-      } catch {
-        // Fall through to plain text
-      }
+  if (isSerialField || isPureSerialObjectArray) {
+    const extractedSerials = extractSerialNumbers(unwrapped);
+    if (extractedSerials !== null && extractedSerials.length > 0) {
+      return renderSerialBadges(extractedSerials);
+    }
+    if (typeof unwrapped === 'string' && unwrapped.trim().length > 0) {
+      return renderSerialBadges([unwrapped.trim()]);
     }
   }
 
   // 3. Array of items
-  if (Array.isArray(v)) {
-    if (v.length === 0) {
+  if (Array.isArray(unwrapped)) {
+    if (unwrapped.length === 0) {
       return (
         <Text style={{ fontFamily: TYPOGRAPHY.fonts.primary, fontSize: 12, color: '#94A3B8' }}>
           —
         </Text>
       );
     }
-    if (v.every((item) => typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean')) {
+
+    if (
+      unwrapped.every(
+        (item) => typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean'
+      )
+    ) {
+      const formattedItems = unwrapped
+        .map((item) => formatDisplayScalar(item, colOptions))
+        .filter((s) => s.length > 0);
       return (
         <Text
           style={{
@@ -252,64 +302,112 @@ function renderCellValue(v: unknown, fieldKey?: string): React.ReactNode {
             color: '#0F172A',
           }}
         >
-          {v.join(', ')}
+          {formattedItems.length > 0 ? formattedItems.join(', ') : '—'}
         </Text>
       );
     }
-    // Array of objects (e.g. nested equipment sub-items)
-    const validSubObjs = v.filter(isRecord);
-    return (
-      <View style={{ gap: 6, marginTop: 4 }}>
-        {validSubObjs.map((subObj, sIdx) => {
-          const subEntries = normalizeRepeaterRowEntries(subObj);
-          if (subEntries.length === 0) return null;
 
-          return (
-            <View
-              key={sIdx}
-              style={{
-                backgroundColor: '#FFFFFF',
-                borderRadius: 6,
-                borderWidth: 1,
-                borderColor: '#E2E8F0',
-                padding: 8,
-                gap: 4,
-              }}
-            >
-              {subEntries.map(([sk, sv]) => (
-                <View
-                  key={sk}
-                  style={{
-                    flexDirection: 'row',
-                    flexWrap: 'wrap',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 6,
-                  }}
-                >
-                  <Text
+    const validSubObjs = unwrapped.filter(isRecord);
+    if (validSubObjs.length > 0) {
+      // If all sub-objects are Form Builder option/element wrappers, show clean joined labels
+      const simpleLabels: string[] = [];
+      let allSimple = true;
+      for (const sub of validSubObjs) {
+        const extracted = extractHumanReadableOptionOrObject(sub);
+        if (extracted === null) {
+          allSimple = false;
+          break;
+        }
+        if (extracted.length > 0) {
+          simpleLabels.push(resolveOptionLabel(extracted, colOptions));
+        }
+      }
+      if (allSimple) {
+        return (
+          <Text
+            style={{
+              fontFamily: TYPOGRAPHY.fonts.primary,
+              fontSize: 12.5,
+              fontWeight: '600',
+              color: '#0F172A',
+            }}
+          >
+            {simpleLabels.length > 0 ? simpleLabels.join(', ') : '—'}
+          </Text>
+        );
+      }
+
+      // Genuine nested structured objects (e.g. equipment units with serialNumber, frequency, callSign)
+      return (
+        <View style={{ gap: 6, marginTop: 4 }}>
+          {validSubObjs.map((subObj, sIdx) => {
+            const subEntries = normalizeRepeaterRowEntries(subObj);
+            if (subEntries.length === 0) return null;
+
+            return (
+              <View
+                key={sIdx}
+                style={{
+                  backgroundColor: '#FFFFFF',
+                  borderRadius: 6,
+                  borderWidth: 1,
+                  borderColor: '#E2E8F0',
+                  padding: 8,
+                  gap: 4,
+                }}
+              >
+                {subEntries.map(([sk, sv]) => (
+                  <View
+                    key={sk}
                     style={{
-                      fontFamily: TYPOGRAPHY.fonts.primary,
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: '#64748B',
+                      flexDirection: 'row',
+                      flexWrap: 'wrap',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: 6,
                     }}
                   >
-                    {formatFieldKey(sk)}:
-                  </Text>
-                  {renderCellValue(sv, sk)}
-                </View>
-              ))}
-            </View>
-          );
-        })}
-      </View>
-    );
+                    <Text
+                      style={{
+                        fontFamily: TYPOGRAPHY.fonts.primary,
+                        fontSize: 10,
+                        fontWeight: '700',
+                        color: '#64748B',
+                      }}
+                    >
+                      {formatFieldKey(sk)}:
+                    </Text>
+                    {renderCellValue(sv, sk)}
+                  </View>
+                ))}
+              </View>
+            );
+          })}
+        </View>
+      );
+    }
   }
 
-  // 4. Record/Object
-  if (isRecord(v)) {
-    const subEntries = normalizeRepeaterRowEntries(v);
+  // 4. Single Record/Object
+  if (isRecord(unwrapped)) {
+    const simpleText = extractHumanReadableOptionOrObject(unwrapped);
+    if (simpleText !== null) {
+      const display = simpleText.length > 0 ? resolveOptionLabel(simpleText, colOptions) : '—';
+      return (
+        <Text
+          style={{
+            fontFamily: TYPOGRAPHY.fonts.primary,
+            fontSize: 12.5,
+            fontWeight: '600',
+            color: '#0F172A',
+          }}
+        >
+          {display}
+        </Text>
+      );
+    }
+
+    const subEntries = normalizeRepeaterRowEntries(unwrapped);
     if (subEntries.length === 0) return null;
 
     return (
@@ -342,6 +440,7 @@ function renderCellValue(v: unknown, fieldKey?: string): React.ReactNode {
     );
   }
 
+  const cleanText = formatDisplayScalar(unwrapped, colOptions);
   return (
     <Text
       style={{
@@ -351,7 +450,7 @@ function renderCellValue(v: unknown, fieldKey?: string): React.ReactNode {
         color: '#0F172A',
       }}
     >
-      {String(v)}
+      {cleanText.length > 0 ? cleanText : '—'}
     </Text>
   );
 }
@@ -361,6 +460,18 @@ export function JsonTableSummaryRow({
   parsedArray,
   repeaterColumns,
 }: JsonTableSummaryRowProps) {
+  const populatedRows = parsedArray
+    .map((row, idx) => ({
+      row,
+      idx,
+      entries: resolveRepeaterSummaryEntries(row, repeaterColumns),
+    }))
+    .filter((item) => item.entries.length > 0);
+
+  if (populatedRows.length === 0) {
+    return null;
+  }
+
   return (
     <View
       style={{
@@ -413,112 +524,106 @@ export function JsonTableSummaryRow({
               color: '#1D4ED8',
             }}
           >
-            {parsedArray.length} {parsedArray.length === 1 ? 'ENTRY RECORDED' : 'ENTRIES RECORDED'}
+            {populatedRows.length} {populatedRows.length === 1 ? 'ENTRY RECORDED' : 'ENTRIES RECORDED'}
           </Text>
         </View>
       </View>
 
       <View style={{ gap: 8 }}>
-        {parsedArray.map((row, rIdx) => {
-          const entries = resolveRepeaterSummaryEntries(row, repeaterColumns);
-
-          if (entries.length === 0) return null;
-
-          return (
+        {populatedRows.map(({ row, entries }, displayIdx) => (
+          <View
+            key={typeof row._id === 'string' && row._id.length > 0 ? row._id : `row-${displayIdx}`}
+            style={{
+              backgroundColor: '#FFFFFF',
+              borderWidth: 1,
+              borderColor: '#E2E8F0',
+              borderRadius: 8,
+              padding: 12,
+            }}
+          >
             <View
-              key={row._id ? String(row._id) : `row-${rIdx}`}
               style={{
-                backgroundColor: '#FFFFFF',
-                borderWidth: 1,
-                borderColor: '#E2E8F0',
-                borderRadius: 8,
-                padding: 12,
+                flexDirection: 'row',
+                alignItems: 'center',
+                gap: 6,
+                marginBottom: 8,
+                paddingBottom: 6,
+                borderBottomWidth: 1,
+                borderBottomColor: '#F1F5F9',
               }}
             >
               <View
                 style={{
-                  flexDirection: 'row',
+                  width: 18,
+                  height: 18,
+                  borderRadius: 9,
+                  backgroundColor: '#0F2C59',
+                  justifyContent: 'center',
                   alignItems: 'center',
-                  gap: 6,
-                  marginBottom: 8,
-                  paddingBottom: 6,
-                  borderBottomWidth: 1,
-                  borderBottomColor: '#F1F5F9',
                 }}
               >
-                <View
-                  style={{
-                    width: 18,
-                    height: 18,
-                    borderRadius: 9,
-                    backgroundColor: '#0F2C59',
-                    justifyContent: 'center',
-                    alignItems: 'center',
-                  }}
-                >
-                  <Text
-                    style={{
-                      fontFamily: TYPOGRAPHY.fonts.primary,
-                      fontSize: 10,
-                      fontWeight: '700',
-                      color: '#FFFFFF',
-                    }}
-                  >
-                    {rIdx + 1}
-                  </Text>
-                </View>
                 <Text
                   style={{
                     fontFamily: TYPOGRAPHY.fonts.primary,
-                    fontSize: 12,
+                    fontSize: 10,
                     fontWeight: '700',
-                    color: '#0F2C59',
+                    color: '#FFFFFF',
                   }}
                 >
-                  Item #{rIdx + 1}
+                  {displayIdx + 1}
                 </Text>
               </View>
+              <Text
+                style={{
+                  fontFamily: TYPOGRAPHY.fonts.primary,
+                  fontSize: 12,
+                  fontWeight: '700',
+                  color: '#0F2C59',
+                }}
+              >
+                Item #{displayIdx + 1}
+              </Text>
+            </View>
 
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, width: '100%' }}>
-                {entries.map((entry) => {
-                  const k = entry.key;
-                  const v = entry.value;
-                  const isSerial = k.toLowerCase().includes('serial');
-                  const isMakeOrModel = k.toLowerCase().includes('make') || k.toLowerCase().includes('model');
-                  const isDeviceType = k.toLowerCase().includes('device') || k.toLowerCase().includes('type');
-                  return (
-                    <View
-                      key={k}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, width: '100%' }}>
+              {entries.map((entry) => {
+                const k = entry.key;
+                const v = entry.value;
+                const isSerial = k.toLowerCase().includes('serial') || entry.type === 'serials';
+                const isMakeOrModel = k.toLowerCase().includes('make') || k.toLowerCase().includes('model');
+                const isDeviceType = k.toLowerCase().includes('device') || k.toLowerCase().includes('type');
+                return (
+                  <View
+                    key={k}
+                    style={{
+                      flex: isSerial ? 2 : isMakeOrModel ? 1.4 : isDeviceType ? 1.5 : 1,
+                      minWidth: isSerial ? 150 : 120,
+                      maxWidth: '100%',
+                      backgroundColor: '#F8FAFC',
+                      padding: 10,
+                      borderRadius: 8,
+                      borderWidth: 1,
+                      borderColor: '#E2E8F0',
+                    }}
+                  >
+                    <Text
                       style={{
-                        flex: isSerial ? 2 : isMakeOrModel ? 1.4 : isDeviceType ? 1.5 : 1,
-                        minWidth: isSerial ? 160 : 120,
-                        maxWidth: '100%',
-                        backgroundColor: '#F8FAFC',
-                        padding: 10,
-                        borderRadius: 8,
-                        borderWidth: 1,
-                        borderColor: '#E2E8F0',
+                        fontFamily: TYPOGRAPHY.fonts.primary,
+                        fontSize: 10,
+                        fontWeight: '700',
+                        color: '#64748B',
+                        marginBottom: 2,
                       }}
                     >
-                      <Text
-                        style={{
-                          fontFamily: TYPOGRAPHY.fonts.primary,
-                          fontSize: 10,
-                          fontWeight: '700',
-                          color: '#64748B',
-                          marginBottom: 2,
-                        }}
-                      >
-                        {entry.label}
-                      </Text>
-                      {renderCellValue(v, k)}
-                    </View>
-                  );
-                })}
-              </View>
+                      {entry.label}
+                    </Text>
+                    {renderCellValue(v, k, entry.type, entry.options)}
+                  </View>
+                );
+              })}
             </View>
-          );
-        })}
+          </View>
+        ))}
       </View>
     </View>
   );

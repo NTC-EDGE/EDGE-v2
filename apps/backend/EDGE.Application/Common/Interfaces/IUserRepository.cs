@@ -17,6 +17,17 @@ public interface IUserRepository
         Guid? tenantId = null,
         Guid? regionId = null,
         bool? isActive = null,
+        bool staffOnly = false,
+        CancellationToken cancellationToken = default);
+    Task<(List<TenantMember> Items, int TotalCount)> GetEligibleColleagueMembershipsAsync(
+        Guid? targetTenantId = null,
+        Guid? regionId = null,
+        string? roleFilter = null,
+        string? searchTerm = null,
+        Guid? excludeUserId = null,
+        Guid? preferredTenantId = null,
+        int pageNumber = 1,
+        int pageSize = 100,
         CancellationToken cancellationToken = default);
     Task<StaffUserContext> GetStaffUserContextAsync(string? userIdStr, string defaultRole, CancellationToken cancellationToken = default);
     Task<User?> ResolveCurrentUserAsync(ICurrentUserService currentUserService, CancellationToken cancellationToken = default);

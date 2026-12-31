@@ -21,6 +21,7 @@ import {
   TYPOGRAPHY,
   toast,
   DatePickerInput,
+  RichSoaNoteEditor,
 } from '@edge/ui';
 import {
   applicationService,
@@ -28,11 +29,13 @@ import {
   CreateSoaLineItemRequest,
   IssuedToTypeDto,
   FeeCalculationResultDto,
+  formatElementsDisplayValue,
   useSoaNotes,
   useTenantConfig,
   useAdminFees,
 } from '@edge/api';
 import { ApplicationData, ApplicantItem, SoaItem, SoaRecordSummary } from '../../../../types/application';
+import { useAuthContext } from '../../../auth/context/AuthContext';
 import {
   EditableLineItem,
   ParticularColumnMeta,
@@ -156,10 +159,13 @@ export function GenerateSoaModal({
   const [selectedSoaNoteId, setSelectedSoaNoteId] = useState<string | null>(null);
   const [manualSoaNumber, setManualSoaNumber] = useState('');
 
+  const { user: authUser } = useAuthContext();
+  const canEditFeeRates = authUser?.isSuperAdmin === true;
   const { notes: tenantSoaNotes } = useSoaNotes({ tenantId: app.tenantId, enabled: visible });
   const { config: tenantConfig } = useTenantConfig(app.tenantId);
   const { fees: backendFees, serviceFees: backendServiceFees } = useAdminFees();
-  const allowManualSoaNumber = tenantConfig.allowManualSoaNumber === true;
+  const isAssessmentOnly = app.intent === 'AssessmentOnly' || app.isAssessmentOnly === true;
+  const allowManualSoaNumber = !isAssessmentOnly && tenantConfig.allowManualSoaNumber === true;
 
   // Calculation state from backend calculation engine
   const [calculatedFees, setCalculatedFees] = useState<FeeCalculationResultDto | null>(null);
@@ -168,12 +174,24 @@ export function GenerateSoaModal({
 
   // NTC Engineer / SUF & Payment Stage overrides (CCT 3rd Edition)
   const [showEngineerOptions, setShowEngineerOptions] = useState(false);
+  const [expirationDateInput, setExpirationDateInput] = useState(() =>
+    normalizeYmd(app.priorLicenseSummary?.expiryDate) || ''
+  );
   const [bandwidthKHzInput, setBandwidthKHzInput] = useState('');
   const [spectrumAreaTier, setSpectrumAreaTier] = useState<string>('');
   const [overrideAnnualSufInput, setOverrideAnnualSufInput] = useState('');
   const [paymentStage, setPaymentStage] = useState<'Full' | 'Stage1FilingOnly' | 'Stage2Balance'>('Full');
   const [includeAmateurRocCoCollection, setIncludeAmateurRocCoCollection] = useState(false);
   const [chargeDstPerDocument, setChargeDstPerDocument] = useState(false);
+
+  useEffect(() => {
+    if (visible) {
+      const priorExpiry = normalizeYmd(app.priorLicenseSummary?.expiryDate) || '';
+      if (priorExpiry !== '') {
+        setExpirationDateInput(priorExpiry);
+      }
+    }
+  }, [visible, app.id, app.priorLicenseSummary?.expiryDate]);
 
   const isStaleSoa = useMemo(() => {
     const marker = '[RECOMPUTATION REQUIRED]';
@@ -199,6 +217,45 @@ export function GenerateSoaModal({
   const [submitting, setSubmitting] = useState(false);
   const [openParticularDropdownId, setOpenParticularDropdownId] = useState<string | null>(null);
   const [particularSearch, setParticularSearch] = useState('');
+  const [numericDrafts, setNumericDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (!visible) {
+      setNumericDrafts({});
+    }
+  }, [visible]);
+
+  const getNumericDraftValue = (draftKey: string, fallbackNumber: number): string => {
+    const existing = numericDrafts[draftKey];
+    return typeof existing === 'string' ? existing : String(fallbackNumber);
+  };
+
+  const handleNumericDraftChange = (
+    draftKey: string,
+    rawText: string,
+    options: { allowDecimal?: boolean; minValid: number; onValidNumber: (parsed: number) => void }
+  ) => {
+    const cleaned = options.allowDecimal
+      ? rawText.replace(/[^0-9.]/g, '').replace(/(\..*)\./g, '$1')
+      : rawText.replace(/[^0-9]/g, '');
+    setNumericDrafts((prev) => ({ ...prev, [draftKey]: cleaned }));
+    if (cleaned.length === 0 || cleaned === '.') {
+      return;
+    }
+    const parsed = Number(cleaned);
+    if (Number.isFinite(parsed) && parsed >= options.minValid) {
+      options.onValidNumber(parsed);
+    }
+  };
+
+  const clearNumericDraft = (draftKey: string) => {
+    setNumericDrafts((prev) => {
+      if (!(draftKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[draftKey];
+      return next;
+    });
+  };
 
   const syncColumnsFromItems = useCallback((items: EditableLineItem[]) => {
     const derived = deriveParticularColumnsFromItems(items);
@@ -274,11 +331,13 @@ export function GenerateSoaModal({
           : undefined;
 
       const parsedBw = bandwidthKHzInput.trim().length > 0 ? Number(bandwidthKHzInput.trim()) : undefined;
-      const parsedSufOverride = overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
+      const parsedSufOverride = canEditFeeRates && overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
+      const validExpiry = expirationDateInput.trim().length > 0 ? expirationDateInput.trim() : undefined;
 
       const [res, err] = await applicationService.calculateApplicationFees(app.id, {
         applicantId: targetApplicantId,
         noOfUnits: targetUnits,
+        expirationDate: validExpiry,
         bandwidthKHz: parsedBw !== undefined && !isNaN(parsedBw) && parsedBw > 0 ? parsedBw : undefined,
         spectrumAreaTier: spectrumAreaTier.trim().length > 0 ? spectrumAreaTier.trim() : undefined,
         overrideAnnualSufRate: parsedSufOverride !== undefined && !isNaN(parsedSufOverride) && parsedSufOverride > 0 ? parsedSufOverride : undefined,
@@ -349,6 +408,8 @@ export function GenerateSoaModal({
       bandwidthKHzInput,
       spectrumAreaTier,
       overrideAnnualSufInput,
+      expirationDateInput,
+      canEditFeeRates,
       includeAmateurRocCoCollection,
       paymentStage,
     ]
@@ -503,9 +564,9 @@ export function GenerateSoaModal({
         setIsManualMode(false);
       }
 
-      setRemarks(app.soaRemarks || app.remarks || '');
+      setRemarks(app.soaRemarks || app.soaNoteText || '');
       setSelectedSoaNoteId(app.soaNoteId ?? null);
-      setManualSoaNumber(app.soaNumber || '');
+      setManualSoaNumber(isAssessmentOnly ? '' : (app.soaNumber || ''));
       void fetchBackendCalculatedFees(initialScope, 'ALL');
     }
   }, [visible, app.id]);
@@ -594,12 +655,23 @@ export function GenerateSoaModal({
       noOfUnits: 1,
     };
 
-    const col1Items = baseItems.filter(
-      (it) =>
-        (typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
+    const isModificationApp =
+      Boolean(app.includeModification) ||
+      (app.serviceVariantName ?? '').toLowerCase().includes('modif') ||
+      (app.combinationLabel ?? '').toLowerCase().includes('modif');
+
+    const col1Items = baseItems.filter((it) => {
+      const col =
+        typeof it.particularColumnIndex === 'number' && it.particularColumnIndex > 0
           ? it.particularColumnIndex
-          : 1) === 1 && !it.isTax
-    );
+          : 1;
+      if (col !== 1 || it.isTax) return false;
+      if (isModificationApp) {
+        const code = (it.itemCode ?? '').trim().toUpperCase();
+        if (code === 'FF' || code === 'MOD') return false;
+      }
+      return true;
+    });
 
     const clonedItems: EditableLineItem[] =
       col1Items.length > 0
@@ -743,8 +815,20 @@ export function GenerateSoaModal({
       return;
     }
 
+    const isModificationApp =
+      Boolean(app.includeModification) ||
+      (app.serviceVariantName ?? '').toLowerCase().includes('modif') ||
+      (app.combinationLabel ?? '').toLowerCase().includes('modif');
+
     const mapped = mapCalculatedFeesToEditableItems(res.data.lineItems, `col${colIdx}`)
-      .filter((li) => !(colIdx > 1 && li.isTax && !chargeDstPerDocument))
+      .filter((li) => {
+        if (colIdx > 1 && li.isTax && !chargeDstPerDocument) return false;
+        if (colIdx > 1 && isModificationApp) {
+          const code = (li.itemCode ?? '').trim().toUpperCase();
+          if (code === 'FF' || code === 'MOD') return false;
+        }
+        return true;
+      })
       .map((li) => ({
         ...li,
         particularColumnIndex: colIdx,
@@ -776,6 +860,9 @@ export function GenerateSoaModal({
     field: keyof EditableLineItem,
     value: string | number
   ) => {
+    if (field === 'feeRate' && !canEditFeeRates) {
+      return;
+    }
     setCustomLineItems((prev) =>
       prev.map((item) => {
         if (item.id !== id) return item;
@@ -920,12 +1007,11 @@ export function GenerateSoaModal({
       : singleUnitTotal;
 
   const handleGenerate = async () => {
-    const isReturned =
-      app.status === 'Returned' ||
-      app.soaStatus === 'Returned' ||
-      (app.note !== undefined && (app.note.includes('SOA returned') || app.note.includes('Returned by Accountant')));
+    const isReturnedForEval =
+      app.status === 'ReturnedForEvaluation' ||
+      app.soaStatus === 'Returned';
 
-    if (app.status !== 'Evaluating' && !isReturned) {
+    if (app.status !== 'Evaluating' && !isReturnedForEval) {
       toast.warning('You must start evaluation on this application first before generating the Statement of Account.');
       return;
     }
@@ -999,8 +1085,9 @@ export function GenerateSoaModal({
 
     const parsedBw = bandwidthKHzInput.trim().length > 0 ? Number(bandwidthKHzInput.trim()) : undefined;
     const validBw = parsedBw !== undefined && !isNaN(parsedBw) && parsedBw > 0 ? parsedBw : undefined;
-    const parsedSufOverride = overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
+    const parsedSufOverride = canEditFeeRates && overrideAnnualSufInput.trim().length > 0 ? Number(overrideAnnualSufInput.trim()) : undefined;
     const validSufOverride = parsedSufOverride !== undefined && !isNaN(parsedSufOverride) && parsedSufOverride > 0 ? parsedSufOverride : undefined;
+    const validExpiry = expirationDateInput.trim().length > 0 ? expirationDateInput.trim() : undefined;
     const validAreaTier = spectrumAreaTier.trim().length > 0 ? spectrumAreaTier.trim() : undefined;
     const validPaymentStage = paymentStage !== 'Full' ? paymentStage : undefined;
 
@@ -1042,9 +1129,13 @@ export function GenerateSoaModal({
           remarks: remarks.trim() || undefined,
           soaNoteId: selectedSoaNoteId || undefined,
           soaNumber:
-            allowManualSoaNumber && targetApplicants.length === 1 && manualSoaNumber.trim().length > 0
+            !isAssessmentOnly &&
+            allowManualSoaNumber &&
+            targetApplicants.length === 1 &&
+            manualSoaNumber.trim().length > 0
               ? manualSoaNumber.trim()
               : undefined,
+          expirationDate: validExpiry,
           bandwidthKHz: validBw,
           spectrumAreaTier: validAreaTier,
           overrideAnnualSufRate: validSufOverride,
@@ -1097,9 +1188,10 @@ export function GenerateSoaModal({
       remarks: remarks.trim() || undefined,
       soaNoteId: selectedSoaNoteId || undefined,
       soaNumber:
-        allowManualSoaNumber && manualSoaNumber.trim().length > 0
+        !isAssessmentOnly && allowManualSoaNumber && manualSoaNumber.trim().length > 0
           ? manualSoaNumber.trim()
           : undefined,
+      expirationDate: validExpiry,
       bandwidthKHz: validBw,
       spectrumAreaTier: validAreaTier,
       overrideAnnualSufRate: validSufOverride,
@@ -1384,29 +1476,33 @@ export function GenerateSoaModal({
                   </Text>
                 </View>
 
-                {calculatedFees?.element && (
-                  <View
-                    style={[
-                      styles.tagPill,
-                      {
-                        backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
-                        borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
-                      },
-                    ]}
-                  >
-                    <Text
+                {(() => {
+                  const cleanElement = formatElementsDisplayValue(calculatedFees?.element);
+                  if (!cleanElement) return null;
+                  return (
+                    <View
                       style={[
-                        styles.tagText,
-                        { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                        styles.tagPill,
+                        {
+                          backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                          borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                        },
                       ]}
                     >
-                      Element / Class:{' '}
-                      <Text style={{ fontWeight: TYPOGRAPHY.weights.bold }}>
-                        {calculatedFees.element}
+                      <Text
+                        style={[
+                          styles.tagText,
+                          { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                        ]}
+                      >
+                        Element / Class:{' '}
+                        <Text style={{ fontWeight: TYPOGRAPHY.weights.bold }}>
+                          {cleanElement}
+                        </Text>
                       </Text>
-                    </Text>
-                  </View>
-                )}
+                    </View>
+                  );
+                })()}
 
                 <View
                   style={[
@@ -1576,6 +1672,15 @@ export function GenerateSoaModal({
                     }}
                   >
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 10 }}>
+                      <View style={{ minWidth: 165, flex: 1 }}>
+                        <DatePickerInput
+                          label="License / Permit Expiry Date"
+                          value={expirationDateInput}
+                          onChangeText={setExpirationDateInput}
+                          placeholder="YYYY-MM-DD (for late renewal)"
+                        />
+                      </View>
+
                       <View style={{ minWidth: 140, flex: 1 }}>
                         <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[300] : colors.neutral[700], marginBottom: 4 }}>
                           SUF Bandwidth (kHz)
@@ -1598,27 +1703,29 @@ export function GenerateSoaModal({
                         />
                       </View>
 
-                      <View style={{ minWidth: 150, flex: 1 }}>
-                        <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[300] : colors.neutral[700], marginBottom: 4 }}>
-                          Annual SUF Override (PHP)
-                        </Text>
-                        <TextInput
-                          value={overrideAnnualSufInput}
-                          onChangeText={setOverrideAnnualSufInput}
-                          placeholder="Optional per ch/unit"
-                          placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
-                          keyboardType="decimal-pad"
-                          style={{
-                            borderWidth: 1,
-                            borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
-                            borderRadius: RADIUS.xs,
-                            paddingHorizontal: 8,
-                            paddingVertical: 6,
-                            fontSize: 12,
-                            color: isDark ? colors.neutral[100] : colors.neutral[900],
-                          }}
-                        />
-                      </View>
+                      {canEditFeeRates && (
+                        <View style={{ minWidth: 150, flex: 1 }}>
+                          <Text style={{ fontSize: 11, fontWeight: TYPOGRAPHY.weights.semibold, color: isDark ? colors.neutral[300] : colors.neutral[700], marginBottom: 4 }}>
+                            Annual SUF Override (PHP)
+                          </Text>
+                          <TextInput
+                            value={overrideAnnualSufInput}
+                            onChangeText={setOverrideAnnualSufInput}
+                            placeholder="Optional per ch/unit"
+                            placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
+                            keyboardType="decimal-pad"
+                            style={{
+                              borderWidth: 1,
+                              borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                              borderRadius: RADIUS.xs,
+                              paddingHorizontal: 8,
+                              paddingVertical: 6,
+                              fontSize: 12,
+                              color: isDark ? colors.neutral[100] : colors.neutral[900],
+                            }}
+                          />
+                        </View>
+                      )}
                     </View>
 
                     <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
@@ -2309,7 +2416,7 @@ export function GenerateSoaModal({
                 if (calcColCount > 1) {
                   return (
                     <SoaMultiParticularMatrixCard
-                      soaNumber={manualSoaNumber.trim() || app.soaNumber}
+                      soaNumber={isAssessmentOnly ? undefined : (manualSoaNumber.trim() || app.soaNumber)}
                       items={calculatedFees.lineItems.map((li) => ({
                         particular: li.particular,
                         code: li.itemCode,
@@ -2575,27 +2682,35 @@ export function GenerateSoaModal({
                           placeholderTextColor={isDark ? colors.neutral[500] : colors.neutral[400]}
                         />
                       </View>
-                      <View style={{ width: 64 }}>
-                        <Text style={[styles.miniLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
-                          Yrs
-                        </Text>
-                        <TextInput
-                          style={[
-                            styles.inputSm,
-                            {
-                              backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
-                              color: isDark ? colors.neutral[100] : colors.neutral[900],
-                              borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
-                              textAlign: 'center',
-                            },
-                          ]}
-                          keyboardType="numeric"
-                          value={String(activeColumnMeta.validityYears)}
-                          onChangeText={(v) =>
-                            handleUpdateColumnMeta(activeParticularCol, { validityYears: Math.max(1, Number(v) || 1) })
-                          }
-                        />
-                      </View>
+                      {appAsksForYears && (
+                        <View style={{ width: 64 }}>
+                          <Text style={[styles.miniLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
+                            Yrs
+                          </Text>
+                          <TextInput
+                            style={[
+                              styles.inputSm,
+                              {
+                                backgroundColor: isDark ? colors.neutral[800] : COLORS.neutral.white,
+                                color: isDark ? colors.neutral[100] : colors.neutral[900],
+                                borderColor: isDark ? colors.neutral[700] : colors.neutral[300],
+                                textAlign: 'center',
+                              },
+                            ]}
+                            keyboardType="decimal-pad"
+                            value={getNumericDraftValue(`col-yrs-${activeParticularCol}`, activeColumnMeta.validityYears)}
+                            onChangeText={(v) =>
+                              handleNumericDraftChange(`col-yrs-${activeParticularCol}`, v, {
+                                allowDecimal: true,
+                                minValid: 0.01,
+                                onValidNumber: (parsed) =>
+                                  handleUpdateColumnMeta(activeParticularCol, { validityYears: parsed }),
+                              })
+                            }
+                            onBlur={() => clearNumericDraft(`col-yrs-${activeParticularCol}`)}
+                          />
+                        </View>
+                      )}
                       <View style={{ width: 64 }}>
                         <Text style={[styles.miniLabel, { color: isDark ? colors.neutral[400] : colors.neutral[500] }]}>
                           Units
@@ -2610,11 +2725,17 @@ export function GenerateSoaModal({
                               textAlign: 'center',
                             },
                           ]}
-                          keyboardType="numeric"
-                          value={String(activeColumnMeta.noOfUnits)}
+                          keyboardType="decimal-pad"
+                          value={getNumericDraftValue(`col-units-${activeParticularCol}`, activeColumnMeta.noOfUnits)}
                           onChangeText={(v) =>
-                            handleUpdateColumnMeta(activeParticularCol, { noOfUnits: Math.max(1, Number(v) || 1) })
+                            handleNumericDraftChange(`col-units-${activeParticularCol}`, v, {
+                              allowDecimal: true,
+                              minValid: 0.01,
+                              onValidNumber: (parsed) =>
+                                handleUpdateColumnMeta(activeParticularCol, { noOfUnits: parsed }),
+                            })
                           }
+                          onBlur={() => clearNumericDraft(`col-units-${activeParticularCol}`)}
                         />
                       </View>
                       <View style={{ justifyContent: 'flex-end' }}>
@@ -2807,11 +2928,17 @@ export function GenerateSoaModal({
                                       textAlign: 'center',
                                     },
                                   ]}
-                                  keyboardType="numeric"
-                                  value={String(item.validityYears || 1)}
+                                  keyboardType="decimal-pad"
+                                  value={getNumericDraftValue(`item-yrs-${item.id}`, item.validityYears || 1)}
                                   onChangeText={(v) =>
-                                    handleUpdateItem(item.id, 'validityYears', Number(v) || 1)
+                                    handleNumericDraftChange(`item-yrs-${item.id}`, v, {
+                                      allowDecimal: true,
+                                      minValid: 0.01,
+                                      onValidNumber: (parsed) =>
+                                        handleUpdateItem(item.id, 'validityYears', parsed),
+                                    })
                                   }
+                                  onBlur={() => clearNumericDraft(`item-yrs-${item.id}`)}
                                 />
                               ) : (
                                 <View
@@ -2852,39 +2979,82 @@ export function GenerateSoaModal({
                                   textAlign: 'center',
                                 },
                               ]}
-                              keyboardType="numeric"
-                              value={String(item.noOfUnits)}
+                              keyboardType="decimal-pad"
+                              value={getNumericDraftValue(`item-units-${item.id}`, item.noOfUnits)}
                               onChangeText={(v) =>
-                                handleUpdateItem(item.id, 'noOfUnits', Number(v) || 1)
+                                handleNumericDraftChange(`item-units-${item.id}`, v, {
+                                  allowDecimal: true,
+                                  minValid: 0.01,
+                                  onValidNumber: (parsed) =>
+                                    handleUpdateItem(item.id, 'noOfUnits', parsed),
+                                })
                               }
+                              onBlur={() => clearNumericDraft(`item-units-${item.id}`)}
                             />
                           </View>
 
                           <View style={{ flex: 1, minWidth: 105 }}>
-                            <Text
-                              style={[
-                                styles.miniLabel,
-                                { color: isDark ? colors.neutral[400] : colors.neutral[500] },
-                              ]}
-                            >
-                              Rate (PHP)
-                            </Text>
-                            <TextInput
-                              style={[
-                                styles.inputSm,
-                                {
-                                  backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
-                                  color: isDark ? colors.neutral[100] : colors.neutral[900],
-                                  borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-                                  textAlign: 'right',
-                                },
-                              ]}
-                              keyboardType="numeric"
-                              value={String(item.feeRate)}
-                              onChangeText={(v) =>
-                                handleUpdateItem(item.id, 'feeRate', Number(v) || 0)
-                              }
-                            />
+                            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+                              <Text
+                                style={[
+                                  styles.miniLabel,
+                                  { color: isDark ? colors.neutral[400] : colors.neutral[500] },
+                                ]}
+                              >
+                                Rate (PHP)
+                              </Text>
+                              {!canEditFeeRates && (
+                                <Lucide
+                                  name="lock"
+                                  size={10}
+                                  color={isDark ? colors.neutral[500] : colors.neutral[400]}
+                                />
+                              )}
+                            </View>
+                            {canEditFeeRates ? (
+                              <TextInput
+                                style={[
+                                  styles.inputSm,
+                                  {
+                                    backgroundColor: isDark ? colors.neutral[900] : colors.neutral[50],
+                                    color: isDark ? colors.neutral[100] : colors.neutral[900],
+                                    borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
+                                    textAlign: 'right',
+                                  },
+                                ]}
+                                keyboardType="decimal-pad"
+                                value={getNumericDraftValue(`item-rate-${item.id}`, item.feeRate)}
+                                onChangeText={(v) =>
+                                  handleNumericDraftChange(`item-rate-${item.id}`, v, {
+                                    allowDecimal: true,
+                                    minValid: 0,
+                                    onValidNumber: (parsed) =>
+                                      handleUpdateItem(item.id, 'feeRate', parsed),
+                                  })
+                                }
+                                onBlur={() => clearNumericDraft(`item-rate-${item.id}`)}
+                              />
+                            ) : (
+                              <View
+                                style={[
+                                  styles.amountBox,
+                                  {
+                                    backgroundColor: isDark ? colors.neutral[900] : colors.neutral[100],
+                                    borderWidth: 1,
+                                    borderColor: isDark ? colors.neutral[800] : colors.neutral[200],
+                                  },
+                                ]}
+                              >
+                                <Text
+                                  style={[
+                                    styles.amountText,
+                                    { color: isDark ? colors.neutral[300] : colors.neutral[700] },
+                                  ]}
+                                >
+                                  {item.feeRate.toLocaleString('en-US', { minimumFractionDigits: 2 })}
+                                </Text>
+                              </View>
+                            )}
                           </View>
 
                           <View style={{ flex: 1.1, minWidth: 110 }}>
@@ -3049,7 +3219,7 @@ export function GenerateSoaModal({
                   {particularColumns.length > 1 && (
                     <View style={{ marginTop: 8 }}>
                       <SoaMultiParticularMatrixCard
-                        soaNumber={manualSoaNumber.trim() || app.soaNumber}
+                        soaNumber={isAssessmentOnly ? undefined : (manualSoaNumber.trim() || app.soaNumber)}
                         columns={particularColumns.map((c) => ({
                           columnIndex: c.columnIndex,
                           header: c.header,
@@ -3168,21 +3338,11 @@ export function GenerateSoaModal({
                 </View>
               )}
 
-              <TextInput
-                style={[
-                  styles.input,
-                  {
-                    minHeight: 64,
-                    textAlignVertical: 'top',
-                    backgroundColor: isDark ? colors.neutral[900] : COLORS.neutral.white,
-                    color: isDark ? colors.neutral[100] : colors.neutral[900],
-                    borderColor: isDark ? colors.neutral[700] : colors.neutral[200],
-                  },
-                ]}
-                multiline
-                numberOfLines={3}
+              <RichSoaNoteEditor
                 value={remarks}
                 onChangeText={setRemarks}
+                numberOfLines={3}
+                minHeight={72}
                 placeholder="Enter remarks or payment instructions for this Statement of Account..."
               />
             </View>

@@ -134,7 +134,8 @@ public class SyncClerkUsersCommandHandlerTests
         Func<Task> act = async () => await _handler.Handle(command, CancellationToken.None);
 
         // Assert
-        await act.Should().ThrowAsync<UnauthorizedAccessException>()
-            .WithMessage("*You do not have permission to sync users from Clerk.*");
+        var ex = (await act.Should().ThrowAsync<UnauthorizedAccessException>()
+            .WithMessage("*You do not have permission to synchronize directory users.*")).Which;
+        ex.Message.Should().NotContainEquivalentOf("clerk");
     }
 }

@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { Link2, AlertCircle } from "lucide-react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from "@/components/ui/dialog";
-import { Requirement, ServiceVariant, ServiceVariantRequirement } from "@edge/api";
+import { parseApiError, Requirement, ServiceVariant, ServiceVariantRequirement } from "@edge/api";
 import { ServiceItem } from "@/services/catalogService";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 
@@ -125,8 +125,8 @@ export function MappingDialog({
         isRequired,
       });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to save mapping configuration.";
-      setError(message);
+      console.error("[MappingDialog] Save failed:", err);
+      setError(parseApiError(err, "Failed to save mapping configuration."));
     }
   };
 

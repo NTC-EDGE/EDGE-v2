@@ -593,19 +593,19 @@ export function ClientBillingNoticeCard({
                 : hasOr
                 ? 'Billing Assessment & Payment Status'
                 : isUnderAccountantReview
-                ? 'Official Billing Assessment (Under Accountant Review)'
+                ? 'Official Billing Assessment'
                 : 'Order of Payment & Billing Assessment'}
             </Text>
             <Text style={styles.headerSubtitle}>
               {isAssessmentOnly
-                ? 'Pre-assessment completed. Evaluator has approved and released your official Statement of Account.'
+                ? 'Assessment completed. Your Statement of Account is ready.'
                 : hasOr
-                ? 'Payment has been verified and settled by the Cashier.'
+                ? 'Payment has been verified and settled.'
                 : isPaymentSubmitted
-                ? 'Payment details submitted — pending Cashier verification'
+                ? 'Payment submitted — pending verification.'
                 : isUnderAccountantReview
-                ? 'Evaluator has approved the assessment. Statement of Account is currently being reviewed by the Accountant for Order of Payment generation.'
-                : 'Statement of Account and Order of Payment have been issued for settlement'}
+                ? 'Assessment approved. Your Order of Payment is being prepared.'
+                : 'Statement of Account and Order of Payment are ready for payment.'}
             </Text>
           </View>
         </View>
@@ -951,7 +951,7 @@ export function ClientBillingNoticeCard({
                   activeOpacity={0.85}
                 >
                   <Icon name="check-circle" size={16} color="#FFFFFF" />
-                  <Text style={styles.payBtnText}>Submit as Real Application</Text>
+                  <Text style={styles.payBtnText}>Proceed to Official Application</Text>
                   <Icon name="arrow-right" size={16} color="#FFFFFF" />
                 </TouchableOpacity>
               )}
@@ -982,7 +982,7 @@ export function ClientBillingNoticeCard({
                 lineHeight: 16,
               }}
             >
-              Order of Payment is currently being processed by the Accountant. Payment options will become available once financial review is completed.
+              Your Order of Payment is being prepared. Payment options will be available once ready.
             </Text>
           </View>
         ) : isPaymentSubmitted ? (

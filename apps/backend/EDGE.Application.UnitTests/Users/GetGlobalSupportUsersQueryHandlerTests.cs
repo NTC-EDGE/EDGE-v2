@@ -47,7 +47,7 @@ public class GetGlobalSupportUsersQueryHandlerTests
         };
 
         _userRepositoryMock
-            .Setup(r => r.GetPaginatedUsersAsync(1, 1000, "Maria", tenantId, null, null, It.IsAny<CancellationToken>()))
+            .Setup(r => r.GetPaginatedUsersAsync(1, 1000, "Maria", tenantId, null, null, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync((testUsers, 1));
 
         var query = new GetGlobalSupportUsersQuery(Search: "Maria", TenantId: tenantId.ToString(), RegionId: null);
@@ -77,7 +77,7 @@ public class GetGlobalSupportUsersQueryHandlerTests
         };
 
         _userRepositoryMock
-            .Setup(r => r.GetPaginatedUsersAsync(1, 1000, null, null, null, null, It.IsAny<CancellationToken>()))
+            .Setup(r => r.GetPaginatedUsersAsync(1, 1000, null, null, null, null, false, It.IsAny<CancellationToken>()))
             .ReturnsAsync((testUsers, 1));
 
         var query = new GetGlobalSupportUsersQuery(Search: null, TenantId: null, RegionId: null);

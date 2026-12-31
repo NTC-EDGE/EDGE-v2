@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import {
   StyleSheet,
   View,
@@ -6,6 +6,7 @@ import {
   Pressable,
   Modal,
   Platform,
+  ActivityIndicator,
   useWindowDimensions,
 } from 'react-native';
 import { COLORS, SPACING, RADIUS, SHADOWS, TYPOGRAPHY, Icon as Lucide } from '@edge/ui';
@@ -15,7 +16,7 @@ interface DeleteConfirmModalProps {
   visible: boolean;
   employee: Employee | null;
   onClose: () => void;
-  onConfirm: (employee: Employee) => void;
+  onConfirm: (employee: Employee) => void | Promise<unknown>;
 }
 
 export function DeleteConfirmModal({
@@ -26,13 +27,28 @@ export function DeleteConfirmModal({
 }: DeleteConfirmModalProps) {
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const inFlightRef = useRef(false);
 
   if (!visible || employee === null || employee === undefined) {
     return null;
   }
 
+  const handleConfirm = async () => {
+    if (inFlightRef.current || isSubmitting) return;
+    inFlightRef.current = true;
+    setIsSubmitting(true);
+    try {
+      await onConfirm(employee);
+      onClose();
+    } finally {
+      inFlightRef.current = false;
+      setIsSubmitting(false);
+    }
+  };
+
   return (
-    <Modal visible={visible} transparent={true} animationType="fade" onRequestClose={onClose}>
+    <Modal visible={visible} transparent={true} animationType="fade" onRequestClose={() => { if (!isSubmitting) onClose(); }}>
       <View style={styles.modalOverlay}>
         <View style={[styles.modalCard, isMobile && styles.modalCardMobile, SHADOWS.modal]}>
           {/* Header Icon */}
@@ -52,18 +68,22 @@ export function DeleteConfirmModal({
 
           {/* Action Buttons */}
           <View style={styles.buttonRow}>
-            <Pressable style={styles.cancelBtn} onPress={onClose}>
+            <Pressable style={[styles.cancelBtn, isSubmitting && { opacity: 0.5 }]} onPress={() => { if (!isSubmitting) onClose(); }} disabled={isSubmitting}>
               <Text style={styles.cancelBtnText}>Cancel</Text>
             </Pressable>
             <Pressable
-              style={styles.deleteBtn}
-              onPress={() => {
-                onConfirm(employee);
-                onClose();
-              }}
+              style={[styles.deleteBtn, isSubmitting && { opacity: 0.7 }]}
+              onPress={() => void handleConfirm()}
+              disabled={isSubmitting}
             >
-              <Lucide name="user-minus" size={15} color={COLORS.neutral.white} style={{ marginRight: 6 }} />
-              <Text style={styles.deleteBtnText}>Remove Employee</Text>
+              {isSubmitting ? (
+                <ActivityIndicator size="small" color={COLORS.neutral.white} />
+              ) : (
+                <>
+                  <Lucide name="user-minus" size={15} color={COLORS.neutral.white} style={{ marginRight: 6 }} />
+                  <Text style={styles.deleteBtnText}>Remove Employee</Text>
+                </>
+              )}
             </Pressable>
           </View>
         </View>

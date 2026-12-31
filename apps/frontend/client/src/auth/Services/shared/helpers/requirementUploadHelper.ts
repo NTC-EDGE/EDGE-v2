@@ -1,18 +1,18 @@
 import { Platform } from "react-native";
 import { useApi } from "../../../../shared/hooks/useApi";
 import { apiClient } from "@edge/api";
+import { isIdPhotoRequirement } from "@edge/ui";
+import {
+  normalizeUploadSlot,
+  UploadedFileItem,
+  UploadSlotValue,
+} from "../../../../shared/utils/uploadSlotHelpers";
 
-export interface UploadFileDescriptor {
-  name: string;
-  uri?: string;
-  type?: string;
-  file?: File | Blob;
-  storedFileId?: string;
-}
+export type UploadFileDescriptor = UploadedFileItem;
 
 export interface ApplicantUploadHolder {
   id?: string | number;
-  uploads?: Record<string, UploadFileDescriptor | string | undefined>;
+  uploads?: Record<string, UploadSlotValue>;
 }
 
 export interface UploadRequirementsParams {
@@ -29,10 +29,17 @@ interface ServerApplicantItem {
   sequenceOrder?: number;
 }
 
+interface BackendRequirementAttachmentItem {
+  submittedRequirementId: string;
+  storedFileId?: string;
+}
+
 interface BackendRequirementItem {
   requirementId: string;
   serviceVariantRequirementId?: string;
   requirementName?: string;
+  description?: string;
+  existingAttachments: BackendRequirementAttachmentItem[];
 }
 
 const isGuidString = (val: string): boolean =>
@@ -214,13 +221,9 @@ export async function uploadRequirementsAfterSubmit({
   for (let i = 0; i < applicants.length; i++) {
     const localApplicant = applicants[i];
     const uploadsMap = localApplicant?.uploads ?? {};
-    const uploadKeys = Object.keys(uploadsMap).filter((k) => {
-      const entry = uploadsMap[k];
-      if (entry === null || entry === undefined) return false;
-      if (typeof entry === "string") return entry.trim().length > 0;
-      return Boolean((entry.name && entry.name.trim().length > 0) || (entry.uri && entry.uri.trim().length > 0) || entry.file);
-    });
-    if (uploadKeys.length === 0) continue;
+    const uploadKeys = Object.keys(uploadsMap).filter(
+      (k) => normalizeUploadSlot(uploadsMap[k]).length > 0
+    );
 
     // Match server applicant by sequenceOrder (1-indexed) or fallback to array index
     const serverApplicant =
@@ -228,11 +231,12 @@ export async function uploadRequirementsAfterSubmit({
 
     const applicantId = serverApplicant?.applicantId ?? serverApplicant?.id ?? null;
     if (!applicantId) {
+      if (uploadKeys.length === 0) continue;
       console.warn(`[requirementUploadHelper] No server applicantId found for applicant index ${i}.`);
       throw new Error(`Unable to map applicant record for document upload at applicant #${i + 1}.`);
     }
 
-    // 3. Fetch backend requirement definitions for this applicant
+    // 3. Fetch backend requirement definitions (and currently linked attachments) for this applicant
     let backendRequirements: BackendRequirementItem[] = [];
     try {
       const reqRes = await api.get<unknown>(
@@ -248,18 +252,39 @@ export async function uploadRequirementsAfterSubmit({
 
       backendRequirements = reqList.map((r) => {
         if (isRecord(r)) {
+          const existingAttachments: BackendRequirementAttachmentItem[] = [];
+          if (Array.isArray(r.attachments)) {
+            for (const att of r.attachments) {
+              if (isRecord(att) && typeof att.submittedRequirementId === "string" && att.submittedRequirementId.trim() !== "") {
+                existingAttachments.push({
+                  submittedRequirementId: att.submittedRequirementId,
+                  storedFileId: typeof att.storedFileId === "string" ? att.storedFileId : undefined,
+                });
+              }
+            }
+          } else if (typeof r.submittedRequirementId === "string" && r.submittedRequirementId.trim() !== "") {
+            existingAttachments.push({
+              submittedRequirementId: r.submittedRequirementId,
+              storedFileId: typeof r.storedFileId === "string" ? r.storedFileId : undefined,
+            });
+          }
           return {
             requirementId: typeof r.requirementId === "string" ? r.requirementId : "",
             serviceVariantRequirementId:
               typeof r.serviceVariantRequirementId === "string" ? r.serviceVariantRequirementId : undefined,
             requirementName: typeof r.requirementName === "string" ? r.requirementName : undefined,
+            description: typeof r.description === "string" ? r.description : undefined,
+            existingAttachments,
           };
         }
-        return { requirementId: "" };
+        return { requirementId: "", existingAttachments: [] };
       }).filter((r) => r.requirementId !== "");
     } catch (err) {
       console.warn(`[requirementUploadHelper] Could not fetch requirements catalog for applicant ${applicantId}:`, err);
     }
+
+    const hasExistingAttachments = backendRequirements.some((br) => br.existingAttachments.length > 0);
+    if (uploadKeys.length === 0 && !hasExistingAttachments) continue;
 
     // Pre-resolve each upload key to its target BackendRequirementItem so that
     // deleting & re-uploading an attachment (which reorders Object.keys) never
@@ -325,12 +350,15 @@ export async function uploadRequirementsAfterSubmit({
       }
     }
 
-    // 4. Upload and link each picture / file
-    const linkedReqKeys = new Set<string>();
+    // 4. Upload and link every attachment/page for each requirement slot, and reconcile removals
+    const linkedPairKeys = new Set<string>();
+    const keptStoredFileIdsByReq = new Map<string, Set<string>>();
+    const keptSubmittedIdsByReq = new Map<string, Set<string>>();
+
     for (let keyIdx = 0; keyIdx < uploadKeys.length; keyIdx++) {
       const fileKey = uploadKeys[keyIdx];
-      const uploadEntry = uploadsMap[fileKey];
-      if (uploadEntry === null || uploadEntry === undefined) continue;
+      const filesForSlot = normalizeUploadSlot(uploadsMap[fileKey]);
+      if (filesForSlot.length === 0) continue;
 
       const matchedReq = resolvedReqByUploadKey.get(fileKey);
       if (backendRequirements.length > 0 && !matchedReq) {
@@ -338,104 +366,166 @@ export async function uploadRequirementsAfterSubmit({
         continue;
       }
 
-      if (matchedReq) {
-        const reqUniqueKey = getReqUniqueKey(matchedReq);
-        if (linkedReqKeys.has(reqUniqueKey)) {
-          continue;
-        }
-        linkedReqKeys.add(reqUniqueKey);
+      const reqUniqueKey = matchedReq ? getReqUniqueKey(matchedReq) : fileKey.toLowerCase();
+      const isIdPhoto = matchedReq
+        ? isIdPhotoRequirement(matchedReq.requirementId, matchedReq.requirementName, matchedReq.description)
+        : false;
+
+      if (!keptStoredFileIdsByReq.has(reqUniqueKey)) {
+        keptStoredFileIdsByReq.set(reqUniqueKey, new Set<string>());
+      }
+      if (!keptSubmittedIdsByReq.has(reqUniqueKey)) {
+        keptSubmittedIdsByReq.set(reqUniqueKey, new Set<string>());
       }
 
-      const fileName =
-        typeof uploadEntry === "string"
-          ? uploadEntry
-          : typeof uploadEntry.name === "string" && uploadEntry.name.trim() !== ""
-          ? uploadEntry.name
-          : `requirement_attachment_${keyIdx + 1}.jpg`;
+      // 1x1 ID photo keeps only the latest single file; other requirements upload all attached pages
+      const effectiveFiles = isIdPhoto ? [filesForSlot[filesForSlot.length - 1]] : filesForSlot;
 
-      // Step A: Reuse existing StoredFileId if already uploaded; otherwise upload to tenant storage
-      let storedFileId: string | null = extractExistingStoredFileId(uploadEntry);
-      if (!storedFileId) {
-        const resolvedFile = await resolveFileFromUpload(uploadEntry);
-        if (!resolvedFile) {
-          throw new Error(`Could not read file data for requirement "${fileName}".`);
+      for (let fileIdx = 0; fileIdx < effectiveFiles.length; fileIdx++) {
+        const uploadEntry = effectiveFiles[fileIdx];
+        if (!uploadEntry) continue;
+
+        const fileName =
+          typeof uploadEntry.name === "string" && uploadEntry.name.trim() !== ""
+            ? uploadEntry.name
+            : `requirement_attachment_${keyIdx + 1}_${fileIdx + 1}.jpg`;
+
+        if (typeof uploadEntry.submittedRequirementId === "string" && isGuidString(uploadEntry.submittedRequirementId)) {
+          keptSubmittedIdsByReq.get(reqUniqueKey)?.add(uploadEntry.submittedRequirementId.trim().toLowerCase());
+        }
+
+        // Step A: Reuse existing StoredFileId if already uploaded; otherwise upload to tenant storage
+        let storedFileId: string | null = extractExistingStoredFileId(uploadEntry);
+        if (!storedFileId) {
+          const resolvedFile = await resolveFileFromUpload(uploadEntry);
+          if (!resolvedFile) {
+            throw new Error(`Could not read file data for requirement "${fileName}".`);
+          }
+
+          try {
+            const formData = new FormData();
+            formData.append("file", resolvedFile, fileName);
+            formData.append("category", "requirements");
+
+            const uploadRes = await apiClient.post<unknown>(
+              `/api/v2/tenants/${tenantId}/storage/upload`,
+              formData,
+              {
+                headers: {
+                  ...authHeaders,
+                  "Content-Type": "multipart/form-data",
+                },
+                timeout: 60000,
+              }
+            );
+
+            const uploadResObj = isRecord(uploadRes.data) ? uploadRes.data : {};
+            const uploadData =
+              uploadResObj.succeeded === true && isRecord(uploadResObj.data)
+                ? uploadResObj.data
+                : uploadResObj;
+
+            if (typeof uploadData.id === "string" && uploadData.id.trim() !== "") {
+              storedFileId = uploadData.id;
+            }
+          } catch (uploadErr) {
+            console.error(`[requirementUploadHelper] Storage upload failed for file "${fileName}":`, uploadErr);
+            throw new Error(`Failed to upload supporting document "${fileName}". Please check your connection and try again.`);
+          }
+        }
+
+        if (!storedFileId) {
+          throw new Error(`Failed to store attachment "${fileName}". Storage service returned no file identifier.`);
+        }
+
+        keptStoredFileIdsByReq.get(reqUniqueKey)?.add(storedFileId.toLowerCase());
+
+        const pairKey = `${reqUniqueKey}::${storedFileId.toLowerCase()}`;
+        if (linkedPairKeys.has(pairKey)) {
+          continue;
+        }
+        linkedPairKeys.add(pairKey);
+
+        // Skip redundant POST if this exact StoredFileId is already linked to this requirement
+        const alreadyLinkedOnServer = matchedReq?.existingAttachments.some(
+          (att) => typeof att.storedFileId === "string" && att.storedFileId.toLowerCase() === storedFileId.toLowerCase()
+        ) ?? false;
+        if (alreadyLinkedOnServer && !isIdPhoto) {
+          continue;
+        }
+
+        // Step B: Resolve requirement target ID
+        const requirementBody: Record<string, unknown> = {
+          storedFileId,
+          replaceExisting: isIdPhoto,
+        };
+        if (matchedReq) {
+          if (matchedReq.serviceVariantRequirementId) {
+            requirementBody.serviceVariantRequirementId = matchedReq.serviceVariantRequirementId;
+          }
+          if (matchedReq.requirementId) {
+            requirementBody.requirementId = matchedReq.requirementId;
+          }
+        }
+
+        const hasReqId =
+          typeof requirementBody.requirementId === "string" ||
+          typeof requirementBody.serviceVariantRequirementId === "string";
+
+        if (!hasReqId) {
+          console.warn(
+            `[requirementUploadHelper] No requirementId found for file "${fileName}" (key: ${fileKey}). Skipping link.`
+          );
+          continue;
         }
 
         try {
-          const formData = new FormData();
-          formData.append("file", resolvedFile, fileName);
-          formData.append("category", "requirements");
-
-          const uploadRes = await apiClient.post<unknown>(
-            `/api/v2/tenants/${tenantId}/storage/upload`,
-            formData,
-            {
-              headers: {
-                ...authHeaders,
-                "Content-Type": "multipart/form-data",
-              },
-              timeout: 60000,
-            }
+          const linkRes = await api.post<unknown>(
+            `/api/v2/applications/${applicationId}/applicants/${applicantId}/requirements`,
+            requirementBody
           );
-
-          const uploadResObj = isRecord(uploadRes.data) ? uploadRes.data : {};
-          const uploadData =
-            uploadResObj.succeeded === true && isRecord(uploadResObj.data)
-              ? uploadResObj.data
-              : uploadResObj;
-
-          if (typeof uploadData.id === "string" && uploadData.id.trim() !== "") {
-            storedFileId = uploadData.id;
+          const linkObj = isRecord(linkRes) ? linkRes : {};
+          if (linkObj.succeeded === false) {
+            const msg = typeof linkObj.message === "string" ? linkObj.message : `Failed to link requirement "${fileName}".`;
+            throw new Error(msg);
           }
-        } catch (uploadErr) {
-          console.error(`[requirementUploadHelper] Storage upload failed for file "${fileName}":`, uploadErr);
-          throw new Error(`Failed to upload supporting document "${fileName}". Please check your connection and try again.`);
-        }
-      }
-
-      if (!storedFileId) {
-        throw new Error(`Failed to store attachment "${fileName}". Storage service returned no file identifier.`);
-      }
-
-      // Step B: Resolve requirement target ID
-      const requirementBody: Record<string, unknown> = { storedFileId };
-      if (matchedReq) {
-        if (matchedReq.serviceVariantRequirementId) {
-          requirementBody.serviceVariantRequirementId = matchedReq.serviceVariantRequirementId;
-        }
-        if (matchedReq.requirementId) {
-          requirementBody.requirementId = matchedReq.requirementId;
-        }
-      }
-
-      const hasReqId =
-        typeof requirementBody.requirementId === "string" ||
-        typeof requirementBody.serviceVariantRequirementId === "string";
-
-      if (!hasReqId) {
-        console.warn(
-          `[requirementUploadHelper] No requirementId found for file "${fileName}" (key: ${fileKey}). Skipping link.`
-        );
-        continue;
-      }
-
-      try {
-        const linkRes = await api.post<unknown>(
-          `/api/v2/applications/${applicationId}/applicants/${applicantId}/requirements`,
-          requirementBody
-        );
-        const linkObj = isRecord(linkRes) ? linkRes : {};
-        if (linkObj.succeeded === false) {
-          const msg = typeof linkObj.message === "string" ? linkObj.message : `Failed to link requirement "${fileName}".`;
+        } catch (linkErr) {
+          console.error(
+            `[requirementUploadHelper] Failed to link StoredFileId "${storedFileId}" for applicant ${applicantId}:`,
+            linkErr
+          );
+          const msg = linkErr instanceof Error ? linkErr.message : `Failed to register requirement document "${fileName}" with application.`;
           throw new Error(msg);
         }
-      } catch (linkErr) {
-        console.error(
-          `[requirementUploadHelper] Failed to link StoredFileId "${storedFileId}" for applicant ${applicantId}:`,
-          linkErr
-        );
-        const msg = linkErr instanceof Error ? linkErr.message : `Failed to register requirement document "${fileName}" with application.`;
-        throw new Error(msg);
+      }
+    }
+
+    // Step C: Reconcile removals (soft-delete previously linked attachments the user removed in draft/returned edit)
+    for (const br of backendRequirements) {
+      if (br.existingAttachments.length === 0) continue;
+      const reqUniqueKey = getReqUniqueKey(br);
+      const keptStored = keptStoredFileIdsByReq.get(reqUniqueKey);
+      const keptSubmitted = keptSubmittedIdsByReq.get(reqUniqueKey);
+
+      for (const existingAtt of br.existingAttachments) {
+        const storedLower = (existingAtt.storedFileId ?? "").toLowerCase();
+        const subLower = existingAtt.submittedRequirementId.toLowerCase();
+        const stillKept =
+          (keptStored !== undefined && storedLower.length > 0 && keptStored.has(storedLower)) ||
+          (keptSubmitted !== undefined && keptSubmitted.has(subLower));
+
+        if (!stillKept) {
+          try {
+            await api.del<unknown>(
+              `/api/v2/applications/${applicationId}/applicants/${applicantId}/requirements/${existingAtt.submittedRequirementId}`
+            );
+          } catch (delErr) {
+            console.warn(
+              `[requirementUploadHelper] Could not remove unlinked attachment "${existingAtt.submittedRequirementId}":`,
+              delErr
+            );
+          }
+        }
       }
     }
   }

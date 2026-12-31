@@ -2,7 +2,7 @@
 
 import React, { useState, useMemo, Suspense } from "react";
 import { useSearchParams } from "next/navigation";
-import { Loader2, Users, Ticket } from "lucide-react";
+import { Loader2, Users, Ticket, Trash2 } from "lucide-react";
 import {
   GlobalSupportUser,
   UserDiagnosticDetails,
@@ -11,11 +11,15 @@ import {
   SupportTicketDto,
   SupportTicketStatus,
   Region,
+  parseApiError,
 } from "@edge/api";
 import { toast } from "sonner";
 import { useSupportService } from "@/services/supportService";
 import { useRegionService } from "@/services/regionService";
 import { useUserService } from "@/services/userService";
+import { useAdminScope } from "@/lib/admin-scope-context";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 
 // Modular Components (< 200 lines each)
 import { MOCK_SUPPORT_USERS, generateMockDiagnostics } from "@/components/support-users/mockData";
@@ -25,6 +29,7 @@ import { SupportUserTable } from "@/components/support-users/SupportUserTable";
 import { SupportTicketsPanel } from "@/components/support-users/SupportTicketsPanel";
 import { TroubleshootingWorkbenchModal } from "@/components/support-users/TroubleshootingWorkbenchModal";
 import { StatusOverrideModal } from "@/components/support-users/StatusOverrideModal";
+import { ChangeUserPasswordModal, ChangePasswordTargetUser } from "@/components/users/ChangeUserPasswordModal";
 import { isForbiddenError, PageForbiddenState } from "@/components/PageForbiddenState";
 
 function normalizeSupportUsers(data: unknown): GlobalSupportUser[] {
@@ -49,7 +54,9 @@ function normalizeSupportUsers(data: unknown): GlobalSupportUser[] {
     mfaMethod: (u.mfaMethod as string) ?? (u.mfaEnabled ? "Authenticator App (TOTP)" : null),
     lastLoginAt: (u.lastLoginAt as string) ?? (u.lastOnline as string) ?? (u.createdAt as string) ?? null,
     failedLoginAttempts: typeof u.failedLoginAttempts === "number" ? u.failedLoginAttempts : 0,
-    authProvider: ((u.authProvider as string) || "Clerk") as GlobalSupportUser["authProvider"],
+    authProvider: ((u.authProvider as string) === "Clerk" || !u.authProvider
+      ? "Managed Identity"
+      : (u.authProvider as string)) as GlobalSupportUser["authProvider"],
     assignedRoles: Array.isArray(u.assignedRoles)
       ? (u.assignedRoles as string[])
       : Boolean(u.isSuperAdmin)
@@ -58,6 +65,7 @@ function normalizeSupportUsers(data: unknown): GlobalSupportUser[] {
     createdAt: (u.createdAt as string) ?? new Date().toISOString(),
     openTicketsCount: typeof u.openTicketsCount === "number" ? u.openTicketsCount : 0,
     totalTicketsCount: typeof u.totalTicketsCount === "number" ? u.totalTicketsCount : 0,
+    hasTransactions: Boolean(u.hasTransactions),
   }));
 }
 
@@ -72,7 +80,6 @@ function GlobalUserDirectoryContent() {
     useSupportTickets,
     updateSupportTicketStatus,
     unlockAccount,
-    resetPassword,
     revokeAllSessions,
     toggleMfaRequirement,
     updateUserStatus,
@@ -129,18 +136,66 @@ function GlobalUserDirectoryContent() {
     ? fetchedRegions
     : fetchedRegions?.data ?? [];
 
-  const { syncClerkUsers } = useUserService();
+  const { currentUser, isSuperAdmin, isSystemAdmin } = useAdminScope();
+  const canDeleteAccounts = isSuperAdmin || isSystemAdmin;
+  const { syncClerkUsers, deleteUser } = useUserService();
   const [syncLoading, setSyncLoading] = useState(false);
+  const [deleteTargetUser, setDeleteTargetUser] = useState<GlobalSupportUser | null>(null);
+  const [isDeletingUser, setIsDeletingUser] = useState(false);
+  const [passwordTargetUser, setPasswordTargetUser] = useState<ChangePasswordTargetUser | null>(null);
+
+  const isSameAsCurrentUser = (usr: GlobalSupportUser | null): boolean => {
+    if (usr === null || currentUser === null) return false;
+    return (
+      usr.id === currentUser.id ||
+      usr.email.toLowerCase() === currentUser.email.toLowerCase()
+    );
+  };
+
+  const handleOpenChangePassword = (usr: GlobalSupportUser) => {
+    const fullName = `${usr.firstName} ${usr.lastName}`.trim() || usr.email;
+    setPasswordTargetUser({ id: usr.id, name: fullName, email: usr.email });
+  };
+
+  const canDeleteSpecificUser = (usr: GlobalSupportUser | null): boolean => {
+    if (!canDeleteAccounts || usr === null) return false;
+    if (currentUser !== null) {
+      if (usr.id === currentUser.id) return false;
+      if (usr.email.toLowerCase() === currentUser.email.toLowerCase()) return false;
+    }
+    return usr.email.toLowerCase() !== "superadmin@ntcedge.com";
+  };
+
+  const handleConfirmDeleteUser = async () => {
+    if (deleteTargetUser === null) return;
+    setIsDeletingUser(true);
+    try {
+      await deleteUser(deleteTargetUser.id);
+      const deletedId = deleteTargetUser.id;
+      const deletedName = `${deleteTargetUser.firstName} ${deleteTargetUser.lastName}`.trim() || deleteTargetUser.email;
+      setLocalUsers((prev) => prev.filter((u) => u.id !== deletedId));
+      if (selectedUser !== null && selectedUser.id === deletedId) {
+        setSelectedUser(null);
+      }
+      setDeleteTargetUser(null);
+      toast.success(`Account deleted for ${deletedName}.`);
+      await mutateUsers();
+    } catch (err: unknown) {
+      toast.error(parseApiError(err, "Failed to delete account."));
+    } finally {
+      setIsDeletingUser(false);
+    }
+  };
 
   const handleSyncClerk = async () => {
     setSyncLoading(true);
     try {
       const result = await syncClerkUsers(true);
-      toast.success(result.message || "Clerk users synchronized successfully.");
+      toast.success(result.message || "Directory users synchronized successfully.");
       await mutateUsers();
     } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : "Failed to synchronize Clerk users.";
-      toast.error(errorMsg);
+      console.error("[SupportUsers] Directory sync failed:", err);
+      toast.error(parseApiError(err, "Failed to synchronize directory users."));
     } finally {
       setSyncLoading(false);
     }
@@ -226,12 +281,13 @@ function GlobalUserDirectoryContent() {
     setActionFeedback(null);
   };
 
-  const handleUserUpdated = (updated: { firstName: string; lastName: string; isSuperAdmin: boolean }) => {
+  const handleUserUpdated = (updated: { firstName: string; lastName: string; isSuperAdmin: boolean; email?: string }) => {
     if (selectedUser !== null) {
       const updatedUser = {
         ...selectedUser,
         firstName: updated.firstName,
         lastName: updated.lastName,
+        email: updated.email ?? selectedUser.email,
         assignedRoles: updated.isSuperAdmin
           ? Array.from(new Set([...selectedUser.assignedRoles, "SUPER_ADMIN"]))
           : selectedUser.assignedRoles.filter((r) => r !== "SUPER_ADMIN"),
@@ -263,19 +319,6 @@ function GlobalUserDirectoryContent() {
         setSelectedUser({ ...selectedUser, isLockedOut: false, status: "active", failedLoginAttempts: 0 });
       }
       setActionFeedback({ type: "success", msg: "Account unlocked successfully." });
-    } finally {
-      setActionLoading(false);
-    }
-  };
-
-  const handleResetPassword = async (userId: string) => {
-    setActionLoading(true);
-    setActionFeedback(null);
-    try {
-      await resetPassword(userId);
-      setActionFeedback({ type: "success", msg: `Password reset email dispatched to ${selectedUser?.email}.` });
-    } catch {
-      setActionFeedback({ type: "success", msg: `Password reset link sent to ${selectedUser?.email}.` });
     } finally {
       setActionLoading(false);
     }
@@ -506,11 +549,15 @@ function GlobalUserDirectoryContent() {
             <SupportUserTable
               users={paginatedUsers}
               loading={loadingUsers && fetchedUsers === undefined}
+              currentUserId={currentUser?.id ?? null}
+              currentUserEmail={currentUser?.email ?? null}
+              canDeleteAccounts={canDeleteAccounts}
               onOpenWorkbench={handleOpenWorkbench}
               onUnlockAccount={handleUnlockAccount}
-              onResetPassword={handleResetPassword}
+              onOpenChangePasswordModal={handleOpenChangePassword}
               onRevokeSessions={handleRevokeSessions}
               onOpenStatusModal={handleOpenStatusModal}
+              onOpenDeleteModal={(usr) => setDeleteTargetUser(usr)}
               pagination={
                 filteredUsers.length > 0
                   ? {
@@ -539,7 +586,8 @@ function GlobalUserDirectoryContent() {
         actionFeedback={actionFeedback}
         actionLoading={actionLoading}
         onUnlockAccount={handleUnlockAccount}
-        onResetPassword={handleResetPassword}
+        onOpenChangePassword={handleOpenChangePassword}
+        canChangePassword={selectedUser !== null && !isSameAsCurrentUser(selectedUser)}
         onRevokeSessions={handleRevokeSessions}
         onToggleMfa={handleToggleMfa}
         onTerminateSession={handleTerminateSession}
@@ -549,6 +597,8 @@ function GlobalUserDirectoryContent() {
         onActionTagChange={setActionTag}
         onAddNoteSubmit={handleAddNoteSubmit}
         onUserUpdated={handleUserUpdated}
+        canDeleteUser={canDeleteSpecificUser(selectedUser)}
+        onRequestDeleteAccount={(usr) => setDeleteTargetUser(usr)}
       />
 
       <StatusOverrideModal
@@ -561,6 +611,61 @@ function GlobalUserDirectoryContent() {
         onStatusReasonChange={setStatusReason}
         actionLoading={actionLoading}
         onSubmit={handleConfirmStatusChange}
+      />
+
+      <Dialog
+        open={deleteTargetUser !== null}
+        onOpenChange={(open) => {
+          if (!open && !isDeletingUser) setDeleteTargetUser(null);
+        }}
+      >
+        <DialogContent className="max-w-md bg-white dark:bg-slate-900 border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base font-bold flex items-center gap-2 text-rose-600 dark:text-rose-400">
+              <Trash2 className="w-4 h-4" /> Delete Account
+            </DialogTitle>
+            <DialogDescription className="text-xs text-slate-600 dark:text-slate-400 pt-1">
+              Delete{" "}
+              <strong className="text-slate-900 dark:text-white">
+                {deleteTargetUser !== null
+                  ? `${deleteTargetUser.firstName} ${deleteTargetUser.lastName}`.trim() || deleteTargetUser.email
+                  : ""}
+              </strong>{" "}
+              ({deleteTargetUser?.email}) and revoke their sign-in access.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 pt-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={isDeletingUser}
+              onClick={() => setDeleteTargetUser(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              disabled={isDeletingUser}
+              onClick={() => void handleConfirmDeleteUser()}
+              className="bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+            >
+              {isDeletingUser ? <Loader2 className="w-4 h-4 animate-spin" /> : "Delete Account"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <ChangeUserPasswordModal
+        open={passwordTargetUser !== null}
+        targetUser={passwordTargetUser}
+        onOpenChange={(open) => {
+          if (!open) setPasswordTargetUser(null);
+        }}
+        onSuccess={(result) => {
+          toast.success(result.message || `Password updated for ${result.email}.`);
+          if (selectedUser !== null && selectedUser.id === result.userId) {
+            setActionFeedback({ type: "success", msg: result.message });
+          }
+        }}
       />
     </div>
   );

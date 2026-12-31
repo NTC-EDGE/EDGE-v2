@@ -31,11 +31,14 @@ public class StatutoryReportModel
     public ReportSignatoriesDto Signatories { get; set; } = new();
     public string? SecondaryFilter { get; set; }
     public string? ServiceTypeFilter { get; set; }
+    public string? RoleFilter { get; set; }
     public string? FieldOfficeFilter { get; set; }
     public IReadOnlyList<ApplicationSummaryDto> Applications { get; set; } = Array.Empty<ApplicationSummaryDto>();
     public IReadOnlyList<TenantTransactionDto> Transactions { get; set; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<TenantTransactionDto> PaidTransactions { get; set; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<OfficialReceipt> OfficialReceipts { get; set; } = Array.Empty<OfficialReceipt>();
+    public IReadOnlyList<OfficialReceipt> CancelledOfficialReceipts { get; set; } = Array.Empty<OfficialReceipt>();
+    public IReadOnlyList<OrBooklet> OrBooklets { get; set; } = Array.Empty<OrBooklet>();
     public IReadOnlyList<TenantTransactionDto> YtdPaidTransactions { get; set; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<OfficialReceipt> YtdOfficialReceipts { get; set; } = Array.Empty<OfficialReceipt>();
     public IReadOnlyList<BankDeposit> BankDeposits { get; set; } = Array.Empty<BankDeposit>();
@@ -43,4 +46,14 @@ public class StatutoryReportModel
     public double AverageCsat { get; set; } = 5.0;
     public ArtaCsmReportData? ArtaCsmData { get; set; }
     public UacsCatalogSnapshot? UacsCatalog { get; set; }
+    public StaffProcessingReportDto? StaffProcessingReport { get; set; }
+    public ExpiringAuthorizationsReportDto? ExpiringAuthorizationsReport { get; set; }
+    public string? ExpiryStatusFilter { get; set; }
+    public string? DocumentTypeFilter { get; set; }
+    public string? RenewalStatusFilter { get; set; }
+    public SoaReportDto? SoaReport { get; set; }
+    public OpReportDto? OpReport { get; set; }
+    public string? BillingStatusFilter { get; set; }
+    public string? FilingIntentFilter { get; set; }
+    public string? PaymentMethodFilter { get; set; }
 }

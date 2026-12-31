@@ -1,5 +1,5 @@
 import { Platform, Alert } from 'react-native';
-import { storageService, applicationService } from '@edge/api';
+import { storageService, applicationService, parseApiError } from '@edge/api';
 import { ApplicationDocument, Application, RawRequirement } from '../data/applicationsData';
 import { DocumentPreviewFile } from '../../../shared/components/DocumentPreviewModal';
 import { resolveApplicationTenantId, isGuid } from '../../../shared/helpers/tenantHelper';
@@ -104,6 +104,10 @@ export async function prepareDocumentPreviewFile(
     serviceName: app?.serviceName || 'National Telecommunications Commission Application',
     applicantName: primaryApplicantName,
     uploadedAt: doc.uploadedAt || app?.submittedAt,
+    requirementId: doc.requirementId ?? matchedReq?.requirementId,
+    serviceVariantRequirementId: doc.serviceVariantRequirementId ?? matchedReq?.serviceVariantRequirementId,
+    submittedRequirementId: doc.submittedRequirementId ?? matchedReq?.submittedRequirementId ?? (isGuid(doc.id) ? doc.id : undefined),
+    applicantId: doc.applicantId ?? matchedReq?.applicantId,
   };
 
   const fileUrl = resolveDocumentFileUrl(doc, app, matchedReq);
@@ -260,9 +264,7 @@ export async function downloadApplicationDocument(
       }
     } catch (err) {
       console.warn('[applicationDocumentActions] Download error:', err);
-      if (err instanceof Error && err.message.trim().length > 0) {
-        downloadFailureMessage = err.message.trim();
-      }
+      downloadFailureMessage = parseApiError(err, 'Unable to download the document right now.');
     }
   }
 

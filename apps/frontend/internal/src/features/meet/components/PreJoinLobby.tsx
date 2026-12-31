@@ -55,6 +55,7 @@ export const PreJoinLobby: React.FC<PreJoinLobbyProps> = ({
     setSelectedMicId,
     setSelectedCameraId,
     setSelectedSpeakerId,
+    stopPreview,
     previewStream,
     previewMicLevel,
     previewError,
@@ -77,6 +78,30 @@ export const PreJoinLobby: React.FC<PreJoinLobbyProps> = ({
     }
   }, [previewStream, hasLivePreviewVideo]);
 
+  const releasePreviewAndConfirmJoin = React.useCallback(() => {
+    // Explicitly stop preview hardware tracks BEFORE entering ActiveMeetingRoom so Windows
+    // camera/mic drivers release cleanly and never throw NotReadableError during handover
+    stopPreview();
+    if (previewVideoRef.current !== null) {
+      previewVideoRef.current.srcObject = null;
+    }
+    onJoinConfirmed({
+      micMuted: isMicMuted,
+      videoMuted: isVideoMuted,
+      selectedMicId: selectedMicId || undefined,
+      selectedCameraId: selectedCameraId || undefined,
+      selectedSpeakerId: selectedSpeakerId || undefined,
+    });
+  }, [
+    stopPreview,
+    onJoinConfirmed,
+    isMicMuted,
+    isVideoMuted,
+    selectedMicId,
+    selectedCameraId,
+    selectedSpeakerId,
+  ]);
+
   // Listen for waiting-room admission / denial when "Ask to Join" is active
   useEffect(() => {
     if (!isWaitingForHost) return;
@@ -84,7 +109,7 @@ export const PreJoinLobby: React.FC<PreJoinLobbyProps> = ({
     const unsubAdmitted = realTimeService.onJoinRequestAdmitted((code) => {
       if (code === meeting.meetingCode) {
         setIsWaitingForHost(false);
-        onJoinConfirmed({ micMuted: isMicMuted, videoMuted: isVideoMuted });
+        releasePreviewAndConfirmJoin();
       }
     });
 
@@ -107,11 +132,11 @@ export const PreJoinLobby: React.FC<PreJoinLobbyProps> = ({
       unsubDenied();
       unsubEnded();
     };
-  }, [isWaitingForHost, meeting.meetingCode, isMicMuted, isVideoMuted, onJoinConfirmed, onDenied]);
+  }, [isWaitingForHost, meeting.meetingCode, releasePreviewAndConfirmJoin, onDenied]);
 
   const handlePrimaryJoin = () => {
     if (canJoinDirectly) {
-      onJoinConfirmed({ micMuted: isMicMuted, videoMuted: isVideoMuted });
+      releasePreviewAndConfirmJoin();
     } else {
       setIsWaitingForHost(true);
       void realTimeService.requestJoinMeeting(meeting.meetingCode);
@@ -119,6 +144,10 @@ export const PreJoinLobby: React.FC<PreJoinLobbyProps> = ({
   };
 
   const handleCancelLobby = () => {
+    stopPreview();
+    if (previewVideoRef.current !== null) {
+      previewVideoRef.current.srcObject = null;
+    }
     if (isWaitingForHost) {
       void realTimeService.leaveMeeting(meeting.meetingCode);
       setIsWaitingForHost(false);

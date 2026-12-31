@@ -16,6 +16,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { FieldAccessPolicy, FieldCondition, FieldDependencyRule, FormSchema, FormField, RepeaterColumn } from "./types";
+import { AdminSpreadsheetPreviewControl } from "./shared/AdminSpreadsheetPreviewControl";
 
 interface FormPreviewModalProps {
   open: boolean;
@@ -420,6 +421,26 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
         )}
         {helpText}
       </div>
+    );
+  }
+
+  if (field.type === "spreadsheet") {
+    return (
+      <AdminSpreadsheetPreviewControl
+        label={field.label}
+        required={field.required}
+        helpText={field.helpText}
+        columns={(field.repeaterColumns ?? []).map((c) => ({
+          key: c.key,
+          label: c.label,
+          type: c.type,
+          required: c.required,
+        }))}
+        maxRows={field.maxRows ?? 10000}
+        value={typeof value === "string" ? value : ""}
+        onChange={(nextVal) => onChange?.(nextVal)}
+        disabled={disabled}
+      />
     );
   }
 

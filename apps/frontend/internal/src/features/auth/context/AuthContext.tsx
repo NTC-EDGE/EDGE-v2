@@ -1,10 +1,11 @@
 import { createContext, useContext, ReactNode, useState, useEffect, useCallback, useRef } from "react";
-import { Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import { Modal, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from "react-native";
 import * as SecureStore from "expo-secure-store";
 import { useAuth, useClerk, useUser, useSignIn, useSignUp } from "@clerk/expo";
 import { Icon, TYPOGRAPHY } from "@edge/ui";
 import {
   parseApiError,
+  parseAuthError,
   verifyStaffMembership,
   fetchMyTenantMemberships,
   usePublicSystemConfig,
@@ -12,6 +13,7 @@ import {
   setTenantId,
   clearTokenState,
   clearApiCache,
+  realTimeService,
   subscribeUnauthorized,
   refreshAuthToken,
   TokenProviderOptions,
@@ -102,6 +104,7 @@ export interface UserProfile {
   tenantId?: string;
   tenantName?: string;
   roles?: string[];
+  roleKeys?: string[];
   permissions?: string[];
   isSuperAdmin?: boolean;
 }
@@ -153,7 +156,7 @@ function isHttpStatusError(err: unknown, targetStatus: number): boolean {
 function isSuperAdminClerkUser(cu: ReturnType<typeof useUser>["user"]): boolean {
   if (cu === null || cu === undefined) return false;
   const primaryEmail = (cu.primaryEmailAddress?.emailAddress ?? cu.emailAddresses[0]?.emailAddress ?? "").toLowerCase();
-  if (primaryEmail.includes("superadmin") || primaryEmail === "superadmin@ntcedge.com") {
+  if (primaryEmail === "superadmin@ntcedge.com") {
     return true;
   }
   const pubMeta = cu.publicMetadata;
@@ -171,12 +174,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [isMembershipVerified, setIsMembershipVerified] = useState<boolean>(false);
   const [isRestoringSession, setIsRestoringSession] = useState<boolean>(true);
   const [mfaFactors, setMfaFactors] = useState<SupportedFactor[] | null>(null);
+  const [mfaStage, setMfaStage] = useState<"first_factor" | "second_factor" | null>(null);
+  const [needsNewPassword, setNeedsNewPassword] = useState<boolean>(false);
+  const [newPasswordValue, setNewPasswordValue] = useState<string>("");
+  const [confirmNewPasswordValue, setConfirmNewPasswordValue] = useState<string>("");
+  const [newPasswordError, setNewPasswordError] = useState<string | null>(null);
+  const [isSubmittingNewPassword, setIsSubmittingNewPassword] = useState<boolean>(false);
 
   const [backendStaffClaims, setBackendStaffClaims] = useState<{
     userId?: string;
     tenantId?: string;
     tenantName?: string;
     roles?: string[];
+    roleKeys?: string[];
     permissions?: string[];
     isSuperAdmin?: boolean;
     fullName?: string;
@@ -242,11 +252,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ])
     )
       .catch((err: unknown) => {
-        console.error("[AuthContext] Clerk SSO redirect callback error:", err);
-        const msg =
-          err instanceof Error && err.message.trim().length > 0
-            ? err.message
-            : "Google sign-in could not be completed. Please verify your staff account and try again.";
+        const msg = parseAuthError(
+          err,
+          "Google sign-in could not be completed. Please verify your staff account and try again."
+        );
         storeOneTimeSsoError("edge_internal_sso_error", msg);
       })
       .finally(() => {
@@ -309,6 +318,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setBackendStaffClaims({});
 
     try {
+      await realTimeService.disconnectAll();
+    } catch {
+      // Ignore SignalR disconnect errors on sign-out
+    }
+
+    try {
       await clearApiCache();
     } catch {
       // Ignore SWR cache clear errors
@@ -356,6 +371,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             tenantId: verifiedClaims.tenantId,
             tenantName: verifiedClaims.tenantName,
             roles: verifiedClaims.assignedRoles,
+            roleKeys: verifiedClaims.assignedRoleKeys,
             permissions: verifiedClaims.effectivePermissions,
             isSuperAdmin: verifiedClaims.isSuperAdmin === true,
             fullName: verifiedClaims.fullName ?? undefined,
@@ -365,10 +381,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             suffix: verifiedClaims.suffix ?? undefined,
           });
         } catch (err: unknown) {
-          if (isHttpStatusError(err, 401) || isHttpStatusError(err, 403)) {
+          // Only evict on confirmed 401 authentication failure — never log out SuperAdmin/staff on 403 authorization responses (Row 30)
+          if (isHttpStatusError(err, 401)) {
             await logout();
           }
-          // Transient network/5xx errors must not evict an active staff session
+          // Transient network/5xx or 403 responses must not evict an active staff session
         } finally {
           isVerifyingUnauthorizedRef.current = false;
         }
@@ -383,7 +400,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     refetch: refetchPublicConfig,
   } = usePublicSystemConfig({
     revalidateOnFocus: true,
-    refreshInterval: 15000,
+    refreshInterval: 120000,
   });
   const [isRefreshingMaintenance, setIsRefreshingMaintenance] = useState(false);
   const failedLoginCountRef = useRef<number>(0);
@@ -562,6 +579,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             tenantId: verifiedClaims.tenantId,
             tenantName: verifiedClaims.tenantName,
             roles: verifiedClaims.assignedRoles,
+            roleKeys: verifiedClaims.assignedRoleKeys,
             permissions: verifiedClaims.effectivePermissions,
             isSuperAdmin: verifiedClaims.isSuperAdmin === true,
             fullName: verifiedClaims.fullName ?? undefined,
@@ -591,13 +609,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           }
 
           if (isUnauthorized) {
-            try {
-              if (signOutRef.current !== undefined) {
-                await signOutRef.current();
-              }
-            } catch {
-              // Ignore Clerk signOut error
+            if (Platform.OS === "web") {
+              storeOneTimeSsoError(
+                "edge_internal_sso_error",
+                "Your session could not be verified for the Internal portal. Please sign in with an authorized staff account."
+              );
             }
+            // Do NOT auto-call global Clerk signOut() here so sessions open in Admin/Client portals
+            // in the same browser are not unexpectedly terminated (Row 82).
           }
 
           setIsRestoringSession(false);
@@ -614,7 +633,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const loginWithClerk = async (email: string, password: string) => {
     if (!isClerkEnabled) {
-      throw new Error("Clerk publishable key is not configured.");
+      console.error("[AuthContext] Auth configuration missing during login.");
+      throw new Error("Sign-in is temporarily unavailable. Please try again later.");
     }
 
     if (publicConfig.internalMaintenanceMode) {
@@ -638,19 +658,115 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setIsMembershipVerified(false);
     setSelectedRegionState(undefined);
     setMfaFactors(null);
+    setMfaStage(null);
 
-    // Step 1: Regular Clerk Credentials Authentication
+    const dispatchOtpCode = async (
+      stage: "first_factor" | "second_factor",
+      strategy: MfaStrategy
+    ): Promise<void> => {
+      if (strategy === "totp") {
+        return;
+      }
+      if (stage === "second_factor") {
+        if (strategy === "email_code") {
+          const sendRes = await signIn.mfa.sendEmailCode();
+          if (sendRes.error !== null && sendRes.error !== undefined) {
+            throw sendRes.error;
+          }
+        } else if (strategy === "phone_code") {
+          const sendRes = await signIn.mfa.sendPhoneCode();
+          if (sendRes.error !== null && sendRes.error !== undefined) {
+            throw sendRes.error;
+          }
+        }
+        return;
+      }
+
+      if (strategy === "email_code") {
+        const sendRes = await signIn.emailCode.sendCode();
+        if (sendRes.error !== null && sendRes.error !== undefined) {
+          throw sendRes.error;
+        }
+      } else if (strategy === "phone_code") {
+        const sendRes = await signIn.phoneCode.sendCode();
+        if (sendRes.error !== null && sendRes.error !== undefined) {
+          throw sendRes.error;
+        }
+      }
+    };
+
+    const prepareChallengeFromCurrentSignIn = async (fallbackEmail: string): Promise<boolean> => {
+      const status = signIn.status;
+      if (
+        status !== "needs_second_factor" &&
+        status !== "needs_client_trust" &&
+        status !== "needs_first_factor"
+      ) {
+        return false;
+      }
+
+      const stage: "first_factor" | "second_factor" =
+        status === "needs_second_factor" || status === "needs_client_trust"
+          ? "second_factor"
+          : "first_factor";
+
+      const rawFactors =
+        stage === "second_factor"
+          ? (Array.isArray(signIn.supportedSecondFactors) ? signIn.supportedSecondFactors : [])
+          : (Array.isArray(signIn.supportedFirstFactors) ? signIn.supportedFirstFactors : []);
+
+      const seenStrategies = new Set<MfaStrategy>();
+      const factors: SupportedFactor[] = [];
+      for (const f of rawFactors) {
+        const strat = extractStrategy(f);
+        if (strat !== undefined && !seenStrategies.has(strat)) {
+          seenStrategies.add(strat);
+          factors.push({
+            strategy: strat,
+            safeIdentifier: extractSafeIdentifier(f),
+          });
+        }
+      }
+
+      // Safe fallback when Clerk requests Client Trust / second-factor / first-factor verification
+      // but the SDK resource has not populated supportedSecondFactors / supportedFirstFactors yet.
+      if (factors.length === 0) {
+        const safeEmailHint = fallbackEmail.includes("@") ? fallbackEmail.trim() : undefined;
+        factors.push({
+          strategy: "email_code",
+          safeIdentifier: safeEmailHint,
+        });
+      }
+
+      const priorityOrder: Record<MfaStrategy, number> = {
+        email_code: 0,
+        phone_code: 1,
+        totp: 2,
+      };
+      factors.sort((a, b) => priorityOrder[a.strategy] - priorityOrder[b.strategy]);
+
+      const initialFactor = factors[0];
+      await dispatchOtpCode(stage, initialFactor.strategy);
+
+      setMfaStage(stage);
+      setMfaFactors(factors);
+      return true;
+    };
+
+    // Step 1: Regular Clerk Credentials Authentication (supports both Email and Username)
+    let passwordAccepted = false;
     try {
-      let res;
+      const trimmedIdentifier = email.trim();
       try {
-        res = await signIn.password({
-          emailAddress: email,
+        const res = await signIn.password({
+          identifier: trimmedIdentifier,
           password,
         });
 
         if (res.error !== null && res.error !== undefined) {
           throw res.error;
         }
+        passwordAccepted = true;
       } catch (pwErr: unknown) {
         const errMsg = pwErr instanceof Error ? pwErr.message : String(pwErr);
         const errCode = typeof pwErr === "object" && pwErr !== null ? Reflect.get(pwErr, "code") : undefined;
@@ -671,7 +787,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
         const createFn = typeof signIn === "object" && signIn !== null ? Reflect.get(signIn, "create") : undefined;
         if (isStrategyInvalid && typeof createFn === "function") {
-          await Reflect.apply(createFn, signIn, [{ identifier: email }]);
+          const createRes: unknown = await Reflect.apply(createFn, signIn, [{ identifier: trimmedIdentifier }]);
+          if (typeof createRes === "object" && createRes !== null) {
+            const createErr = Reflect.get(createRes, "error");
+            if (createErr !== null && createErr !== undefined) {
+              throw createErr;
+            }
+          }
+          passwordAccepted = true;
         } else {
           throw pwErr;
         }
@@ -680,60 +803,39 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (signIn.status === "complete") {
         failedLoginCountRef.current = 0;
         lockoutUntilMsRef.current = 0;
-        await signIn.finalize();
-      } else if (
-        signIn.status === "needs_second_factor" ||
-        signIn.status === "needs_client_trust" ||
-        signIn.status === "needs_first_factor"
-      ) {
-        // Extract supported factors (email_code, phone_code, totp)
-        const factors: SupportedFactor[] = [];
-        const rawFactors = signIn.supportedSecondFactors ?? signIn.supportedFirstFactors ?? [];
-
-        for (const f of rawFactors) {
-          const strat = extractStrategy(f);
-          if (strat !== undefined) {
-            factors.push({
-              strategy: strat,
-              safeIdentifier: extractSafeIdentifier(f),
-            });
-          }
+        const finRes = await signIn.finalize();
+        if (finRes.error !== null && finRes.error !== undefined) {
+          throw finRes.error;
         }
-
-        if (factors.length === 0) {
-          factors.push({ strategy: "email_code", safeIdentifier: email });
-        }
-
-        // Trigger initial code dispatch for email/phone if applicable
-        try {
-          if (factors[0].strategy === "email_code") {
-            await signIn.emailCode.sendCode();
-          } else if (factors[0].strategy === "phone_code") {
-            await signIn.phoneCode.sendCode();
-          }
-        } catch {
-          // Code might already be dispatched automatically by Clerk
-        }
-
-        setMfaFactors(factors);
+      } else if (signIn.status === "needs_new_password") {
+        failedLoginCountRef.current = 0;
+        lockoutUntilMsRef.current = 0;
+        setNewPasswordError(null);
+        setNeedsNewPassword(true);
+      } else if (await prepareChallengeFromCurrentSignIn(trimmedIdentifier)) {
+        // OTP challenge dispatched cleanly and modal opened
       } else {
-        throw new Error(`Authentication incomplete: status is ${signIn.status}`);
+        console.error("[AuthContext] Incomplete sign-in status:", signIn.status);
+        throw new Error("Sign-in could not be completed. Please try again.");
       }
     } catch (err: unknown) {
       setIsMembershipVerified(false);
       setMfaFactors(null);
-      failedLoginCountRef.current += 1;
-      if (
-        publicConfig.maxFailedLogins > 0 &&
-        failedLoginCountRef.current >= publicConfig.maxFailedLogins
-      ) {
-        lockoutUntilMsRef.current = Date.now() + 5 * 60 * 1000;
-        failedLoginCountRef.current = 0;
-        throw new Error(
-          `Maximum failed sign-in attempts (${publicConfig.maxFailedLogins}) reached. Account temporarily locked for 5 minutes.`
-        );
+      setMfaStage(null);
+      if (!passwordAccepted) {
+        failedLoginCountRef.current += 1;
+        if (
+          publicConfig.maxFailedLogins > 0 &&
+          failedLoginCountRef.current >= publicConfig.maxFailedLogins
+        ) {
+          lockoutUntilMsRef.current = Date.now() + 5 * 60 * 1000;
+          failedLoginCountRef.current = 0;
+          throw new Error(
+            `Maximum failed sign-in attempts (${publicConfig.maxFailedLogins}) reached. Account temporarily locked for 5 minutes.`
+          );
+        }
       }
-      const parsedMessage = parseApiError(err);
+      const parsedMessage = parseAuthError(err, "Invalid email or password. Please try again.");
       throw new Error(parsedMessage);
     }
   };
@@ -743,43 +845,215 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error("Authentication service is not loaded yet.");
     }
 
+    const effectiveStage: "first_factor" | "second_factor" =
+      mfaStage ??
+      (signIn.status === "needs_second_factor" || signIn.status === "needs_client_trust"
+        ? "second_factor"
+        : "first_factor");
+
     try {
-      if (strategy === "email_code") {
-        const res = await signIn.emailCode.verifyCode({ code });
-        if (res.error) throw res.error;
-      } else if (strategy === "phone_code") {
-        const res = await signIn.phoneCode.verifyCode({ code });
-        if (res.error) throw res.error;
+      if (effectiveStage === "second_factor") {
+        if (strategy === "email_code") {
+          const res = await signIn.mfa.verifyEmailCode({ code });
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        } else if (strategy === "phone_code") {
+          const res = await signIn.mfa.verifyPhoneCode({ code });
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        } else if (strategy === "totp") {
+          const res = await signIn.mfa.verifyTOTP({ code });
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        }
+      } else {
+        if (strategy === "email_code") {
+          const res = await signIn.emailCode.verifyCode({ code });
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        } else if (strategy === "phone_code") {
+          const res = await signIn.phoneCode.verifyCode({ code });
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        }
       }
 
       if (signIn.status === "complete") {
-        await signIn.finalize();
+        failedLoginCountRef.current = 0;
+        lockoutUntilMsRef.current = 0;
+        const finRes = await signIn.finalize();
+        if (finRes.error !== null && finRes.error !== undefined) throw finRes.error;
         setMfaFactors(null);
+        setMfaStage(null);
+      } else if (signIn.status === "needs_new_password") {
+        failedLoginCountRef.current = 0;
+        lockoutUntilMsRef.current = 0;
+        setMfaFactors(null);
+        setMfaStage(null);
+        setNewPasswordError(null);
+        setNeedsNewPassword(true);
+      } else if (
+        signIn.status === "needs_second_factor" ||
+        signIn.status === "needs_client_trust"
+      ) {
+        // First factor passed and Clerk now requires a second factor / Client Trust OTP
+        const secondFactorsRaw = Array.isArray(signIn.supportedSecondFactors)
+          ? signIn.supportedSecondFactors
+          : [];
+        const seenNext = new Set<MfaStrategy>();
+        const nextFactors: SupportedFactor[] = [];
+        for (const f of secondFactorsRaw) {
+          const strat = extractStrategy(f);
+          if (strat !== undefined && !seenNext.has(strat)) {
+            seenNext.add(strat);
+            nextFactors.push({
+              strategy: strat,
+              safeIdentifier: extractSafeIdentifier(f),
+            });
+          }
+        }
+        if (nextFactors.length === 0) {
+          nextFactors.push({
+            strategy: "email_code",
+            safeIdentifier:
+              typeof signIn.identifier === "string" && signIn.identifier.includes("@")
+                ? signIn.identifier
+                : undefined,
+          });
+        }
+        const priorityOrder: Record<MfaStrategy, number> = {
+          email_code: 0,
+          phone_code: 1,
+          totp: 2,
+        };
+        nextFactors.sort((a, b) => priorityOrder[a.strategy] - priorityOrder[b.strategy]);
+
+        if (nextFactors[0].strategy === "email_code") {
+          const sendRes = await signIn.mfa.sendEmailCode();
+          if (sendRes.error !== null && sendRes.error !== undefined) throw sendRes.error;
+        } else if (nextFactors[0].strategy === "phone_code") {
+          const sendRes = await signIn.mfa.sendPhoneCode();
+          if (sendRes.error !== null && sendRes.error !== undefined) throw sendRes.error;
+        }
+        setMfaStage("second_factor");
+        setMfaFactors(nextFactors);
       } else {
-        throw new Error(`Verification incomplete: status is ${signIn.status}`);
+        console.error("[AuthContext] Incomplete MFA verification status:", signIn.status);
+        throw new Error("Verification could not be completed. Please try again.");
       }
     } catch (err: unknown) {
-      const parsedMessage = parseApiError(err);
+      const parsedMessage = parseAuthError(
+        err,
+        "Invalid verification code. Please check and try again."
+      );
       throw new Error(parsedMessage);
     }
   };
 
   const resendMfaOtp = async (strategy: MfaStrategy) => {
-    if (signIn === null || signIn === undefined) return;
+    if (signIn === null || signIn === undefined) {
+      throw new Error("Authentication service is not loaded yet.");
+    }
+
+    const effectiveStage: "first_factor" | "second_factor" =
+      mfaStage ??
+      (signIn.status === "needs_second_factor" || signIn.status === "needs_client_trust"
+        ? "second_factor"
+        : "first_factor");
+
     try {
-      if (strategy === "email_code") {
-        await signIn.emailCode.sendCode();
-      } else if (strategy === "phone_code") {
-        await signIn.phoneCode.sendCode();
+      if (effectiveStage === "second_factor") {
+        if (strategy === "email_code") {
+          const res = await signIn.mfa.sendEmailCode();
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        } else if (strategy === "phone_code") {
+          const res = await signIn.mfa.sendPhoneCode();
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        }
+      } else {
+        if (strategy === "email_code") {
+          const res = await signIn.emailCode.sendCode();
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        } else if (strategy === "phone_code") {
+          const res = await signIn.phoneCode.sendCode();
+          if (res.error !== null && res.error !== undefined) throw res.error;
+        }
       }
     } catch (err: unknown) {
-      const parsedMessage = parseApiError(err);
+      const parsedMessage = parseAuthError(
+        err,
+        "Unable to resend verification code. Please try again."
+      );
       throw new Error(parsedMessage);
     }
   };
 
   const cancelMfaVerification = () => {
     setMfaFactors(null);
+    setMfaStage(null);
+    setNeedsNewPassword(false);
+    setNewPasswordError(null);
+    if (signIn !== null && signIn !== undefined) {
+      void signIn.reset();
+    }
+  };
+
+  const handleSubmitNewPassword = async () => {
+    if (signIn === null || signIn === undefined) {
+      setNewPasswordError("Authentication service is not loaded yet.");
+      return;
+    }
+    if (newPasswordValue.length < 8) {
+      setNewPasswordError("Password must be at least 8 characters long.");
+      return;
+    }
+    if (newPasswordValue !== confirmNewPasswordValue) {
+      setNewPasswordError("Passwords do not match.");
+      return;
+    }
+
+    setNewPasswordError(null);
+    setIsSubmittingNewPassword(true);
+    try {
+      const submitRes = await signIn.resetPasswordEmailCode.submitPassword({
+        password: newPasswordValue,
+      });
+      if (submitRes.error !== null && submitRes.error !== undefined) {
+        throw submitRes.error;
+      }
+
+      if (signIn.status === "complete") {
+        const finRes = await signIn.finalize();
+        if (finRes.error !== null && finRes.error !== undefined) {
+          throw finRes.error;
+        }
+        setNeedsNewPassword(false);
+        setNewPasswordValue("");
+        setConfirmNewPasswordValue("");
+      } else if (
+        signIn.status === "needs_second_factor" ||
+        signIn.status === "needs_client_trust"
+      ) {
+        setNeedsNewPassword(false);
+        setNewPasswordValue("");
+        setConfirmNewPasswordValue("");
+        const sendRes = await signIn.mfa.sendEmailCode();
+        if (sendRes.error !== null && sendRes.error !== undefined) {
+          throw sendRes.error;
+        }
+        setMfaStage("second_factor");
+        setMfaFactors([
+          {
+            strategy: "email_code",
+            safeIdentifier:
+              typeof signIn.identifier === "string" && signIn.identifier.includes("@")
+                ? signIn.identifier
+                : undefined,
+          },
+        ]);
+      } else {
+        setNewPasswordError("Password updated, but sign-in requires another step. Please sign in again.");
+      }
+    } catch (err: unknown) {
+      setNewPasswordError(parseAuthError(err, "Unable to update password. Please try again."));
+    } finally {
+      setIsSubmittingNewPassword(false);
+    }
   };
 
   const handleConfirmRegion = async (selectedRegionCode: string) => {
@@ -803,6 +1077,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         tenantId: verifiedClaims.tenantId,
         tenantName: verifiedClaims.tenantName,
         roles: verifiedClaims.assignedRoles,
+        roleKeys: verifiedClaims.assignedRoleKeys,
         permissions: verifiedClaims.effectivePermissions,
         isSuperAdmin: verifiedClaims.isSuperAdmin === true,
         fullName: verifiedClaims.fullName ?? undefined,
@@ -825,7 +1100,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signUpWithClerk = async (email: string, password: string): Promise<boolean> => {
     if (!isClerkEnabled) {
-      throw new Error("Clerk publishable key is not configured.");
+      console.error("[AuthContext] Auth configuration missing during sign-up.");
+      throw new Error("Sign-up is temporarily unavailable. Please try again later.");
     }
 
     if (signUp === null || signUp === undefined) {
@@ -865,14 +1141,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       await signUp.verifications.sendEmailCode();
       return false;
     } catch (err: unknown) {
-      const parsedMessage = parseApiError(err);
+      const parsedMessage = parseAuthError(err, "Unable to create account. Please try again.");
       throw new Error(parsedMessage);
     }
   };
 
   const verifySignUp = async (code: string) => {
     if (!isClerkEnabled) {
-      throw new Error("Clerk publishable key is not configured.");
+      console.error("[AuthContext] Auth configuration missing during sign-up verification.");
+      throw new Error("Verification is temporarily unavailable. Please try again later.");
     }
 
     if (signUp === null || signUp === undefined) {
@@ -885,10 +1162,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (signUp.status === "complete") {
         await signUp.finalize();
       } else {
-        throw new Error(`Sign up incomplete: status is ${signUp.status}`);
+        console.error("[AuthContext] Incomplete sign-up status:", signUp.status);
+        throw new Error("Verification could not be completed. Please try again.");
       }
     } catch (err: unknown) {
-      const parsedMessage = parseApiError(err);
+      const parsedMessage = parseAuthError(
+        err,
+        "Verification failed. Please check the code and try again."
+      );
       throw new Error(parsedMessage);
     }
   };
@@ -937,6 +1218,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       tenantId: backendStaffClaims.tenantId,
       tenantName: backendStaffClaims.tenantName,
       roles: backendStaffClaims.roles,
+      roleKeys: backendStaffClaims.roleKeys,
       permissions: backendStaffClaims.permissions,
       isSuperAdmin: backendStaffClaims.isSuperAdmin === true,
     };
@@ -1050,6 +1332,89 @@ export function AuthProvider({ children }: { children: ReactNode }) {
               onResendOtp={resendMfaOtp}
               onCancel={cancelMfaVerification}
             />
+          ) : null}
+          {needsNewPassword ? (
+            <Modal
+              visible={needsNewPassword}
+              transparent
+              animationType="fade"
+              onRequestClose={cancelMfaVerification}
+            >
+              <View style={idleWarningStyles.backdrop}>
+                <View style={idleWarningStyles.card}>
+                  <Text style={idleWarningStyles.title}>Set New Password</Text>
+                  <Text style={idleWarningStyles.description}>
+                    Choose a new password (at least 8 characters) to complete sign-in.
+                  </Text>
+                  {newPasswordError !== null ? (
+                    <Text
+                      style={{
+                        color: "#DC2626",
+                        fontSize: 12,
+                        textAlign: "center",
+                        marginBottom: 12,
+                      }}
+                    >
+                      {newPasswordError}
+                    </Text>
+                  ) : null}
+                  <TextInput
+                    value={newPasswordValue}
+                    onChangeText={setNewPasswordValue}
+                    placeholder="New password"
+                    secureTextEntry
+                    editable={!isSubmittingNewPassword}
+                    style={{
+                      width: "100%",
+                      borderWidth: 1,
+                      borderColor: "#CBD5E1",
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      marginBottom: 10,
+                      color: "#0F172A",
+                    }}
+                  />
+                  <TextInput
+                    value={confirmNewPasswordValue}
+                    onChangeText={setConfirmNewPasswordValue}
+                    placeholder="Confirm password"
+                    secureTextEntry
+                    editable={!isSubmittingNewPassword}
+                    style={{
+                      width: "100%",
+                      borderWidth: 1,
+                      borderColor: "#CBD5E1",
+                      borderRadius: 10,
+                      paddingHorizontal: 12,
+                      paddingVertical: 10,
+                      marginBottom: 16,
+                      color: "#0F172A",
+                    }}
+                  />
+                  <View style={idleWarningStyles.buttonRow}>
+                    <TouchableOpacity
+                      onPress={() => void handleSubmitNewPassword()}
+                      disabled={isSubmittingNewPassword}
+                      style={idleWarningStyles.stayBtn}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={idleWarningStyles.stayBtnText}>
+                        {isSubmittingNewPassword ? "Updating..." : "Update Password"}
+                      </Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={cancelMfaVerification}
+                      disabled={isSubmittingNewPassword}
+                      style={idleWarningStyles.signOutBtn}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={idleWarningStyles.signOutBtnText}>Cancel</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </View>
+            </Modal>
           ) : null}
           {showRegionModal ? (
             <RegionSelectionModal

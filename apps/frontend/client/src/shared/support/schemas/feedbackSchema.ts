@@ -181,7 +181,7 @@ export const CLIENT_FOOTER_POLICIES: Record<ClientPolicyKey, FooterPolicyContent
     sections: [
       {
         title: "1. Essential Authentication Cookies",
-        body: "Used to maintain your authenticated Clerk session, enforce multi-factor verification, and protect against cross-site request forgery.",
+        body: "Used to maintain your authenticated session, enforce multi-factor verification, and protect against cross-site request forgery.",
       },
       {
         title: "2. Regional & Draft Preferences",

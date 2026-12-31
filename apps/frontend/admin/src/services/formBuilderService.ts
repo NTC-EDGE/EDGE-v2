@@ -1,3 +1,4 @@
+import { useSWRConfig } from 'swr';
 import { useApi } from './api';
 import { ServiceCategory, ServiceItem, ServiceVariantItem } from './catalogService';
 
@@ -138,6 +139,18 @@ export interface PaginatedFormApiResponse<T> {
 
 export function useFormBuilderService() {
   const { useQuery, get, post, put, del } = useApi();
+  const { mutate: mutateGlobal } = useSWRConfig();
+
+  const invalidateFeeRuleCaches = () => {
+    void mutateGlobal(
+      (key: unknown) =>
+        typeof key === 'string' &&
+        (key.includes('/api/v2/fees/variants/') ||
+          key.includes('/api/v2/fees/computation-rules/')),
+      undefined,
+      { revalidate: true }
+    );
+  };
 
   const useForms = (
     pageNumber = 1,
@@ -263,11 +276,15 @@ export function useFormBuilderService() {
   };
 
   const updateForm = async (id: string, request: UpdateFormRequest): Promise<FormApiResponse<FormApiDto>> => {
-    return put<FormApiResponse<FormApiDto>, UpdateFormRequest>(`/api/v2/forms/${id}`, request);
+    const res = await put<FormApiResponse<FormApiDto>, UpdateFormRequest>(`/api/v2/forms/${id}`, request);
+    if (res.succeeded) invalidateFeeRuleCaches();
+    return res;
   };
 
   const deleteForm = async (id: string): Promise<FormApiResponse<boolean>> => {
-    return del<FormApiResponse<boolean>>(`/api/v2/forms/${id}`);
+    const res = await del<FormApiResponse<boolean>>(`/api/v2/forms/${id}`);
+    if (res.succeeded) invalidateFeeRuleCaches();
+    return res;
   };
 
   const duplicateForm = async (id: string, version?: string): Promise<FormApiResponse<FormApiDto>> => {
@@ -275,7 +292,9 @@ export function useFormBuilderService() {
   };
 
   const activateForm = async (id: string): Promise<FormApiResponse<FormApiDto>> => {
-    return post<FormApiResponse<FormApiDto>, Record<string, never>>(`/api/v2/forms/${id}/activate`, {});
+    const res = await post<FormApiResponse<FormApiDto>, Record<string, never>>(`/api/v2/forms/${id}/activate`, {});
+    if (res.succeeded) invalidateFeeRuleCaches();
+    return res;
   };
 
   const getVariantForm = async (
@@ -290,24 +309,30 @@ export function useFormBuilderService() {
     variantId: string,
     request: UpdateFormRequest
   ): Promise<FormApiResponse<FormApiDto>> => {
-    return put<FormApiResponse<FormApiDto>, UpdateFormRequest>(
+    const res = await put<FormApiResponse<FormApiDto>, UpdateFormRequest>(
       `/api/v2/service-variants/${variantId}/form`,
       request
     );
+    if (res.succeeded) invalidateFeeRuleCaches();
+    return res;
   };
 
   const activateVariantForm = async (
     variantId: string,
     isActive = true
   ): Promise<FormApiResponse<boolean>> => {
-    return post<FormApiResponse<boolean>, { isActive: boolean }>(
+    const res = await post<FormApiResponse<boolean>, { isActive: boolean }>(
       `/api/v2/service-variants/${variantId}/form/activate`,
       { isActive }
     );
+    if (res.succeeded) invalidateFeeRuleCaches();
+    return res;
   };
 
   const revertVariantForm = async (variantId: string): Promise<FormApiResponse<boolean>> => {
-    return del<FormApiResponse<boolean>>(`/api/v2/service-variants/${variantId}/form`);
+    const res = await del<FormApiResponse<boolean>>(`/api/v2/service-variants/${variantId}/form`);
+    if (res.succeeded) invalidateFeeRuleCaches();
+    return res;
   };
 
   return {

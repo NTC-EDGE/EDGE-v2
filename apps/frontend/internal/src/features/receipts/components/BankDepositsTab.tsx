@@ -9,7 +9,11 @@ import {
   useWindowDimensions,
 } from 'react-native';
 import { Icon as Lucide, useTheme } from '@edge/ui';
-import { BankDepositDto, OfficialReceiptDto } from '@edge/api';
+import {
+  BankDepositDto,
+  OfficialReceiptDto,
+  computeReceiptsDepositSeparation,
+} from '@edge/api';
 import { usePermissions } from '../../shell/context/PermissionContext';
 import { useRole } from '../../shell/context/RoleContext';
 
@@ -26,6 +30,16 @@ const getDepositStatusLabel = (status: unknown): string => {
   if (status === 'Deposited' || status === 1) return 'DEPOSITED';
   if (status === 'Reconciled' || status === 2) return 'RECONCILED';
   return String(status ?? '').toUpperCase();
+};
+
+const getDepositCategoryBadge = (category?: string): { label: string; bg: string; color: string } | null => {
+  if (category === 'Dst') {
+    return { label: 'DST', bg: '#EDE9FE', color: '#6D28D9' };
+  }
+  if (category === 'OtherCollections') {
+    return { label: 'OTHER', bg: '#DBEAFE', color: '#1D4ED8' };
+  }
+  return null;
 };
 
 export function BankDepositsTab({
@@ -47,7 +61,8 @@ export function BankDepositsTab({
     currentRole === 'Cashier' ||
     hasPermission('receipts.deposit');
 
-  const undepositedTotal = undepositedReceipts.reduce((sum, r) => sum + r.amount, 0);
+  const undepositedSummary = computeReceiptsDepositSeparation(undepositedReceipts);
+  const undepositedTotal = undepositedSummary.otherTotal + undepositedSummary.dstTotal;
   const totalDeposited = deposits.reduce((sum, d) => sum + d.totalAmount, 0);
 
   return (
@@ -59,7 +74,11 @@ export function BankDepositsTab({
           <Text style={[styles.statNumber, { color: '#D97706' }]}>
             ₱{undepositedTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
           </Text>
-          <Text style={[styles.statSub, { color: colors.neutral[600] }]}>{undepositedReceipts.length} receipts awaiting deposit</Text>
+          <Text style={[styles.statSub, { color: colors.neutral[600] }]}>
+            {undepositedSummary.hasOtherCollections && undepositedSummary.hasDst
+              ? `Other: ₱${undepositedSummary.otherTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} • DST: ₱${undepositedSummary.dstTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+              : `${undepositedReceipts.length} receipts awaiting deposit`}
+          </Text>
         </View>
 
         <View style={[styles.statCard, { backgroundColor: colors.cardBg, borderColor: colors.border }]}>
@@ -105,25 +124,36 @@ export function BankDepositsTab({
         </View>
       ) : isMobile ? (
         <View style={{ gap: 10 }}>
-          {deposits.map((d) => (
-            <View
-              key={d.id}
-              style={[
-                styles.mobileDepositCard,
-                { backgroundColor: colors.cardBg, borderColor: colors.border },
-              ]}
-            >
-              <View style={styles.mobileDepositTop}>
-                <View style={{ flex: 1, minWidth: 120 }}>
-                  <Text style={[styles.slipNum, { color: colors.text }]}>{d.depositSlipNumber}</Text>
-                  {d.depositedByUserName && (
-                    <Text style={[styles.depositedBy, { color: colors.textMuted }]}>By: {d.depositedByUserName}</Text>
-                  )}
+          {deposits.map((d) => {
+            const categoryBadge = getDepositCategoryBadge(d.depositCategory);
+            return (
+              <View
+                key={d.id}
+                style={[
+                  styles.mobileDepositCard,
+                  { backgroundColor: colors.cardBg, borderColor: colors.border },
+                ]}
+              >
+                <View style={styles.mobileDepositTop}>
+                  <View style={{ flex: 1, minWidth: 120 }}>
+                    <View style={styles.slipTitleRow}>
+                      <Text style={[styles.slipNum, { color: colors.text }]}>{d.depositSlipNumber}</Text>
+                      {categoryBadge !== null && (
+                        <View style={[styles.categoryBadge, { backgroundColor: categoryBadge.bg }]}>
+                          <Text style={[styles.categoryBadgeText, { color: categoryBadge.color }]}>
+                            {categoryBadge.label}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    {d.depositedByUserName && (
+                      <Text style={[styles.depositedBy, { color: colors.textMuted }]}>By: {d.depositedByUserName}</Text>
+                    )}
+                  </View>
+                  <View style={styles.statusBadge}>
+                    <Text style={styles.statusText}>{getDepositStatusLabel(d.status)}</Text>
+                  </View>
                 </View>
-                <View style={styles.statusBadge}>
-                  <Text style={styles.statusText}>{getDepositStatusLabel(d.status)}</Text>
-                </View>
-              </View>
 
               <View style={{ gap: 2 }}>
                 <Text style={[styles.bankName, { color: colors.text }]}>{d.bankName}</Text>
@@ -145,8 +175,9 @@ export function BankDepositsTab({
                   ₱{d.totalAmount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                 </Text>
               </View>
-            </View>
-          ))}
+              </View>
+            );
+          })}
         </View>
       ) : (
         <ScrollView style={styles.tableScroll} showsVerticalScrollIndicator={false}>
@@ -160,14 +191,25 @@ export function BankDepositsTab({
               <Text style={[styles.th, { flex: 1, textAlign: 'center', color: colors.neutral[600] }]}>STATUS</Text>
             </View>
 
-            {deposits.map((d) => (
-              <View key={d.id} style={[styles.tableRow, { borderBottomColor: colors.neutral[100] }]}>
-                <View style={{ flex: 1.5 }}>
-                  <Text style={[styles.slipNum, { color: colors.text }]}>{d.depositSlipNumber}</Text>
-                  {d.depositedByUserName && (
-                    <Text style={[styles.depositedBy, { color: colors.textMuted }]}>By: {d.depositedByUserName}</Text>
-                  )}
-                </View>
+            {deposits.map((d) => {
+              const categoryBadge = getDepositCategoryBadge(d.depositCategory);
+              return (
+                <View key={d.id} style={[styles.tableRow, { borderBottomColor: colors.neutral[100] }]}>
+                  <View style={{ flex: 1.5 }}>
+                    <View style={styles.slipTitleRow}>
+                      <Text style={[styles.slipNum, { color: colors.text }]}>{d.depositSlipNumber}</Text>
+                      {categoryBadge !== null && (
+                        <View style={[styles.categoryBadge, { backgroundColor: categoryBadge.bg }]}>
+                          <Text style={[styles.categoryBadgeText, { color: categoryBadge.color }]}>
+                            {categoryBadge.label}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    {d.depositedByUserName && (
+                      <Text style={[styles.depositedBy, { color: colors.textMuted }]}>By: {d.depositedByUserName}</Text>
+                    )}
+                  </View>
 
                 <View style={{ flex: 2 }}>
                   <Text style={[styles.bankName, { color: colors.text }]}>{d.bankName}</Text>
@@ -196,8 +238,9 @@ export function BankDepositsTab({
                     <Text style={styles.statusText}>{getDepositStatusLabel(d.status)}</Text>
                   </View>
                 </View>
-              </View>
-            ))}
+                </View>
+              );
+            })}
           </View>
         </ScrollView>
       )}
@@ -306,8 +349,23 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     borderBottomWidth: 1,
   },
+  slipTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
   slipNum: {
     fontSize: 13,
+    fontWeight: '800',
+  },
+  categoryBadge: {
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 4,
+  },
+  categoryBadgeText: {
+    fontSize: 9,
     fontWeight: '800',
   },
   depositedBy: {

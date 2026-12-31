@@ -12,7 +12,7 @@ import {
   Building2,
   Mail,
 } from "lucide-react";
-import { SupportTicketDto, SupportTicketStatus } from "@edge/api";
+import { parseApiError, SupportTicketDto, SupportTicketStatus } from "@edge/api";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 
@@ -113,8 +113,8 @@ export function SupportTicketsPanel({
       await onUpdateTicketStatus(ticket.id, nextStatus, nextNotes);
       toast.success(`Ticket ${ticket.ticketNumber} updated to ${nextStatus}.`);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Failed to update ticket.";
-      toast.error(msg);
+      console.error("[SupportTicketsPanel] Ticket update failed:", err);
+      toast.error(parseApiError(err, "Failed to update ticket."));
     } finally {
       setSavingId(null);
     }

@@ -38,58 +38,69 @@ public class GetBankDepositsQueryHandler : IRequestHandler<GetBankDepositsQuery,
             request.ToDate,
             cancellationToken);
 
-        var dtos = deposits.Select(d => new BankDepositDto(
-            d.Id,
-            d.TenantId,
-            d.DepositSlipNumber,
-            d.BankAccountId,
-            d.BankAccount?.BankName ?? "",
-            d.BankAccount?.AccountNumber ?? "",
-            d.BankAccount?.AccountName ?? "",
-            d.BankAccount?.FundCluster ?? "",
-            d.DepositDate,
-            d.TotalAmount,
-            d.CashAmount,
-            d.CheckAmount,
-            d.Receipts.Count,
-            d.Status,
-            d.DepositedByUserId,
-            d.DepositedByUser != null ? $"{d.DepositedByUser.FirstName} {d.DepositedByUser.LastName}".Trim() : null,
-            d.VerifiedByUserId,
-            d.VerifiedByUser != null ? $"{d.VerifiedByUser.FirstName} {d.VerifiedByUser.LastName}".Trim() : null,
-            d.DepositSlipAttachmentId,
-            d.Remarks,
-            d.Receipts.Select(r => new OfficialReceiptDto(
-                r.Id,
-                r.TenantId,
-                r.OfficialReceiptNumber,
-                r.BookletId,
-                r.Booklet?.BookletNumber,
-                r.OrderOfPaymentId,
-                r.OrderOfPayment?.OpNumber,
-                r.ApplicationId,
-                r.Application?.ApplicationNumber,
-                r.PayorName,
-                r.PayorAddress,
-                r.Amount,
-                r.PaymentMethod,
-                r.CheckNumber,
-                r.CheckBank,
-                r.CheckDate,
-                r.DepositId,
+        var dtos = deposits.Select(d =>
+        {
+            var linkedReceipts = d.Receipts
+                .Concat(d.DstReceipts)
+                .GroupBy(r => r.Id)
+                .Select(g => g.First())
+                .ToList();
+
+            return new BankDepositDto(
+                d.Id,
+                d.TenantId,
                 d.DepositSlipNumber,
-                r.Status,
-                r.IssuedAt,
-                r.IssuedByUserId,
-                null,
-                r.CancelledAt,
-                r.CancelledByUserId,
-                null,
-                r.CancellationReason,
-                r.Remarks,
-                r.LineItems.Select(l => new OfficialReceiptLineItemDto(l.Id, l.FeeCode, l.Description, l.Amount)).ToList()
-            )).ToList()
-        )).ToList();
+                d.BankAccountId,
+                d.BankAccount?.BankName ?? "",
+                d.BankAccount?.AccountNumber ?? "",
+                d.BankAccount?.AccountName ?? "",
+                d.BankAccount?.FundCluster ?? "",
+                d.DepositDate,
+                d.TotalAmount,
+                d.CashAmount,
+                d.CheckAmount,
+                linkedReceipts.Count,
+                d.Status,
+                d.DepositedByUserId,
+                d.DepositedByUser != null ? $"{d.DepositedByUser.FirstName} {d.DepositedByUser.LastName}".Trim() : null,
+                d.VerifiedByUserId,
+                d.VerifiedByUser != null ? $"{d.VerifiedByUser.FirstName} {d.VerifiedByUser.LastName}".Trim() : null,
+                d.DepositSlipAttachmentId,
+                d.Remarks,
+                linkedReceipts.Select(r => new OfficialReceiptDto(
+                    r.Id,
+                    r.TenantId,
+                    r.OfficialReceiptNumber,
+                    r.BookletId,
+                    r.Booklet?.BookletNumber,
+                    r.OrderOfPaymentId,
+                    r.OrderOfPayment?.OpNumber,
+                    r.ApplicationId,
+                    r.Application?.ApplicationNumber,
+                    r.PayorName,
+                    r.PayorAddress,
+                    r.Amount,
+                    r.PaymentMethod,
+                    r.CheckNumber,
+                    r.CheckBank,
+                    r.CheckDate,
+                    r.DepositId,
+                    d.DepositSlipNumber,
+                    r.Status,
+                    r.IssuedAt,
+                    r.IssuedByUserId,
+                    null,
+                    r.CancelledAt,
+                    r.CancelledByUserId,
+                    null,
+                    r.CancellationReason,
+                    r.Remarks,
+                    r.LineItems.Select(l => new OfficialReceiptLineItemDto(l.Id, l.FeeCode, l.Description, l.Amount)).ToList(),
+                    r.DstDepositId
+                )).ToList(),
+                d.DepositCategory
+            );
+        }).ToList();
 
         return ApiResponse<List<BankDepositDto>>.Success(dtos);
     }

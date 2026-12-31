@@ -3,9 +3,11 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
+using EDGE.Domain.Authorization;
 using EDGE.Domain.Constants;
 using EDGE.Domain.Enums;
 using EDGE.Application.Applicants.Dtos;
+using EDGE.Application.Applications.Common;
 using EDGE.Application.Applications.Dtos;
 using EDGE.Application.Applications.Helpers;
 using EDGE.Application.Common.Helpers;
@@ -18,13 +20,37 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
 {
     private readonly IApplicationFullRepository _repository;
     private readonly ITenantDataVisibilityService? _tenantDataVisibilityService;
+    private readonly ITenantContextService? _tenantContextService;
+    private readonly IUserAuthorizationService? _userAuthService;
+    private readonly ICurrentUserService? _currentUserService;
+    private readonly IServiceVariantRepository? _serviceVariantRepository;
+    private readonly IRegionalConfigurationService? _regionalConfigurationService;
+    private readonly IUserRepository? _userRepository;
+    private readonly ITenantMemberRepository? _tenantMemberRepository;
+    private readonly IServiceNoteRepository? _serviceNoteRepository;
 
     public GetApplicationByIdQueryHandler(
         IApplicationFullRepository repository,
-        ITenantDataVisibilityService? tenantDataVisibilityService = null)
+        ITenantDataVisibilityService? tenantDataVisibilityService = null,
+        ITenantContextService? tenantContextService = null,
+        IUserAuthorizationService? userAuthService = null,
+        ICurrentUserService? currentUserService = null,
+        IServiceVariantRepository? serviceVariantRepository = null,
+        IRegionalConfigurationService? regionalConfigurationService = null,
+        IUserRepository? userRepository = null,
+        ITenantMemberRepository? tenantMemberRepository = null,
+        IServiceNoteRepository? serviceNoteRepository = null)
     {
         _repository = repository;
         _tenantDataVisibilityService = tenantDataVisibilityService;
+        _tenantContextService = tenantContextService;
+        _userAuthService = userAuthService;
+        _currentUserService = currentUserService;
+        _serviceVariantRepository = serviceVariantRepository;
+        _regionalConfigurationService = regionalConfigurationService;
+        _userRepository = userRepository;
+        _tenantMemberRepository = tenantMemberRepository;
+        _serviceNoteRepository = serviceNoteRepository;
     }
 
     private static string? FormatServiceVariantType(ServiceVariantType? type)
@@ -55,6 +81,58 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             !await _tenantDataVisibilityService.CanCurrentUserViewTenantOperationalDataAsync(app.TenantId, cancellationToken))
         {
             return ApiResponse<ApplicationDto>.Fail("403 Forbidden: This regional office has restricted System Admin access to its operational and transaction data.");
+        }
+
+        // Cross-region privacy isolation: regional staff can only read full application records belonging to their assigned region(s);
+        // non-staff authenticated users can only read their own applications.
+        bool isStaffCaller = false;
+        if (app.TenantId != Guid.Empty && _tenantContextService != null)
+        {
+            var isSuperAdmin = await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken);
+            if (isSuperAdmin)
+            {
+                isStaffCaller = true;
+            }
+            else
+            {
+                var isTenantMember = await _tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken);
+                if (isTenantMember)
+                {
+                    isStaffCaller = true;
+                }
+                else
+                {
+                    var activeTenantIds = await _tenantContextService.GetUserActiveTenantIdsAsync(cancellationToken);
+                    var authUserId = _currentUserService?.UserId;
+                    var userEmail = _currentUserService?.Email;
+                    bool isOwner = false;
+
+                    if (!string.IsNullOrWhiteSpace(authUserId))
+                    {
+                        isOwner =
+                            string.Equals(app.User?.AuthUserId, authUserId, StringComparison.OrdinalIgnoreCase) ||
+                            (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+                                .Any(aa => string.Equals(aa.Applicant?.User?.AuthUserId, authUserId, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    if (!isOwner && !string.IsNullOrWhiteSpace(userEmail))
+                    {
+                        isOwner =
+                            string.Equals(app.User?.Email, userEmail, StringComparison.OrdinalIgnoreCase) ||
+                            (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+                                .Any(aa =>
+                                    string.Equals(aa.Applicant?.User?.Email, userEmail, StringComparison.OrdinalIgnoreCase) ||
+                                    string.Equals(aa.Applicant?.ApplicantDetail?.EmailAddress, userEmail, StringComparison.OrdinalIgnoreCase));
+                    }
+
+                    var isAuthenticatedCaller = _currentUserService != null &&
+                        (!string.IsNullOrWhiteSpace(authUserId) || !string.IsNullOrWhiteSpace(userEmail));
+                    if (activeTenantIds.Count > 0 || (isAuthenticatedCaller && !isOwner))
+                    {
+                        return ApiResponse<ApplicationDto>.Fail("403 Forbidden: You do not have permission to view applications belonging to another regional office.");
+                    }
+                }
+            }
         }
 
         var primaryApplicant = (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
@@ -97,6 +175,74 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             .FirstOrDefault(o => o.Status == Domain.Enums.OpStatus.Paid || !string.IsNullOrWhiteSpace(o.OfficialReceiptNumber));
 
         var regionalSignatories = await _repository.GetRegionalSignatoriesAsync(app.TenantId, app.RegionId, cancellationToken);
+        RegionalConfigurationDto? regionalConfigForSignatories = null;
+        if (_regionalConfigurationService != null && app.TenantId != Guid.Empty)
+        {
+            try
+            {
+                regionalConfigForSignatories = await _regionalConfigurationService.GetConfigurationAsync(app.TenantId, cancellationToken);
+            }
+            catch
+            {
+                // Keep application detail loading resilient if regional config fails
+            }
+        }
+
+        var soaApprovingOfficersById = new System.Collections.Generic.Dictionary<Guid, ResolvedSoaApprovingOfficer>();
+        if (_userRepository != null && app.StatementsOfAccount != null)
+        {
+            var distinctApproverIds = app.StatementsOfAccount
+                .Where(s => !s.IsDeleted && s.ApprovedByUserId.HasValue && s.ApprovedByUserId.Value != Guid.Empty)
+                .Select(s => s.ApprovedByUserId!.Value)
+                .Distinct()
+                .ToList();
+
+            foreach (var approverId in distinctApproverIds)
+            {
+                try
+                {
+                    var approverUser = await _userRepository.GetByIdAsync(approverId, cancellationToken);
+                    if (approverUser == null) continue;
+
+                    string? title = null;
+                    string? roleName = null;
+                    if (_tenantMemberRepository != null)
+                    {
+                        var memberships = await _tenantMemberRepository.GetMembersByUserAsync(approverId, cancellationToken);
+                        var activeMember = memberships
+                            .Where(m => !m.IsDeleted && !m.IsVacant)
+                            .OrderByDescending(m => app.TenantId != Guid.Empty && m.TenantId == app.TenantId)
+                            .FirstOrDefault();
+                        if (activeMember != null)
+                        {
+                            title = !string.IsNullOrWhiteSpace(activeMember.Designation)
+                                ? activeMember.Designation
+                                : (!string.IsNullOrWhiteSpace(activeMember.Position)
+                                    ? activeMember.Position
+                                    : (!string.IsNullOrWhiteSpace(activeMember.JobTitle)
+                                        ? activeMember.JobTitle
+                                        : activeMember.Role?.Name));
+                            roleName = activeMember.Role?.Name;
+                        }
+                    }
+
+                    var fullName = approverUser.GetFullName();
+                    if (!string.IsNullOrWhiteSpace(fullName))
+                    {
+                        soaApprovingOfficersById[approverId] = new ResolvedSoaApprovingOfficer(
+                            UserId: approverUser.Id,
+                            FullName: fullName,
+                            Title: title,
+                            RoleName: roleName,
+                            ESignature: approverUser.ESignature);
+                    }
+                }
+                catch
+                {
+                    // Never fail application detail lookup on optional approver profile enrichment
+                }
+            }
+        }
 
         var rawOrSources = (app.OrdersOfPayment ?? Enumerable.Empty<Domain.Entities.OrderOfPayment>())
             .Where(o => o.Status != Domain.Enums.OpStatus.Returned)
@@ -181,9 +327,47 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
         var evaluatorHistory = allHistories.FirstOrDefault(h =>
             !string.IsNullOrWhiteSpace(h.StaffName) &&
             string.Equals(h.StaffName, resolvedEvaluatorName, StringComparison.OrdinalIgnoreCase));
-        var resolvedEvaluatorTitle = regionalSignatories.GetResolvedEvaluatorTitle(evaluatorHistory?.StaffRole);
-        var resolvedApproverName = regionalSignatories.GetResolvedApproverName();
-        var resolvedApproverTitle = regionalSignatories.GetResolvedApproverTitle();
+
+        string? actualEvaluatorDesignation = SignatoryTitleResolver.TryResolveConfiguredTitleForName(
+            resolvedEvaluatorName,
+            regionalConfigForSignatories?.ReportSignatories);
+        if (string.IsNullOrWhiteSpace(actualEvaluatorDesignation) &&
+            resolvedEvaluatorId.HasValue &&
+            resolvedEvaluatorId.Value != Guid.Empty &&
+            _tenantMemberRepository != null)
+        {
+            try
+            {
+                var evalMemberships = await _tenantMemberRepository.GetMembersByUserAsync(resolvedEvaluatorId.Value, cancellationToken);
+                var activeEvalMember = evalMemberships
+                    .Where(m => !m.IsDeleted && !m.IsVacant)
+                    .OrderByDescending(m => app.TenantId != Guid.Empty && m.TenantId == app.TenantId)
+                    .FirstOrDefault();
+                if (activeEvalMember != null)
+                {
+                    actualEvaluatorDesignation = !string.IsNullOrWhiteSpace(activeEvalMember.Designation)
+                        ? activeEvalMember.Designation.Trim()
+                        : (!string.IsNullOrWhiteSpace(activeEvalMember.Position)
+                            ? activeEvalMember.Position.Trim()
+                            : (!string.IsNullOrWhiteSpace(activeEvalMember.JobTitle)
+                                ? activeEvalMember.JobTitle.Trim()
+                                : null));
+                }
+            }
+            catch
+            {
+                // Keep resilient if optional evaluator member lookup fails
+            }
+        }
+
+        var resolvedEvaluatorTitle = !string.IsNullOrWhiteSpace(actualEvaluatorDesignation)
+            ? actualEvaluatorDesignation
+            : regionalSignatories.GetResolvedEvaluatorTitle(evaluatorHistory?.StaffRole);
+        var mergedSignatoriesForSummary = SignatoryTitleResolver.MergeWithConfigured(
+            regionalSignatories,
+            regionalConfigForSignatories?.ReportSignatories);
+        var resolvedApproverName = mergedSignatoriesForSummary.GetResolvedApproverName();
+        var resolvedApproverTitle = mergedSignatoriesForSummary.GetResolvedApproverTitle();
 
         var accountantHistory = allHistories.FirstOrDefault(h =>
             !string.IsNullOrWhiteSpace(h.StaffName) &&
@@ -217,11 +401,111 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 h.Action.Contains("issued by", StringComparison.OrdinalIgnoreCase))));
 
         var latestIssuedDoc = (app.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>())
-            .OrderByDescending(d => d.IssueDate)
-            .FirstOrDefault(d => !string.IsNullOrWhiteSpace(d.IssuedByStaffName) || d.IssuedByUserId.HasValue);
+            .Where(d => !d.IsDeleted)
+            .OrderByDescending(d => d.LastModifiedAt ?? d.IssueDate)
+            .FirstOrDefault();
 
-        var resolvedIssuingOfficer = latestIssuedDoc?.IssuedByStaffName ?? issuingHistory?.StaffName;
-        var resolvedIssuingOfficerId = latestIssuedDoc?.IssuedByUserId ?? issuingHistory?.PerformedByUserId;
+        bool canViewDraftIssuedDocs = true;
+        if (effectiveStatus != Domain.Enums.ApplicationStatus.Completed &&
+            effectiveStatus != Domain.Enums.ApplicationStatus.Approved &&
+            latestIssuedDoc != null &&
+            latestIssuedDoc.ApprovalStage != Domain.Enums.IssuanceApprovalStage.Released)
+        {
+            if (_tenantContextService != null)
+            {
+                var isStaff = await _tenantContextService.IsCurrentUserSuperAdminAsync(cancellationToken)
+                    || (app.TenantId != Guid.Empty && await _tenantContextService.IsUserActiveMemberAsync(app.TenantId, cancellationToken));
+                if (!isStaff && _userAuthService != null)
+                {
+                    isStaff = await _userAuthService.HasAnyPermissionAsync(new[]
+                    {
+                        Domain.Authorization.Permissions.IssueApplication,
+                        Domain.Authorization.Permissions.EvaluateApplication,
+                        Domain.Authorization.Permissions.ApproveApplication,
+                        Domain.Authorization.Permissions.ViewAllApplications
+                    }, cancellationToken);
+                }
+                canViewDraftIssuedDocs = isStaff;
+            }
+        }
+
+        var visibleIssuedDocs = (app.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>())
+            .Where(d => !d.IsDeleted && (canViewDraftIssuedDocs || d.ApprovalStage == Domain.Enums.IssuanceApprovalStage.Released))
+            .ToList();
+        var primaryVisibleDoc = visibleIssuedDocs.OrderByDescending(d => d.LastModifiedAt ?? d.IssueDate).FirstOrDefault();
+
+        var resolvedIssuingOfficer = primaryVisibleDoc?.IssuedByStaffName ?? issuingHistory?.StaffName;
+        var resolvedIssuingOfficerId = primaryVisibleDoc?.IssuedByUserId ?? issuingHistory?.PerformedByUserId;
+
+        // Scoped cross-region renewal lineage: expose ONLY minimal prior license reference metadata
+        // for the specific license being renewed (never remarks, SOAs, OPs, ORs, attachments, or unrelated apps).
+        PriorLicenseSummaryDto? priorLicenseSummary = null;
+        if (app.RenewedFromApplicationId.HasValue && app.RenewedFromApplicationId.Value != Guid.Empty)
+        {
+            var priorApp = await _repository.GetByIdWithDetailsAsync(
+                app.RenewedFromApplicationId.Value,
+                asNoTracking: true,
+                cancellationToken);
+            if (priorApp != null)
+            {
+                var priorIssued = (priorApp.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>())
+                    .Where(d => !d.IsDeleted)
+                    .OrderByDescending(d => d.LastModifiedAt ?? d.IssueDate)
+                    .FirstOrDefault();
+                var priorService = (priorApp.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+                    .OrderBy(aa => aa.SequenceOrder)
+                    .Select(aa => aa.Applicant?.Service?.Name)
+                    .FirstOrDefault(n => !string.IsNullOrWhiteSpace(n));
+
+                priorLicenseSummary = new PriorLicenseSummaryDto
+                {
+                    ApplicationId = priorApp.Id,
+                    ReferenceNumber = priorApp.ReferenceNumber ?? priorApp.ApplicationNumber,
+                    IssuingRegionName = priorApp.Tenant?.Name ?? priorApp.Office,
+                    LicenseNumber = priorIssued?.LicenseNumber ?? priorIssued?.FormNumber,
+                    DocumentType = priorIssued?.DocumentType,
+                    ServiceName = priorService,
+                    CallSign = priorIssued?.CallSign,
+                    IssueDate = priorIssued?.IssueDate,
+                    ExpiryDate = priorIssued?.ExpiryDate,
+                    Status = priorApp.Status.ToString()
+                };
+            }
+        }
+
+        var isInternalReturnStatus = effectiveStatus == Domain.Enums.ApplicationStatus.ReturnedForEvaluation
+            || effectiveStatus == Domain.Enums.ApplicationStatus.ReturnedForOp;
+        var visibleRemarks = (!isStaffCaller && _tenantContextService != null && isInternalReturnStatus)
+            ? null
+            : app.Remarks;
+
+        Domain.Entities.ServiceNote? defaultServiceNote = null;
+        if (_serviceNoteRepository != null && primaryService != null)
+        {
+            var serviceNotesCandidates = await _serviceNoteRepository.GetByServiceAsync(
+                primaryService.Id,
+                primaryVariant?.Id,
+                app.TenantId,
+                cancellationToken);
+            defaultServiceNote = EDGE.Application.ServiceNotes.ServiceNoteDefaultResolver.ResolveDefault(
+                serviceNotesCandidates,
+                primaryService.Id,
+                primaryVariant?.Id,
+                app.TenantId);
+        }
+
+        var visibleHistories = (!isStaffCaller && _tenantContextService != null)
+            ? OfficerHandoffHelper.FilterForClient(app.Histories)
+            : (app.Histories ?? Enumerable.Empty<Domain.Entities.ApplicationHistory>())
+                .OrderByDescending(h => h.Timestamp)
+                .ToList();
+
+        var latestOfficerHandoff = (isStaffCaller || _tenantContextService == null)
+            ? OfficerHandoffHelper.ExtractLatestOfficerHandoff(app.Histories)
+            : null;
+
+        var isServiceNotesLocked = Commands.UpdateApplicationServiceNotes.UpdateApplicationServiceNotesCommandHandler
+            .IsServiceNotesLocked(app, visibleIssuedDocs, primaryVisibleDoc);
 
         var dto = new ApplicationDto
         {
@@ -250,7 +534,12 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
             CashierOfficerId = resolvedCashierOfficerId,
             IssuingOfficer = resolvedIssuingOfficer,
             IssuingOfficerId = resolvedIssuingOfficerId,
-            Remarks = app.Remarks,
+            Remarks = visibleRemarks,
+            ServiceNoteId = app.ServiceNoteId ?? defaultServiceNote?.Id,
+            ServiceNotes = app.ServiceNotes,
+            DefaultServiceNotes = defaultServiceNote?.Notes,
+            IsServiceNotesLocked = isServiceNotesLocked,
+            LatestOfficerHandoff = latestOfficerHandoff,
             UserId = app.UserId,
             IsGuest = app.IsGuest,
             AssessedAt = app.AssessedAt,
@@ -490,33 +779,21 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                         }
                     }
 
-                    var applicantElement = applicantDto.FormFieldValues.FirstOrDefault(fv =>
+                    var variantElementsPool = (a?.ServiceVariant?.ServiceVariantElements ?? Enumerable.Empty<Domain.Entities.ServiceVariantElement>())
+                        .Concat(primaryVariant?.ServiceVariantElements ?? Enumerable.Empty<Domain.Entities.ServiceVariantElement>())
+                        .ToList();
+
+                    var rawApplicantElement = applicantDto.FormFieldValues.FirstOrDefault(fv =>
                         fv != null &&
                         (FormFieldConstants.ElementFieldIds.Contains(fv.FieldId) ||
                         fv.FieldLabel.Contains("element", StringComparison.OrdinalIgnoreCase) ||
                         fv.FieldLabel.Contains("station class", StringComparison.OrdinalIgnoreCase)))?.Value;
 
-                    if (!string.IsNullOrWhiteSpace(applicantElement) && Guid.TryParse(applicantElement, out var parsedElemGuid))
-                    {
-                        var matchedElem = a?.ServiceVariant?.ServiceVariantElements?.FirstOrDefault(e => e.Id == parsedElemGuid)
-                            ?? primaryVariant?.ServiceVariantElements?.FirstOrDefault(e => e.Id == parsedElemGuid);
-                        if (matchedElem != null)
-                        {
-                            applicantElement = !string.IsNullOrWhiteSpace(matchedElem.Code) && !string.IsNullOrWhiteSpace(matchedElem.Description)
-                                ? $"{matchedElem.Code} — {matchedElem.Description}"
-                                : (!string.IsNullOrWhiteSpace(matchedElem.Description) ? matchedElem.Description : matchedElem.Code);
-                        }
-                    }
+                    var applicantElement = ElementDisplayResolver.Resolve(rawApplicantElement, variantElementsPool);
 
                     if (string.IsNullOrWhiteSpace(applicantElement) && a?.ServiceVariant?.ServiceVariantElements != null && a.ServiceVariant.ServiceVariantElements.Any())
                     {
-                        var firstElem = a.ServiceVariant.ServiceVariantElements.FirstOrDefault();
-                        if (firstElem != null)
-                        {
-                            applicantElement = !string.IsNullOrWhiteSpace(firstElem.Code) && !string.IsNullOrWhiteSpace(firstElem.Description)
-                                ? $"{firstElem.Code} — {firstElem.Description}"
-                                : (!string.IsNullOrWhiteSpace(firstElem.Description) ? firstElem.Description : firstElem.Code);
-                        }
+                        applicantElement = ElementDisplayResolver.FormatVariantElement(a.ServiceVariant.ServiceVariantElements.FirstOrDefault());
                     }
 
                     applicantDto.Element = applicantElement;
@@ -562,8 +839,22 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 OrNumbers = allOrNumbers,
                 PreparedByName = regionalSignatories.GetResolvedEvaluatorName(resolvedEvaluatorName),
                 PreparedByTitle = resolvedEvaluatorTitle,
-                ApprovedByName = resolvedApproverName,
-                ApprovedByTitle = resolvedApproverTitle,
+                ApprovedByName = SoaSignatoryResolver.Resolve(
+                    s,
+                    app,
+                    regionalConfigForSignatories,
+                    regionalSignatories,
+                    s.ApprovedByUserId.HasValue && soaApprovingOfficersById.TryGetValue(s.ApprovedByUserId.Value, out var officerForName)
+                        ? officerForName
+                        : null).Name,
+                ApprovedByTitle = SoaSignatoryResolver.Resolve(
+                    s,
+                    app,
+                    regionalConfigForSignatories,
+                    regionalSignatories,
+                    s.ApprovedByUserId.HasValue && soaApprovingOfficersById.TryGetValue(s.ApprovedByUserId.Value, out var officerForTitle)
+                        ? officerForTitle
+                        : null).Title,
                 LineItems = (s.LineItems ?? Enumerable.Empty<Domain.Entities.SoaLineItem>())
                     .OrderBy(li => li.ParticularColumnIndex)
                     .ThenBy(li => li.Id)
@@ -636,7 +927,7 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                     }).ToList()
                 };
             }).ToList(),
-            Histories = (app.Histories ?? Enumerable.Empty<Domain.Entities.ApplicationHistory>()).Select(h => new ApplicationHistoryDto
+            Histories = visibleHistories.Select(h => new ApplicationHistoryDto
             {
                 Id = h.Id,
                 Action = h.Action,
@@ -646,13 +937,26 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 StaffName = h.StaffName,
                 StaffRole = h.StaffRole,
                 Remarks = h.Remarks,
+                IsInternalOnly = h.IsInternalOnly,
+                TargetStage = h.TargetStage,
                 Timestamp = h.Timestamp
             }).ToList(),
             RenewedFromApplicationId = app.RenewedFromApplicationId,
+            PriorLicenseSummary = priorLicenseSummary,
             HasActiveRenewal = (app.Renewals ?? Enumerable.Empty<Domain.Entities.Application>()).Any(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned),
             ActiveRenewalApplicationId = (app.Renewals ?? Enumerable.Empty<Domain.Entities.Application>()).Where(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned).Select(r => (Guid?)r.Id).FirstOrDefault(),
             ActiveRenewalReferenceNumber = (app.Renewals ?? Enumerable.Empty<Domain.Entities.Application>()).Where(r => r.Status != ApplicationStatus.Draft && r.Status != ApplicationStatus.Returned).Select(r => r.ReferenceNumber).FirstOrDefault(),
-            IssuedDocumentDetails = (app.IssuedDocumentDetails ?? Enumerable.Empty<Domain.Entities.IssuedDocumentDetail>()).Select(d => new IssuedDocumentDetailSummaryDto
+            IssuanceApprovalStage = primaryVisibleDoc?.ApprovalStage.ToString(),
+            IssuanceEndorsedToUserId = primaryVisibleDoc?.EndorsedToUserId,
+            IssuanceEndorsedToName = primaryVisibleDoc?.EndorsedToName,
+            IssuanceEndorsedToRole = primaryVisibleDoc?.EndorsedToRole,
+            IssuancePreparedByName = primaryVisibleDoc?.PreparedByStaffName,
+            IssuanceChiefApprovedByName = primaryVisibleDoc?.ChiefApprovedByName,
+            IssuanceChiefApprovedAt = primaryVisibleDoc?.ChiefApprovedAt,
+            IssuanceRdApprovedByName = primaryVisibleDoc?.RdApprovedByName,
+            IssuanceRdApprovedAt = primaryVisibleDoc?.RdApprovedAt,
+            IssuanceReturnRemarks = primaryVisibleDoc?.IssuanceReturnRemarks,
+            IssuedDocumentDetails = visibleIssuedDocs.Select(d => new IssuedDocumentDetailSummaryDto
             {
                 Id = d.Id,
                 ApplicationId = d.ApplicationId,
@@ -673,7 +977,24 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 OfficialReceiptNumber = d.OfficialReceiptNumber,
                 QrVerificationCode = d.QrVerificationCode,
                 DocumentFileUrl = d.DocumentFileUrl,
-                Remarks = d.Remarks
+                ServiceNoteId = d.ServiceNoteId,
+                ServiceNotes = d.ServiceNotes,
+                IsServiceNotesLocked = d.IsServiceNotesLocked,
+                Remarks = d.Remarks,
+                ApprovalStage = d.ApprovalStage.ToString(),
+                PreparedByUserId = d.PreparedByUserId,
+                PreparedByStaffName = d.PreparedByStaffName,
+                PreparedAt = d.PreparedAt,
+                EndorsedToUserId = d.EndorsedToUserId,
+                EndorsedToName = d.EndorsedToName,
+                EndorsedToRole = d.EndorsedToRole,
+                ChiefApprovedByUserId = d.ChiefApprovedByUserId,
+                ChiefApprovedByName = d.ChiefApprovedByName,
+                ChiefApprovedAt = d.ChiefApprovedAt,
+                RdApprovedByUserId = d.RdApprovedByUserId,
+                RdApprovedByName = d.RdApprovedByName,
+                RdApprovedAt = d.RdApprovedAt,
+                IssuanceReturnRemarks = d.IssuanceReturnRemarks
             }).ToList(),
             CorrectionAuditTrails = app.CorrectionAuditTrails.Select(c => new CorrectionAuditTrailDto
             {
@@ -701,29 +1022,12 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
                 (fv.CustomLabel != null && (fv.CustomLabel.Contains("element", StringComparison.OrdinalIgnoreCase) || fv.CustomLabel.Contains("station class", StringComparison.OrdinalIgnoreCase))));
             if (matchFv != null && !string.IsNullOrWhiteSpace(matchFv.Value))
             {
-                var val = matchFv.Value;
-                if (Guid.TryParse(val, out var parsedMatchGuid))
-                {
-                    var matchedElem = primaryVariant?.ServiceVariantElements?.FirstOrDefault(e => e.Id == parsedMatchGuid);
-                    if (matchedElem != null)
-                    {
-                        val = !string.IsNullOrWhiteSpace(matchedElem.Code) && !string.IsNullOrWhiteSpace(matchedElem.Description)
-                            ? $"{matchedElem.Code} — {matchedElem.Description}"
-                            : (!string.IsNullOrWhiteSpace(matchedElem.Description) ? matchedElem.Description : matchedElem.Code);
-                    }
-                }
-                dto.Element = val;
+                dto.Element = ElementDisplayResolver.Resolve(matchFv.Value, primaryVariant?.ServiceVariantElements);
             }
         }
         if (string.IsNullOrWhiteSpace(dto.Element) && primaryVariant?.ServiceVariantElements != null && primaryVariant.ServiceVariantElements.Any())
         {
-            var firstElem = primaryVariant.ServiceVariantElements.FirstOrDefault();
-            if (firstElem != null)
-            {
-                dto.Element = !string.IsNullOrWhiteSpace(firstElem.Code) && !string.IsNullOrWhiteSpace(firstElem.Description)
-                    ? $"{firstElem.Code} — {firstElem.Description}"
-                    : (!string.IsNullOrWhiteSpace(firstElem.Description) ? firstElem.Description : firstElem.Code);
-            }
+            dto.Element = ElementDisplayResolver.FormatVariantElement(primaryVariant.ServiceVariantElements.FirstOrDefault());
         }
 
         foreach (var svc in dto.Services)
@@ -742,6 +1046,46 @@ public class GetApplicationByIdQueryHandler : IRequestHandler<GetApplicationById
         if (string.IsNullOrWhiteSpace(dto.ServiceVariantType))
         {
             dto.ServiceVariantType = dto.Applicants.FirstOrDefault(a => !string.IsNullOrWhiteSpace(a.ApplicationType))?.ApplicationType;
+        }
+
+        // Resolve Modification eligibility for completed official applications
+        var isCompletedOfficial =
+            (effectiveStatus == ApplicationStatus.Completed || effectiveStatus == ApplicationStatus.Approved) &&
+            app.Intent == ApplicationIntent.Regular;
+        var hasEligibleApplicant = (app.ApplicationApplicants ?? Enumerable.Empty<Domain.Entities.ApplicationApplicant>())
+            .Any(aa => aa.Applicant != null && aa.Applicant.Status != ApplicantStatus.Incomplete);
+
+        if (isCompletedOfficial && hasEligibleApplicant && primaryService != null)
+        {
+            var modVariant = primaryService.ServiceVariants?
+                .FirstOrDefault(v => !v.IsDeleted && v.Type == ServiceVariantType.Modification);
+
+            if (modVariant == null && _serviceVariantRepository != null)
+            {
+                var variants = await _serviceVariantRepository.GetByServiceIdAsync(primaryService.Id, cancellationToken);
+                modVariant = variants.FirstOrDefault(v => !v.IsDeleted && v.Type == ServiceVariantType.Modification);
+            }
+
+            if (modVariant != null)
+            {
+                var isHiddenByRegion = false;
+                if (_regionalConfigurationService != null && app.TenantId != Guid.Empty)
+                {
+                    var visibility = await _regionalConfigurationService.GetServiceVisibilityAsync(app.TenantId, cancellationToken);
+                    if (visibility != null &&
+                        (visibility.HiddenServiceIds.Contains(primaryService.Id) ||
+                         visibility.HiddenVariantIds.Contains(modVariant.Id)))
+                    {
+                        isHiddenByRegion = true;
+                    }
+                }
+
+                if (!isHiddenByRegion)
+                {
+                    dto.ModificationVariantId = modVariant.Id;
+                    dto.CanApplyForModification = true;
+                }
+            }
         }
 
         return ApiResponse<ApplicationDto>.Success(dto, "Application details retrieved successfully.");

@@ -1,6 +1,7 @@
-import React, { useState } from "react";
-import { Modal, View, Text, TouchableOpacity } from "react-native";
+import React, { useRef, useState } from "react";
+import { ActivityIndicator, Modal, View, Text, TouchableOpacity } from "react-native";
 import { Icon, COLORS, TYPOGRAPHY } from "@edge/ui";
+import { beginManualActivity, parseApiError } from "@edge/api";
 import { ValidatedInput } from "../../../../../../shared/components/ValidatedInput";
 import { SubmissionFailureModal } from "../../../../shared/components/SubmissionFailureModal";
 import { useToast } from "../../../../../../shared/components/Toast";
@@ -61,13 +62,18 @@ export function ExamWizardModals({
   const [isRetrying, setIsRetrying] = useState(false);
   const [isSavingDraftState, setIsSavingDraftState] = useState(false);
   const [lastSubmissionType, setLastSubmissionType] = useState<"single" | "bulk">("single");
+  const submittingRef = useRef(false);
 
   const executeSubmission = async (isBulk = false) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
     setIsSubmitting(true);
     setIsRetrying(true);
     setLastSubmissionType(isBulk ? "bulk" : "single");
+    const endActivity = beginManualActivity("Submitting exam application...");
     try {
       await submitApplicationPayload(false);
+      setIsConfirmModalOpen(false);
       setIsFailureModalOpen(false);
       if (isBulk) {
         setIsBulkSubmitOpen(false);
@@ -83,15 +89,18 @@ export function ExamWizardModals({
       }
       onSuccess();
     } catch (err: unknown) {
+      setIsConfirmModalOpen(false);
       console.error("Exam application submission failed:", err);
-      const msg =
-        err instanceof Error && err.message.length > 0
-          ? err.message
-          : "Failed to submit exam application. Please try again.";
+      const msg = parseApiError(
+        err,
+        "Failed to submit exam application. Please try again."
+      );
       setFailureErrorMessage(msg);
       setIsFailureModalOpen(true);
       toast.error("Submission Incomplete", msg);
     } finally {
+      endActivity();
+      submittingRef.current = false;
       setIsSubmitting(false);
       setIsRetrying(false);
     }
@@ -112,6 +121,7 @@ export function ExamWizardModals({
 
   const handleSaveDraftAction = async () => {
     setIsSavingDraftState(true);
+    const endActivity = beginManualActivity("Saving draft...");
     try {
       if (onSaveDraft) {
         await onSaveDraft();
@@ -124,12 +134,13 @@ export function ExamWizardModals({
         "Your exam application progress has been saved as a draft."
       );
     } catch (draftErr: unknown) {
-      const draftMsg =
-        draftErr instanceof Error && draftErr.message.length > 0
-          ? draftErr.message
-          : "Failed to save draft. Please check your connection.";
-      toast.error("Draft Save Failed", draftMsg);
+      console.error("Failed to save exam draft:", draftErr);
+      toast.error(
+        "Draft Save Failed",
+        parseApiError(draftErr, "Failed to save draft. Please check your connection.")
+      );
     } finally {
+      endActivity();
       setIsSavingDraftState(false);
     }
   };
@@ -217,7 +228,8 @@ export function ExamWizardModals({
               <TouchableOpacity disabled={isSubmitting} onPress={() => setIsBulkSubmitOpen(false)} style={styles.btnSecondary}>
                 <Text style={styles.btnSecondaryText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity disabled={isSubmitting} onPress={handleBulkFinalSubmit} style={[styles.btnPrimary, styles.btnPrimaryActive]}>
+              <TouchableOpacity disabled={isSubmitting} onPress={handleBulkFinalSubmit} style={[styles.btnPrimary, styles.btnPrimaryActive, { flexDirection: "row", gap: 8, alignItems: "center" }]}>
+                {isSubmitting ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
                 <Text style={[styles.btnPrimaryText, styles.btnPrimaryTextActive]}>
                   {isSubmitting ? "Submitting..." : "Submit"}
                 </Text>
@@ -247,15 +259,17 @@ export function ExamWizardModals({
               <TouchableOpacity
                 disabled={isSubmitting}
                 onPress={() => {
-                  setIsConfirmModalOpen(false);
+                  if (isSubmitting) return;
                   if (appMode === "BULK") {
+                    setIsConfirmModalOpen(false);
                     handleConfirmApplicantInBulk();
                   } else {
-                    handleSingleFinalSubmit();
+                    void handleSingleFinalSubmit();
                   }
                 }}
-                style={[styles.btnPrimary, styles.btnPrimaryActive]}
+                style={[styles.btnPrimary, styles.btnPrimaryActive, { flexDirection: "row", gap: 8, alignItems: "center" }]}
               >
+                {isSubmitting ? <ActivityIndicator size="small" color="#FFFFFF" /> : null}
                 <Text style={[styles.btnPrimaryText, styles.btnPrimaryTextActive]}>
                   {appMode === "BULK" ? "Confirm" : isSubmitting ? "Submitting..." : "Yes, Submit"}
                 </Text>

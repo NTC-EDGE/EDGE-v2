@@ -382,10 +382,12 @@ export const CreateMeetingModal: React.FC<CreateMeetingModalProps> = ({
 
         {!isEditing && (
           <TenantParticipantPicker
+            scope={scope}
             label={`Invite Participants (${selectedUserIds.length} selected)`}
             selectedUserIds={selectedUserIds}
             onSelectedUserIdsChange={handleSelectedUserIdsChange}
-            listMaxHeight={150}
+            listMaxHeight={160}
+            enabled={visible}
           />
         )}
 

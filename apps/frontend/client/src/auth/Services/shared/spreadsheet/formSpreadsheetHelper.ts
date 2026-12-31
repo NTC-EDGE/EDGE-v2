@@ -241,7 +241,18 @@ export function isObsoleteCopyOfPermitField(
   return false;
 }
 
+export function isFormFieldSpreadsheet(field: FieldDto): boolean {
+  const rawType = (field.fieldType || field.type || "").toLowerCase().trim();
+  return (
+    rawType === "spreadsheet" ||
+    rawType === "bulk-table" ||
+    rawType === "bulk_table" ||
+    rawType === "excel"
+  );
+}
+
 export function isFormFieldRepeater(field: FieldDto): boolean {
+  if (isFormFieldSpreadsheet(field)) return true;
   const rawTargetId = field.fieldId || field.id || "";
   const fIdLower = rawTargetId.toLowerCase().trim();
   const labelLower = (field.label || "").toLowerCase().trim();

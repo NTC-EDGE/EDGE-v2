@@ -79,6 +79,8 @@ interface SharedApplicationFields {
   hasActiveRenewal?: boolean;
   activeRenewalApplicationId?: string;
   activeRenewalReferenceNumber?: string;
+  modificationVariantId?: string | null;
+  canApplyForModification?: boolean;
 }
 
 export interface SingleApplication extends SharedApplicationFields {

@@ -45,57 +45,53 @@ public class CreateTenantCommandHandler : IRequestHandler<CreateTenantCommand, T
             Name = cleanName,
             Code = normalizedCode,
             Description = request.Description,
-            IsActive = false,
+            IsActive = request.IsActive ?? false,
             RegionId = request.RegionId
         };
 
         await _tenantRepository.AddAsync(tenant, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        // Automatically create an equivalent Main Office as the default Field Office for this Tenant
-        if (_fieldOfficeRepository != null)
+        // Only auto-create Main Office now if a member already belongs to THIS tenant (avoid cross-tenant OIC leak
+        // and invalid Guid.Empty FK). Otherwise AdminCreateUser / AssignUserToTenant auto-creates Main Office
+        // as soon as the first regional admin or staff member is added.
+        if (_fieldOfficeRepository != null && _tenantMemberRepository != null)
         {
             var existingOffices = await _fieldOfficeRepository.GetByTenantIdAsync(tenant.Id, cancellationToken);
             if (!existingOffices.Any(fo => fo.Category == FieldOfficeCategory.Main))
             {
-                Guid officerInChargeId = Guid.Empty;
-                if (_tenantMemberRepository != null)
+                var fallbackMember = await _tenantMemberRepository.GetFirstAvailableMemberAsync(tenant.Id, cancellationToken);
+                if (fallbackMember != null && fallbackMember.TenantId == tenant.Id && !fallbackMember.IsDeleted)
                 {
-                    var fallbackMember = await _tenantMemberRepository.GetFirstAvailableMemberAsync(tenant.Id, cancellationToken);
-                    if (fallbackMember != null)
+                    var mainOfficeName = cleanName.EndsWith("Main Office", StringComparison.OrdinalIgnoreCase)
+                        ? cleanName
+                        : $"{cleanName} - Main Office";
+                    var mainOfficeCode = $"{normalizedCode}-MAIN";
+
+                    var mainOffice = new FieldOffice
                     {
-                        officerInChargeId = fallbackMember.Id;
-                    }
+                        Id = Guid.NewGuid(),
+                        TenantId = tenant.Id,
+                        Name = mainOfficeName,
+                        Code = mainOfficeCode,
+                        Category = FieldOfficeCategory.Main,
+                        Description = !string.IsNullOrWhiteSpace(tenant.Description)
+                            ? tenant.Description
+                            : $"Regional Main Office for {cleanName}",
+                        RegionId = tenant.RegionId,
+                        Address = cleanName,
+                        ContactPhone = string.Empty,
+                        ContactEmail = string.Empty,
+                        OfficerInChargeId = fallbackMember.Id,
+                        IsActive = true,
+                        AllowSpectrumInspection = true,
+                        AllowPermitIssuance = true,
+                        AllowComplaintReception = true
+                    };
+
+                    await _fieldOfficeRepository.AddAsync(mainOffice, cancellationToken);
+                    await _unitOfWork.SaveChangesAsync(cancellationToken);
                 }
-
-                var mainOfficeName = cleanName.EndsWith("Main Office", StringComparison.OrdinalIgnoreCase)
-                    ? cleanName
-                    : $"{cleanName} - Main Office";
-                var mainOfficeCode = $"{normalizedCode}-MAIN";
-
-                var mainOffice = new FieldOffice
-                {
-                    Id = Guid.NewGuid(),
-                    TenantId = tenant.Id,
-                    Name = mainOfficeName,
-                    Code = mainOfficeCode,
-                    Category = FieldOfficeCategory.Main,
-                    Description = !string.IsNullOrWhiteSpace(tenant.Description)
-                        ? tenant.Description
-                        : $"Regional Main Office for {cleanName}",
-                    RegionId = tenant.RegionId,
-                    Address = cleanName,
-                    ContactPhone = string.Empty,
-                    ContactEmail = string.Empty,
-                    OfficerInChargeId = officerInChargeId,
-                    IsActive = true,
-                    AllowSpectrumInspection = true,
-                    AllowPermitIssuance = true,
-                    AllowComplaintReception = true
-                };
-
-                await _fieldOfficeRepository.AddAsync(mainOffice, cancellationToken);
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
             }
         }
 

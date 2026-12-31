@@ -110,6 +110,68 @@ public static class SignatoryImageHelper
     }
 
     /// <summary>
+    /// Removes all remaining push-button placeholder widgets from an AcroForm before flattening
+    /// so iText never paints opaque grey boxes or broken-picture placeholder icons over the PDF.
+    /// </summary>
+    public static void RemoveAllPushButtonPlaceholders(PdfAcroForm form)
+    {
+        var allFields = form.GetAllFormFields();
+        if (allFields == null || allFields.Count == 0) return;
+
+        var pushButtonNames = new System.Collections.Generic.List<string>();
+        foreach (var kvp in allFields)
+        {
+            if (kvp.Value is PdfButtonFormField btn && btn.IsPushButton())
+            {
+                pushButtonNames.Add(kvp.Key);
+            }
+        }
+
+        foreach (var name in pushButtonNames)
+        {
+            try
+            {
+                form.RemoveField(name);
+            }
+            catch
+            {
+                // Ignore if push button cannot be removed
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns a signature stamping rectangle strictly positioned above the printed signatory name
+    /// field (when both exist on the same horizontal band) so e-signatures never overlap printed names.
+    /// </summary>
+    public static Rectangle? ComputeSignatureRectAboveName(
+        Rectangle? sigRect,
+        Rectangle? nameRect,
+        float fallbackBottomLift = 0f,
+        float minGapAboveName = 1.5f)
+    {
+        if (sigRect == null) return null;
+
+        float bottomY = sigRect.GetY() + fallbackBottomLift;
+        if (nameRect != null)
+        {
+            float horizOverlap = Math.Min(sigRect.GetRight(), nameRect.GetRight()) - Math.Max(sigRect.GetLeft(), nameRect.GetLeft());
+            if (horizOverlap > 8f && nameRect.GetTop() > bottomY && nameRect.GetTop() < sigRect.GetTop() - 6f)
+            {
+                bottomY = Math.Max(bottomY, nameRect.GetTop() + minGapAboveName);
+            }
+        }
+
+        float height = sigRect.GetTop() - bottomY;
+        if (height < 8f)
+        {
+            return new Rectangle(sigRect.GetX(), sigRect.GetY() + fallbackBottomLift, sigRect.GetWidth(), Math.Max(8f, sigRect.GetHeight() - fallbackBottomLift));
+        }
+
+        return new Rectangle(sigRect.GetX(), bottomY, sigRect.GetWidth(), height);
+    }
+
+    /// <summary>
     /// Clears any background fill (/MK /BG) or border color (/MK /BC) from an AcroForm
     /// signatory text field so flattening renders clean black text on a transparent background.
     /// </summary>

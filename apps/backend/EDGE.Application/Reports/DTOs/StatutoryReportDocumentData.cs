@@ -34,11 +34,14 @@ public sealed class StatutoryReportDocumentData
     public ReportSignatoriesDto Signatories { get; init; } = new();
     public string? SecondaryFilter { get; init; }
     public string? ServiceTypeFilter { get; init; }
+    public string? RoleFilter { get; init; }
     public string? FieldOfficeFilter { get; init; }
     public IReadOnlyList<ApplicationSummaryDto> Applications { get; init; } = Array.Empty<ApplicationSummaryDto>();
     public IReadOnlyList<TenantTransactionDto> Transactions { get; init; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<TenantTransactionDto> PaidTransactions { get; init; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<OfficialReceipt> OfficialReceipts { get; init; } = Array.Empty<OfficialReceipt>();
+    public IReadOnlyList<OfficialReceipt> CancelledOfficialReceipts { get; init; } = Array.Empty<OfficialReceipt>();
+    public IReadOnlyList<OrBooklet> OrBooklets { get; init; } = Array.Empty<OrBooklet>();
     public IReadOnlyList<TenantTransactionDto> YtdPaidTransactions { get; init; } = Array.Empty<TenantTransactionDto>();
     public IReadOnlyList<OfficialReceipt> YtdOfficialReceipts { get; init; } = Array.Empty<OfficialReceipt>();
     public IReadOnlyList<BankDeposit> BankDeposits { get; init; } = Array.Empty<BankDeposit>();
@@ -46,6 +49,16 @@ public sealed class StatutoryReportDocumentData
     public double AverageCsat { get; init; } = 5.0;
     public ArtaCsmReportData? ArtaCsmData { get; init; }
     public UacsCatalogSnapshot? UacsCatalog { get; init; }
+    public StaffProcessingReportDto? StaffProcessingReport { get; init; }
+    public ExpiringAuthorizationsReportDto? ExpiringAuthorizationsReport { get; init; }
+    public string? ExpiryStatusFilter { get; init; }
+    public string? DocumentTypeFilter { get; init; }
+    public string? RenewalStatusFilter { get; init; }
+    public SoaReportDto? SoaReport { get; init; }
+    public OpReportDto? OpReport { get; init; }
+    public string? BillingStatusFilter { get; init; }
+    public string? FilingIntentFilter { get; init; }
+    public string? PaymentMethodFilter { get; init; }
 }
 
 public sealed record StatutoryReportPdfResult(

@@ -16,5 +16,8 @@ public record IssueApplicationCommand : IRequest<ApiResponse<IssuedDocumentDto>>
     public string? FrequencyBand { get; init; }
     public DateTime IssueDate { get; init; } = DateTime.UtcNow;
     public DateTime? ExpiryDate { get; init; }
+    public Guid? ServiceNoteId { get; init; }
+    public string? ServiceNotes { get; init; }
+    public string? HandoffRemarks { get; init; }
     public string? Remarks { get; init; }
 }

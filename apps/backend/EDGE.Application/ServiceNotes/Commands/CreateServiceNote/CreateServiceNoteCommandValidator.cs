@@ -8,7 +8,10 @@ public class CreateServiceNoteCommandValidator : AbstractValidator<CreateService
     {
         RuleFor(x => x.Notes)
             .NotEmpty().WithMessage("Notes text is required.")
-            .MaximumLength(2000).WithMessage("Notes text must not exceed 2000 characters.");
+            .MaximumLength(4000).WithMessage("Notes text must not exceed 4000 characters.");
+
+        RuleFor(x => x.Title)
+            .MaximumLength(200).WithMessage("Title must not exceed 200 characters.");
 
         RuleFor(x => x.ServiceId)
             .NotEmpty().WithMessage("Service ID is required.");

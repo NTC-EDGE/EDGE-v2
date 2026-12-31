@@ -55,7 +55,7 @@ function resolveVariantAndElementMetadata(
     undefined;
 
   const resolvedElement =
-    resolvePreviewElements({ element: rawElement, formFieldValues: primaryFormFieldValues }) || rawElement || 'New';
+    resolvePreviewElements({ element: rawElement, formFieldValues: primaryFormFieldValues }) || 'New';
 
   return { resolvedVariantName, resolvedVariantType, resolvedElement };
 }
@@ -175,6 +175,8 @@ export function mapApiApplicationToApplication(dto: ApiApplicationDto): Applicat
     issuingOfficer: billing.primarySoaDto?.approvedByName || dto.issuingOfficer,
     filingUser: dto.filingUser,
     rawStatus,
+    modificationVariantId: dto.modificationVariantId ?? null,
+    canApplyForModification: Boolean(dto.canApplyForModification),
   };
 
   if (isBulk) {
@@ -192,9 +194,9 @@ export function mapApiApplicationToApplication(dto: ApiApplicationDto): Applicat
     nationality: firstDetails?.nationality || 'Filipino',
     streetAddress: firstDetails?.address || firstDetails?.streetAddress || 'N/A',
     barangay: firstDetails?.barangayName || firstDetails?.barangay || '',
-    cityMunicipality: firstDetails?.cityMunicipality || 'N/A',
-    province: firstDetails?.province || 'N/A',
-    region: firstDetails?.region || 'N/A',
+    cityMunicipality: firstDetails?.cityMunicipalityName || firstDetails?.cityMunicipality || 'N/A',
+    province: firstDetails?.provinceName || firstDetails?.province || 'N/A',
+    region: firstDetails?.regionName || firstDetails?.region || 'N/A',
     zipCode: firstDetails?.zipCode || '',
     mobileNumber: firstDetails?.contactNumber || firstDetails?.mobileNumber || 'N/A',
     email: firstDetails?.emailAddress || firstDetails?.email || 'N/A',

@@ -37,20 +37,20 @@ interface OfficerOption {
 const OFFICER_OPTIONS: OfficerOption[] = [
   {
     target: 'Evaluator',
-    label: 'Technical Evaluator',
-    roleDescription: 'Re-evaluates technical requirements, radio particulars, and qualifications',
+    label: 'Evaluator',
+    roleDescription: 'Sets status to Returned for Evaluation',
     icon: 'user-check',
   },
   {
     target: 'Accountant',
-    label: 'Accounting Officer',
-    roleDescription: 'Re-assesses Statement of Account (SOA), fee breakdown, and tariff schedule',
+    label: 'Accountant',
+    roleDescription: 'Sets status to Returned for OP',
     icon: 'dollar-sign',
   },
   {
     target: 'Supervisor',
-    label: 'Chief / Regional Supervisor',
-    roleDescription: 'Administrative re-review, executive assessment, and endorsement',
+    label: 'Chief / Supervisor',
+    roleDescription: 'Endorses to supervisor for review',
     icon: 'shield',
   },
 ];
@@ -119,7 +119,13 @@ export function EndorseReReviewModal({
     }
 
     const appRef = payment.referenceNumber || payment.applicationNumber || 'Application';
-    toast.success(`Application Ref #${appRef} endorsed to ${targetOfficer} for re-review.`);
+    const resultLabel =
+      targetOfficer === 'Evaluator'
+        ? 'Returned for Evaluation'
+        : targetOfficer === 'Accountant'
+          ? 'Returned for OP'
+          : 'endorsed to Supervisor';
+    toast.success(`Application Ref #${appRef} set to ${resultLabel}.`);
     onSuccess();
     onClose();
   };
