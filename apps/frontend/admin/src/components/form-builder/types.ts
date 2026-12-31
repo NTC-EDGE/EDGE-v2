@@ -137,6 +137,7 @@ export interface SectionRepeatConfig {
 export interface FormField {
   id: string;
   fieldKey?: string;
+  originalFieldKey?: string;
   isFieldKeyManual?: boolean;
   isPersisted?: boolean;
   type: FieldType;

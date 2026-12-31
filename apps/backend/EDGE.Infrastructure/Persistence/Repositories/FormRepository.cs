@@ -1968,7 +1968,13 @@ public class FormRepository : IFormRepository
         var fieldIdToKeyMap = new Dictionary<Guid, string>();
         var fieldKeyRenames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
-        foreach (var fDto in allFieldDtos)
+        // Process EXISTING persisted fields BEFORE brand-new fields so editing a form always
+        // preserves existing FieldKeys and never lets a newly added field displace an existing key.
+        var orderedFieldDtos = allFieldDtos
+            .OrderBy(f => existingFields.ContainsKey(f.FieldId) ? 0 : 1)
+            .ToList();
+
+        foreach (var fDto in orderedFieldDtos)
         {
             sectionKeyByFieldId.TryGetValue(fDto.FieldId, out var secKey);
             var requestedKeyRaw = (fDto.FieldKey ?? string.Empty).Trim();

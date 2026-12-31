@@ -393,6 +393,7 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
           fields.push({
             id: uniqueId,
             fieldKey: resolvedFieldKey,
+            originalFieldKey: resolvedFieldKey,
             isPersisted: true,
             type: normType,
             label: f.label ?? "Untitled Field",

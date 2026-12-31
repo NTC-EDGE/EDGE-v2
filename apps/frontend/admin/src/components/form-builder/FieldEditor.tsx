@@ -491,7 +491,22 @@ export function FieldEditor({
             <LabeledSection
               title="Field Key"
               icon={KeyRound}
-              description="Unique snake_case key used in validation and visibility rules."
+              badge={
+                <span
+                  className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                    field.isPersisted
+                      ? "bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300"
+                      : "bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300"
+                  }`}
+                >
+                  {field.isPersisted ? "Existing" : "New"}
+                </span>
+              }
+              description={
+                field.isPersisted
+                  ? "Existing key is preserved while editing."
+                  : "New key auto-generated from label until saved."
+              }
             >
               <div className="flex items-center gap-1.5">
                 <input

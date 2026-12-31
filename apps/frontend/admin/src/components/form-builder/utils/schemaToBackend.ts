@@ -132,20 +132,25 @@ export function convertSchemaToBackendSections(
   const sections: SectionItemOutput[] = [];
   const usedSectionKeys = new Set<string>();
 
-  // Pre-scan non-section fields to resolve final persisted UUIDs and unique fieldKeys up-front so
-  // all serialized fieldDependencies/behaviorRules reference deterministic fieldKey (never fieldId).
+  // Two-pass pre-scan so EXISTING persisted fields ALWAYS reserve their exact persisted
+  // FieldId and fieldKey first, and brand-new fields never displace or rename existing keys.
   const refToFieldKey = new Map<string, string>();
   const resolvedFieldIdsByIndex = new Map<number, string>();
   const resolvedFieldKeysByIndex = new Map<number, string>();
   const preScannedFieldIds = new Set<string>();
   const preScannedFieldKeys = new Set<string>();
-  let scanSectionKey: string | undefined = "general";
+  const sectionKeyByIndex = new Map<number, string | undefined>();
 
+  let scanSectionKey: string | undefined = "general";
   fields.forEach((field, idx) => {
     if (field.type === "section-header") {
       scanSectionKey = field.sectionKey || field.sectionTitle || field.label || undefined;
       return;
     }
+    sectionKeyByIndex.set(idx, scanSectionKey);
+  });
+
+  const registerFieldAtIndex = (field: FormField, idx: number, isExistingPass: boolean) => {
     let finalId = field.id;
     if (!finalId || !UUID_REGEX.test(finalId) || preScannedFieldIds.has(finalId)) {
       finalId = generateId();
@@ -154,14 +159,29 @@ export function convertSchemaToBackendSections(
     resolvedFieldIdsByIndex.set(idx, finalId);
 
     const candidateKey = typeof field.fieldKey === "string" ? field.fieldKey.trim().toLowerCase() : "";
+    const originalKey = typeof field.originalFieldKey === "string" ? field.originalFieldKey.trim().toLowerCase() : "";
+    const secKey = sectionKeyByIndex.get(idx);
+
     let finalKey: string;
-    if (candidateKey.length > 0 && isValidFieldKey(candidateKey) && !preScannedFieldKeys.has(candidateKey)) {
+    if (
+      candidateKey.length > 0 &&
+      isValidFieldKey(candidateKey) &&
+      !preScannedFieldKeys.has(candidateKey)
+    ) {
       finalKey = candidateKey;
+      preScannedFieldKeys.add(finalKey);
+    } else if (
+      isExistingPass &&
+      originalKey.length > 0 &&
+      isValidFieldKey(originalKey) &&
+      !preScannedFieldKeys.has(originalKey)
+    ) {
+      finalKey = originalKey;
       preScannedFieldKeys.add(finalKey);
     } else {
       finalKey = deriveUniqueFieldKey(
         candidateKey.length > 0 ? candidateKey : field.label,
-        scanSectionKey,
+        secKey,
         preScannedFieldKeys
       );
     }
@@ -174,7 +194,26 @@ export function convertSchemaToBackendSections(
     if (candidateKey.length > 0) {
       refToFieldKey.set(candidateKey, finalKey);
     }
+    if (originalKey.length > 0) {
+      refToFieldKey.set(originalKey, finalKey);
+    }
     refToFieldKey.set(finalKey, finalKey);
+  };
+
+  // Pass 1: Reserve existing persisted fields first
+  fields.forEach((field, idx) => {
+    if (field.type === "section-header") return;
+    if (field.isPersisted === true) {
+      registerFieldAtIndex(field, idx, true);
+    }
+  });
+
+  // Pass 2: Resolve brand-new (unsaved) fields against already-reserved existing keys
+  fields.forEach((field, idx) => {
+    if (field.type === "section-header") return;
+    if (field.isPersisted !== true) {
+      registerFieldAtIndex(field, idx, false);
+    }
   });
 
   // Pre-scan choice fields for legacy option value normalization (e.g. "option_1" -> "Option 1")

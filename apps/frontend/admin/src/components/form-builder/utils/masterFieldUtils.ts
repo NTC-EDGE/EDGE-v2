@@ -51,7 +51,11 @@ export function stripStaticVariantScopeFromField(field: FormField): FormField {
     (field.visibilityCondition ? parseFieldCondition(field.visibilityCondition) : undefined);
 
   if (!parsedCond) {
-    return { ...field };
+    return {
+      ...field,
+      isPersisted: field.isPersisted ?? true,
+      originalFieldKey: field.originalFieldKey ?? field.fieldKey,
+    };
   }
 
   const runtimeOnly: FieldCondition = {};
@@ -75,6 +79,8 @@ export function stripStaticVariantScopeFromField(field: FormField): FormField {
 
   return {
     ...field,
+    isPersisted: field.isPersisted ?? true,
+    originalFieldKey: field.originalFieldKey ?? field.fieldKey,
     condition: hasRuntimeRules ? runtimeOnly : undefined,
     visibilityCondition: hasRuntimeRules ? JSON.stringify(runtimeOnly) : undefined,
     variantOverrides: undefined,

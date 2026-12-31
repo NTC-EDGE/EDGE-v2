@@ -68,6 +68,7 @@ public class CreateFormCommandHandler : IRequestHandler<CreateFormCommand, FormD
                         .Select(sf => new FormFieldDto
                         {
                             FieldId = sf.FieldId,
+                            FieldKey = sf.Field?.FieldKey ?? string.Empty,
                             Label = sf.Field?.Label ?? string.Empty,
                             Type = sf.Field?.FieldType ?? string.Empty,
                             IsRequired = sf.IsRequired,

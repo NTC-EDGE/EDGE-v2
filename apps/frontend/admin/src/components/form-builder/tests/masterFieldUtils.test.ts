@@ -1,6 +1,8 @@
 // @ts-expect-error - bun test runtime module
 import { describe, expect, test } from "bun:test";
 import { FormField } from "../types";
+import { convertBackendFormToSchema } from "../utils/schemaFromBackend";
+import { convertSchemaToBackendSections } from "../utils/schemaToBackend";
 import {
   getAvailableMasterFieldsForVariant,
   insertMasterFieldIntoVariant,
@@ -157,5 +159,75 @@ describe("Form Builder - Master Fields Repository & Service-Specific Picker", ()
     expect(res.insertedCount).toBe(1);
     expect(res.fields.some((f) => f.type === "section-header" && f.sectionKey === "equipment_details")).toBe(true);
     expect(res.fields.some((f) => f.id === "f-serial")).toBe(true);
+  });
+
+  test("Two-pass serialization preserves existing persisted fieldKey even when a new field with the same key/label is inserted above it", () => {
+    const existingId = "11111111-1111-4111-8111-111111111111";
+    const fields: FormField[] = [
+      {
+        id: "sec-1",
+        type: "section-header",
+        label: "General",
+        sectionTitle: "General",
+        sectionKey: "general",
+        required: false,
+      },
+      {
+        id: "new-unsaved-field",
+        fieldKey: "call_sign",
+        isPersisted: false,
+        type: "text",
+        label: "Call Sign",
+        required: false,
+      },
+      {
+        id: existingId,
+        fieldKey: "call_sign",
+        originalFieldKey: "call_sign",
+        isPersisted: true,
+        type: "text",
+        label: "Edited Call Sign Label",
+        required: true,
+      },
+    ];
+
+    const sections = convertSchemaToBackendSections(fields);
+    const serializedFields = sections[0]?.fields ?? [];
+    const existingSerialized = serializedFields.find((f) => f.fieldId === existingId);
+    const newSerialized = serializedFields.find((f) => f.fieldId !== existingId);
+
+    expect(existingSerialized?.fieldKey).toBe("call_sign");
+    expect(newSerialized?.fieldKey).toBeDefined();
+    expect(newSerialized?.fieldKey).not.toBe("call_sign");
+  });
+
+  test("convertBackendFormToSchema preserves backend fieldKey and marks field as existing (isPersisted: true)", () => {
+    const schema = convertBackendFormToSchema({
+      formId: "22222222-2222-4222-8222-222222222222",
+      serviceId: "33333333-3333-4333-8333-333333333333",
+      name: "Test Form",
+      version: "1.0",
+      sections: [
+        {
+          key: "station_info",
+          title: "Station Info",
+          fields: [
+            {
+              fieldId: "44444444-4444-4444-8444-444444444444",
+              fieldKey: "official_call_sign",
+              label: "Station Call Sign",
+              type: "text",
+              isRequired: true,
+              orderIndex: 0,
+            },
+          ],
+        },
+      ],
+    });
+
+    const loaded = schema.fields.find((f) => f.id === "44444444-4444-4444-8444-444444444444");
+    expect(loaded?.fieldKey).toBe("official_call_sign");
+    expect(loaded?.originalFieldKey).toBe("official_call_sign");
+    expect(loaded?.isPersisted).toBe(true);
   });
 });

@@ -5,6 +5,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Moq;
 using Xunit;
 using EDGE.Application.Fees.Calculations;
 using EDGE.Application.Forms.Commands.CreateForm;
@@ -648,5 +649,104 @@ public class FieldKeyAndRulesMigrationTests
         keptFieldA.ValidationRules.Should().NotContain(parentDropdownId.ToString());
         keptFieldB!.ValidationRules.Should().Contain("\"fieldKey\":\"custom_branch_trigger\"");
         keptFieldB.ValidationRules.Should().NotContain(parentDropdownId.ToString());
+    }
+
+    [Fact]
+    public async Task AllFormHandlers_ReturnPersistedFieldKey_AndEditingPreservesExistingKeyWhileNewFieldGetsDistinctKey()
+    {
+        await using var ctx = CreateInMemoryContext();
+        var repo = new FormRepository(ctx);
+        var contractValidator = new EDGE.Application.Forms.Services.ContractFormValidator();
+        var mockUow = new Moq.Mock<EDGE.Application.Common.Interfaces.IUnitOfWork>();
+        mockUow.Setup(u => u.SaveChangesAsync(Moq.It.IsAny<CancellationToken>())).ReturnsAsync(() => ctx.SaveChanges());
+
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licensing", Code = "LIC", Type = ServiceCategoryType.License };
+        var svcId = Guid.NewGuid();
+        var svc = new Service { Id = svcId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "Edit Key Test", Code = "EDIT_KEY_TEST", Contract = "{}" };
+        ctx.ServiceCategories.Add(category);
+        ctx.Services.Add(svc);
+        await ctx.SaveChangesAsync();
+
+        var existingFieldId = Guid.NewGuid();
+        var formId = Guid.NewGuid();
+
+        // 1. CreateForm returns persisted FieldKey
+        var createHandler = new EDGE.Application.Forms.Commands.CreateForm.CreateFormCommandHandler(repo);
+        var created = await createHandler.Handle(new EDGE.Application.Forms.Commands.CreateForm.CreateFormCommand(
+            svcId,
+            "1.0",
+            false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = existingFieldId, FieldKey = "official_call_sign", Label = "Call Sign", Type = "text", IsRequired = true, OrderIndex = 0 }
+                    }
+                }
+            },
+            "Edit Key Form",
+            true,
+            "EDIT_KEY_TEST"), CancellationToken.None);
+
+        created.Sections[0].Fields[0].FieldKey.Should().Be("official_call_sign");
+        formId = created.FormId;
+
+        // 2. GetFormWorkspace, GetFormById, GetForms all return persisted FieldKey (never empty!)
+        var wsRes = await new EDGE.Application.Forms.Queries.GetFormWorkspace.GetFormWorkspaceQueryHandler(repo, contractValidator)
+            .Handle(new EDGE.Application.Forms.Queries.GetFormWorkspace.GetFormWorkspaceQuery(formId), CancellationToken.None);
+        wsRes.Succeeded.Should().BeTrue();
+        wsRes.Data!.Form.Sections[0].Fields[0].FieldKey.Should().Be("official_call_sign");
+
+        var byIdRes = await new EDGE.Application.Forms.Queries.GetFormById.GetFormByIdQueryHandler(repo, contractValidator)
+            .Handle(new EDGE.Application.Forms.Queries.GetFormById.GetFormByIdQuery(formId), CancellationToken.None);
+        byIdRes.Succeeded.Should().BeTrue();
+        byIdRes.Data!.Sections[0].Fields[0].FieldKey.Should().Be("official_call_sign");
+
+        var listRes = await new EDGE.Application.Forms.Queries.GetForms.GetFormsQueryHandler(repo, contractValidator)
+            .Handle(new EDGE.Application.Forms.Queries.GetForms.GetFormsQuery(ServiceId: svcId), CancellationToken.None);
+        listRes.Data!.First().Sections[0].Fields[0].FieldKey.Should().Be("official_call_sign");
+
+        // 3. Modify form: edit existing field's label (omitting FieldKey or sending same key) AND insert a brand-new field ABOVE it
+        var newFieldId = Guid.NewGuid();
+        var updateHandler = new EDGE.Application.Forms.Commands.UpdateForm.UpdateFormCommandHandler(repo, contractValidator);
+        var updated = await updateHandler.Handle(new EDGE.Application.Forms.Commands.UpdateForm.UpdateFormCommand(
+            formId,
+            svcId,
+            "1.0",
+            false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = newFieldId, FieldKey = string.Empty, Label = "Call Sign", Type = "text", IsRequired = false, OrderIndex = 0 },
+                        new() { FieldId = existingFieldId, FieldKey = "official_call_sign", Label = "Updated Call Sign Label", Type = "text", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Edit Key Form",
+            true,
+            "EDIT_KEY_TEST"), CancellationToken.None);
+
+        updated.Succeeded.Should().BeTrue();
+        var updatedFields = updated.Data!.Sections[0].Fields;
+        updatedFields.Single(f => f.FieldId == existingFieldId).FieldKey.Should().Be("official_call_sign", "editing an existing field must keep its original persisted FieldKey");
+        updatedFields.Single(f => f.FieldId == newFieldId).FieldKey.Should().NotBeNullOrWhiteSpace();
+        updatedFields.Single(f => f.FieldId == newFieldId).FieldKey.Should().NotBe("official_call_sign");
+
+        // 4. DuplicateForm also returns persisted FieldKey
+        var dupRes = await new EDGE.Application.Forms.Commands.DuplicateForm.DuplicateFormCommandHandler(repo, mockUow.Object)
+            .Handle(new EDGE.Application.Forms.Commands.DuplicateForm.DuplicateFormCommand(formId, "2.0"), CancellationToken.None);
+        dupRes.Succeeded.Should().BeTrue();
+        dupRes.Data!.Sections[0].Fields.Single(f => f.FieldId == existingFieldId).FieldKey.Should().Be("official_call_sign");
     }
 }

@@ -108,6 +108,7 @@ public class GetFormByIdQueryHandler : IRequestHandler<GetFormByIdQuery, ApiResp
                         .Select(sf => new FormFieldDto
                         {
                             FieldId = sf.FieldId,
+                            FieldKey = sf.Field?.FieldKey ?? string.Empty,
                             Label = sf.Field?.Label ?? string.Empty,
                             Type = sf.Field?.FieldType ?? string.Empty,
                             IsRequired = sf.IsRequired,
