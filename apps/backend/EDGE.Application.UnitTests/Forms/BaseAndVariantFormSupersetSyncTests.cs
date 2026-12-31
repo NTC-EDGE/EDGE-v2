@@ -921,4 +921,186 @@ public class BaseAndVariantFormSupersetSyncTests
         reloadedVariant!.Sections.SelectMany(s => s.SectionFields).Select(sf => sf.FieldId)
             .Should().Contain(new[] { parentDropdownId, rep1Id, rep2Id });
     }
+
+    [Fact]
+    public async Task PermitNumber_RemovedInVariant2_StaysRemovedAfterSharedPropagation_AndCanBeRestoredWithSameFieldKey()
+    {
+        using var context = CreateDbContext();
+        var formRepo = new FormRepository(context);
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var contractValidator = new ContractFormValidator();
+
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Permits", Code = "PRM", Type = ServiceCategoryType.Permit };
+        var serviceId = Guid.NewGuid();
+        var service = new Service { Id = serviceId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "Radio Permit", Code = "NTC_PERMIT", Contract = "{}" };
+        var var1 = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.New, Description = "Radio Permit" };
+        var var2 = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.Renewal, Description = "Radio Permit" };
+        var var3 = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.Modification, Description = "Radio Permit" };
+
+        context.ServiceCategories.Add(category);
+        context.Services.Add(service);
+        context.ServiceVariants.AddRange(var1, var2, var3);
+        await context.SaveChangesAsync();
+
+        var applicantNameId = Guid.NewGuid();
+        var permitNumberId = Guid.NewGuid();
+        var baseFormId = Guid.NewGuid();
+
+        await formRepo.SaveFormStructureAsync(
+            baseFormId, serviceId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = permitNumberId, FieldKey = "permit_number", Label = "Permit Number", Type = "text", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit Form", true, "NTC_PERMIT");
+
+        var saveVariantHandler = new SaveVariantFormCommandHandler(variantRepo, formRepo);
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, contractValidator);
+        var getByIdHandler = new GetFormByIdQueryHandler(formRepo, contractValidator);
+
+        // Customize Variant 3 so it has its own active variant form containing Permit Number
+        var v3Initial = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            var3.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = permitNumberId, FieldKey = "permit_number", Label = "Permit Number", Type = "text", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit (Modification) Form", "1.0", true), CancellationToken.None);
+        v3Initial.Succeeded.Should().BeTrue();
+
+        // Step 1: Variant 2 deletes Permit Number -> removed in Variant 2, kept in Variant 1, Variant 3, and Master
+        var v2RemoveRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            var2.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 }
+                    }
+                }
+            },
+            "Radio Permit (Renewal) Form", "1.0", true), CancellationToken.None);
+        v2RemoveRes.Succeeded.Should().BeTrue();
+
+        var v2AfterRemove = await getVarHandler.Handle(new GetFormByVariantIdQuery(var2.Id), CancellationToken.None);
+        v2AfterRemove.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == permitNumberId);
+
+        var masterAfterV2Remove = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        var masterPermitField = masterAfterV2Remove.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId);
+        masterPermitField.VisibilityCondition.Should().Contain("excludedVariants");
+
+        // Step 2: Variant 1 edits Permit Number locally (PropagateToAllVariants = false) -> isolated to Variant 1 only
+        var v1LocalEdit = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            var1.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = permitNumberId, FieldKey = "permit_number", Label = "V1 Local Permit No.", Type = "text", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit (New) Form", "1.0", true, null, false, PropagateToAllVariants: false), CancellationToken.None);
+        v1LocalEdit.Succeeded.Should().BeTrue();
+
+        var v1LoadedLocal = await getVarHandler.Handle(new GetFormByVariantIdQuery(var1.Id), CancellationToken.None);
+        v1LoadedLocal.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId).Label.Should().Be("V1 Local Permit No.");
+
+        var v3AfterV1Local = await getVarHandler.Handle(new GetFormByVariantIdQuery(var3.Id), CancellationToken.None);
+        v3AfterV1Local.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId).Label.Should().Be("Permit Number");
+
+        // Step 3: Variant 1 edits Permit Number with PropagateToAllVariants = true -> updates Master, V1, and V3,
+        // while Variant 2 MUST STILL NOT HAVE Permit Number!
+        var v1PropagateEdit = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            var1.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = permitNumberId, FieldKey = "permit_number", Label = "Official Permit Number", Type = "text", IsRequired = false, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit (New) Form", "1.0", true, null, false, PropagateToAllVariants: true), CancellationToken.None);
+        v1PropagateEdit.Succeeded.Should().BeTrue();
+
+        var masterAfterPropagate = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        var masterPermitAfter = masterAfterPropagate.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId);
+        masterPermitAfter.Label.Should().Be("Official Permit Number");
+        masterPermitAfter.IsRequired.Should().BeFalse();
+        masterPermitAfter.FieldKey.Should().Be("permit_number");
+
+        var v3AfterPropagate = await getVarHandler.Handle(new GetFormByVariantIdQuery(var3.Id), CancellationToken.None);
+        var v3PermitAfter = v3AfterPropagate.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId);
+        v3PermitAfter.Label.Should().Be("Official Permit Number");
+        v3PermitAfter.IsRequired.Should().BeFalse();
+
+        var v2AfterPropagate = await getVarHandler.Handle(new GetFormByVariantIdQuery(var2.Id), CancellationToken.None);
+        v2AfterPropagate.Data!.Sections[0].Fields.Should().NotContain(
+            f => f.FieldId == permitNumberId,
+            "propagating shared field edits must never re-add a field into a variant that removed it");
+
+        // Step 4: Admin restores Permit Number back to Variant 2 -> same FieldId and FieldKey persist!
+        var v2RestoreRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            var2.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = permitNumberId, FieldKey = "permit_number", Label = "Official Permit Number", Type = "text", IsRequired = false, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit (Renewal) Form", "1.0", true), CancellationToken.None);
+        v2RestoreRes.Succeeded.Should().BeTrue();
+
+        var v2Restored = await getVarHandler.Handle(new GetFormByVariantIdQuery(var2.Id), CancellationToken.None);
+        var v2PermitRestored = v2Restored.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId);
+        v2PermitRestored.FieldKey.Should().Be("permit_number");
+        v2PermitRestored.Label.Should().Be("Official Permit Number");
+    }
 }

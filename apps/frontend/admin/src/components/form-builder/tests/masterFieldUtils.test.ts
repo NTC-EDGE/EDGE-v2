@@ -1,6 +1,6 @@
 // @ts-expect-error - bun test runtime module
 import { describe, expect, test } from "bun:test";
-import { FormField } from "../types";
+import { FormField, FormSchema, ServiceVariantToolbarItem } from "../types";
 import { convertBackendFormToSchema } from "../utils/schemaFromBackend";
 import { convertSchemaToBackendSections } from "../utils/schemaToBackend";
 import {
@@ -9,7 +9,11 @@ import {
   insertMasterSectionIntoVariant,
   isMasterPoolOnlyField,
 } from "../utils/masterFieldUtils";
-import { isFieldApplicableForVariant } from "../utils/variantConditionUtils";
+import {
+  buildFormChangeSummary,
+  detectVariantSaveImpact,
+  isFieldApplicableForVariant,
+} from "../utils/variantConditionUtils";
 
 const MASTER_FIELDS: FormField[] = [
   {
@@ -229,5 +233,128 @@ describe("Form Builder - Master Fields Repository & Service-Specific Picker", ()
     expect(loaded?.fieldKey).toBe("official_call_sign");
     expect(loaded?.originalFieldKey).toBe("official_call_sign");
     expect(loaded?.isPersisted).toBe(true);
+  });
+
+  test("detectVariantSaveImpact flags edits to shared fields used by other variants and skips variants that removed the field", () => {
+    const secGeneral = MASTER_FIELDS[0];
+    const nameField = MASTER_FIELDS[1];
+    expect(secGeneral).toBeDefined();
+    expect(nameField).toBeDefined();
+    if (!secGeneral || !nameField) return;
+
+    const variants: ServiceVariantToolbarItem[] = [
+      { id: "v1", name: "Radio Permit (New)", source: "service" },
+      { id: "v2", name: "Radio Permit (Renewal)", source: "service" },
+      { id: "v3", name: "Radio Permit (Modification)", source: "service" },
+    ];
+
+    const permitFieldMaster: FormField = {
+      id: "f-permit",
+      fieldKey: "permit_number",
+      type: "text",
+      label: "Permit Number",
+      required: true,
+      // Variant 2 removed Permit Number
+      condition: { excludedVariants: ["Radio Permit (Renewal)"] },
+      visibilityCondition: JSON.stringify({ excludedVariants: ["Radio Permit (Renewal)"] }),
+    };
+
+    const masterForm: FormSchema = {
+      id: "master-1",
+      name: "Radio Permit Form",
+      description: "",
+      fields: [secGeneral, nameField, permitFieldMaster],
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      isPublished: true,
+    };
+
+    const v1Original: FormSchema = {
+      ...masterForm,
+      id: "var-form-1",
+      serviceVariantId: "v1",
+      fields: [
+        secGeneral,
+        nameField,
+        { id: "f-permit", fieldKey: "permit_number", type: "text", label: "Permit Number", required: true },
+      ],
+    };
+
+    const v1Edited: FormSchema = {
+      ...v1Original,
+      fields: [
+        secGeneral,
+        nameField,
+        { id: "f-permit", fieldKey: "permit_number", type: "text", label: "Official Permit Number", required: true },
+      ],
+    };
+
+    const impact = detectVariantSaveImpact(
+      v1Original,
+      v1Edited,
+      masterForm,
+      "Radio Permit (New)",
+      variants,
+      ["Radio Permit (Modification)"]
+    );
+
+    expect(impact.hasSharedUpdates).toBe(true);
+    expect(impact.modifiedItems).toEqual(['Renamed "Permit Number" → "Official Permit Number"']);
+    // Only Variant 3 uses Permit Number; Variant 2 removed it so Variant 2 is NOT in affectedVariantNames!
+    expect(impact.affectedVariantNames).toEqual(["Radio Permit (Modification)"]);
+    expect(impact.affectedCustomizedVariantNames).toEqual(["Radio Permit (Modification)"]);
+  });
+
+  test("detectVariantSaveImpact returns hasSharedUpdates=false for removals or variant-only additions", () => {
+    const secGeneral = MASTER_FIELDS[0];
+    const nameField = MASTER_FIELDS[1];
+    expect(secGeneral).toBeDefined();
+    expect(nameField).toBeDefined();
+    if (!secGeneral || !nameField) return;
+
+    const variants: ServiceVariantToolbarItem[] = [
+      { id: "v1", name: "Radio Permit (New)", source: "service" },
+      { id: "v2", name: "Radio Permit (Renewal)", source: "service" },
+    ];
+
+    const masterForm: FormSchema = {
+      id: "master-1",
+      name: "Radio Permit Form",
+      description: "",
+      fields: [secGeneral, nameField],
+      createdAt: "2026-01-01T00:00:00Z",
+      updatedAt: "2026-01-01T00:00:00Z",
+      isPublished: true,
+    };
+
+    const v2Original: FormSchema = {
+      ...masterForm,
+      id: "var-form-2",
+      serviceVariantId: "v2",
+      fields: [secGeneral, nameField],
+    };
+
+    // Variant 2 removes Applicant Name and adds a brand-new local field
+    const v2Changed: FormSchema = {
+      ...v2Original,
+      fields: [
+        secGeneral,
+        { id: "new-local", fieldKey: "renewal_remarks", type: "text", label: "Renewal Remarks", required: false },
+      ],
+    };
+
+    const impact = detectVariantSaveImpact(
+      v2Original,
+      v2Changed,
+      masterForm,
+      "Radio Permit (Renewal)",
+      variants,
+      []
+    );
+    expect(impact.hasSharedUpdates).toBe(false);
+
+    const summary = buildFormChangeSummary(v2Original, v2Changed, masterForm);
+    expect(summary).toContain('Added new field "Renewal Remarks"');
+    expect(summary).toContain('Removed field "Applicant Name"');
   });
 });

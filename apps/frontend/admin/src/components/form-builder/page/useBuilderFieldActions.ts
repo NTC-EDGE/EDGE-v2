@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, MutableRefObject } from "react";
+import { useCallback, useEffect, useState, MutableRefObject } from "react";
 import { FormSchema, FormField, FieldType, ServiceVariantToolbarItem } from "../types";
 import { createDefaultField, isFormSchema } from "../utils/fieldDefaults";
 import {
@@ -51,12 +51,6 @@ export interface BlockedDeletionNotice {
   itemTitle: string;
   itemKind: "section" | "field";
   usedByVariantNames: string[];
-}
-
-export interface PendingMasterEdit {
-  fieldId: string;
-  fieldLabel: string;
-  updates: Partial<FormField>;
 }
 
 export interface PendingMasterDelete {
@@ -127,19 +121,11 @@ export function useBuilderFieldActions(params: {
     selectedVariant && selectedVariant !== "ALL" && activeForm?.serviceVariantId
   );
 
-  const confirmedMasterEditIdsRef = useRef<Set<string>>(new Set());
-  const [pendingMasterEdit, setPendingMasterEdit] = useState<PendingMasterEdit | null>(null);
   const [pendingMasterDelete, setPendingMasterDelete] = useState<PendingMasterDelete | null>(null);
 
   useEffect(() => {
-    confirmedMasterEditIdsRef.current.clear();
-    setPendingMasterEdit(null);
     setPendingMasterDelete(null);
   }, [activeForm?.id, selectedVariant]);
-
-  const resetMasterEditConfirmations = useCallback(() => {
-    confirmedMasterEditIdsRef.current.clear();
-  }, []);
 
   const executeSelectVariant = useCallback(
     async (variantName: string) => {
@@ -856,41 +842,10 @@ export function useBuilderFieldActions(params: {
   const handleUpdateField = useCallback(
     (fieldUpdates: Partial<FormField>) => {
       if (!activeForm || !selectedFieldId) return;
-      const targetField = activeForm.fields.find((f) => f.id === selectedFieldId);
-      if (!targetField) return;
-
-      const isMasterView = !selectedVariant || selectedVariant === "ALL";
-      if (isMasterView && targetField.type !== "divider") {
-        const savedFieldIds = extractSavedFieldIds(originalFormRef.current);
-        if (
-          savedFieldIds.has(targetField.id) &&
-          !confirmedMasterEditIdsRef.current.has(targetField.id)
-        ) {
-          setPendingMasterEdit({
-            fieldId: targetField.id,
-            fieldLabel: targetField.sectionTitle || targetField.label || "Master Field",
-            updates: fieldUpdates,
-          });
-          return;
-        }
-      }
-
       applyFieldUpdateNow(selectedFieldId, fieldUpdates);
     },
-    [activeForm, selectedFieldId, selectedVariant, originalFormRef, applyFieldUpdateNow]
+    [activeForm, selectedFieldId, applyFieldUpdateNow]
   );
-
-  const confirmPendingMasterEdit = useCallback(() => {
-    if (pendingMasterEdit === null) return;
-    confirmedMasterEditIdsRef.current.add(pendingMasterEdit.fieldId);
-    const { fieldId, updates } = pendingMasterEdit;
-    setPendingMasterEdit(null);
-    applyFieldUpdateNow(fieldId, updates);
-  }, [pendingMasterEdit, applyFieldUpdateNow]);
-
-  const cancelPendingMasterEdit = useCallback(() => {
-    setPendingMasterEdit(null);
-  }, []);
 
   const handleResetChanges = useCallback(() => {
     if (!originalFormRef.current) return;
@@ -1290,13 +1245,9 @@ export function useBuilderFieldActions(params: {
     handleDuplicateField,
     handleDeleteField,
     handleUpdateField,
-    pendingMasterEdit,
-    confirmPendingMasterEdit,
-    cancelPendingMasterEdit,
     pendingMasterDelete,
     confirmPendingMasterDelete,
     cancelPendingMasterDelete,
-    resetMasterEditConfirmations,
     handleConvertFieldType,
     handleEnableRepeatableSection,
     handleConvertSectionToRepeater,

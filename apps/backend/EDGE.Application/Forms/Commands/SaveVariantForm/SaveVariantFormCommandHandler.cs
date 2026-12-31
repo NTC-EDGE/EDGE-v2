@@ -179,6 +179,15 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
         if (savedForm.IsActive)
         {
             await _formRepository.SyncVariantFormToBaseFormAsync(savedForm, variant, previousVariantFieldIds, cancellationToken);
+            if (request.PropagateToAllVariants)
+            {
+                await _formRepository.PropagateVariantSharedFieldEditsAsync(
+                    savedForm,
+                    variant,
+                    request.Sections ?? new List<FormSectionDto>(),
+                    cancellationToken);
+                savedForm = await _formRepository.GetByIdAsync(savedForm.Id, cancellationToken) ?? savedForm;
+            }
             if (_ruleSyncService != null && variant.ServiceId != Guid.Empty)
             {
                 await _ruleSyncService.SyncAfterFormChangeAsync(

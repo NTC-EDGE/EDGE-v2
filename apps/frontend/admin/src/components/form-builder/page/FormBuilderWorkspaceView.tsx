@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import { ShieldAlert, X, ArrowRight, Trash2 } from "lucide-react";
+import { ShieldAlert, X, ArrowRight, Trash2, CheckCircle2 } from "lucide-react";
 import { FormSchema, FormField, FieldType, ServiceVariantToolbarItem, SharedChangesImpact } from "../types";
 import { ServiceCategory, ServiceItem } from "@/services/catalogService";
 import { FieldPalette } from "../FieldPalette";
@@ -18,7 +18,6 @@ import {
 import {
   BlockedDeletionNotice,
   PendingMasterDelete,
-  PendingMasterEdit,
 } from "./useBuilderFieldActions";
 import { ConfirmActionDialog } from "@/components/ui/confirm-action-dialog";
 import { ToastNotification, ToastMessage } from "@/components/ui/toast-notification";
@@ -41,6 +40,7 @@ export function FormBuilderWorkspaceView(props: {
   isUnsavedDialogOpen: boolean;
   isPropagationDialogOpen: boolean;
   propagationImpact: SharedChangesImpact | null;
+  saveChangeSummary?: string[];
   blockedDeletion: BlockedDeletionNotice | null;
   deleteTarget: FormSchema | null;
   previewForm: FormSchema | null;
@@ -76,9 +76,6 @@ export function FormBuilderWorkspaceView(props: {
   onDeleteField: (id: string, bypassConfirm?: boolean) => void;
   onForceDeleteField?: (id: string) => void;
   onUpdateField: (updates: Partial<FormField>) => void;
-  pendingMasterEdit?: PendingMasterEdit | null;
-  onConfirmMasterEdit?: () => void;
-  onCancelMasterEdit?: () => void;
   pendingMasterDelete?: PendingMasterDelete | null;
   onConfirmMasterDelete?: () => void;
   onCancelMasterDelete?: () => void;
@@ -130,6 +127,18 @@ export function FormBuilderWorkspaceView(props: {
   const [pendingVersionAction, setPendingVersionAction] = useState<PendingVersionAction>(null);
   const [isVersionActionProcessing, setIsVersionActionProcessing] = useState(false);
   const [confirmForceDelete, setConfirmForceDelete] = useState(false);
+  const [requestedPaletteTab, setRequestedPaletteTab] = useState<{
+    tab: "components" | "master";
+    seq: number;
+  } | null>(null);
+
+  const handleOpenMasterFieldsPicker = () => {
+    props.onSetLeftPanelOpen(true);
+    if (typeof window !== "undefined" && window.innerWidth < 1024) {
+      props.onSetRightPanelOpen(false);
+    }
+    setRequestedPaletteTab((prev) => ({ tab: "master", seq: (prev?.seq ?? 0) + 1 }));
+  };
 
   useEffect(() => {
     setConfirmForceDelete(false);
@@ -276,6 +285,7 @@ export function FormBuilderWorkspaceView(props: {
                 activeFields={activeForm.fields}
                 onAddMasterField={props.onAddMasterField}
                 onAddMasterSection={props.onAddMasterSection}
+                requestedTab={requestedPaletteTab}
                 disabled={false}
               />
             </div>
@@ -325,6 +335,7 @@ export function FormBuilderWorkspaceView(props: {
             onResetFromBaseForm={props.onResetFromBaseForm}
             onRevertVariantToBase={props.onRevertVariantToBase}
             customizedVariantNames={props.customizedVariantNames}
+            onOpenMasterFieldsPicker={handleOpenMasterFieldsPicker}
           />
         </div>
 
@@ -380,6 +391,7 @@ export function FormBuilderWorkspaceView(props: {
         isOpen={props.isPropagationDialogOpen}
         isSaving={isSaving}
         formName={activeForm.name || activeForm.serviceName || "Base Form"}
+        selectedVariant={selectedVariant}
         impact={props.propagationImpact}
         onClose={props.onClosePropagationDialog}
         onConfirmSave={props.onConfirmPropagationSave}
@@ -490,17 +502,6 @@ export function FormBuilderWorkspaceView(props: {
       )}
 
       <ConfirmActionDialog
-        isOpen={Boolean(props.pendingMasterEdit)}
-        onClose={() => props.onCancelMasterEdit?.()}
-        title="Edit Master Field"
-        description="Are you sure you want to edit this master field? Changes may affect all connected services using this field."
-        confirmLabel="Confirm"
-        cancelLabel="Cancel"
-        loading={false}
-        onConfirm={() => props.onConfirmMasterEdit?.()}
-      />
-
-      <ConfirmActionDialog
         isOpen={Boolean(props.pendingMasterDelete)}
         onClose={() => props.onCancelMasterDelete?.()}
         title={props.pendingMasterDelete?.isSection ? "Delete Master Section" : "Delete Master Field"}
@@ -517,14 +518,35 @@ export function FormBuilderWorkspaceView(props: {
         title={`Save Form Changes (v${currentEditorVersion})`}
         description={
           isCurrentVersionLive
-            ? `Are you sure you want to save all changes to "${activeForm.name || activeForm.serviceName || "this form"}" (v${currentEditorVersion} — Active on Client)? Because this is the live version, saving will immediately update the Client Application UI.`
-            : `Are you sure you want to save all changes to Draft v${currentEditorVersion} of "${activeForm.name || activeForm.serviceName || "this form"}"? Live client applications will remain on the current active version until this draft is activated.`
+            ? `Save changes to "${selectedVariant !== "ALL" ? selectedVariant : activeForm.name || activeForm.serviceName || "this form"}" (v${currentEditorVersion} — Active)? Live client applications will reflect these updates immediately.`
+            : `Save changes to Draft v${currentEditorVersion} of "${selectedVariant !== "ALL" ? selectedVariant : activeForm.name || activeForm.serviceName || "this form"}"? Live client applications stay on the active version.`
         }
         confirmLabel="Confirm & Save Changes"
         cancelLabel="Keep Editing"
         loading={isSaving}
         onConfirm={props.onManualSave}
-      />
+      >
+        {props.saveChangeSummary && props.saveChangeSummary.length > 0 && (
+          <div className="mt-2 p-3 rounded-xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1.5 max-h-40 overflow-y-auto">
+            <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Changes to Save ({props.saveChangeSummary.length})
+            </p>
+            <ul className="space-y-1 text-xs text-slate-700 dark:text-slate-300">
+              {props.saveChangeSummary.slice(0, 6).map((item, idx) => (
+                <li key={`save-sum-${idx}`} className="flex items-start gap-2">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-indigo-500 shrink-0 mt-0.5" />
+                  <span className="break-words">{item}</span>
+                </li>
+              ))}
+              {props.saveChangeSummary.length > 6 && (
+                <li className="text-[11px] text-slate-400 pl-5">
+                  +{props.saveChangeSummary.length - 6} more change(s)
+                </li>
+              )}
+            </ul>
+          </div>
+        )}
+      </ConfirmActionDialog>
 
       <UnsavedChangesDialog
         open={isUnsavedDialogOpen}

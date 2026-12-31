@@ -161,7 +161,6 @@ function FormBuilderContent() {
     customizedVariantNames: catalog.customizedVariantNames,
     masterBaseForm,
     globalFieldKeyMap,
-    onResetMasterEditConfirmations: fieldActions.resetMasterEditConfirmations,
   });
 
   useEffect(() => {
@@ -231,6 +230,7 @@ function FormBuilderContent() {
           isUnsavedDialogOpen={isUnsavedDialogOpen}
           isPropagationDialogOpen={saveNav.isPropagationDialogOpen}
           propagationImpact={saveNav.propagationImpact}
+          saveChangeSummary={saveNav.saveChangeSummary}
           blockedDeletion={blockedDeletion}
           deleteTarget={deleteTarget}
           previewForm={previewForm}
@@ -250,7 +250,10 @@ function FormBuilderContent() {
           onSetVariantEditMode={setIsVariantEditMode}
           onSetSaveConfirmOpen={setIsSaveConfirmOpen}
           onOpenSaveFlow={saveNav.handleOpenSaveFlow}
-          onClosePropagationDialog={() => saveNav.setIsPropagationDialogOpen(false)}
+          onClosePropagationDialog={() => {
+            saveNav.setIsPropagationDialogOpen(false);
+            setPendingNav(null);
+          }}
           onConfirmPropagationSave={saveNav.handleConfirmPropagationSave}
           onCloseBlockedDeletion={() => setBlockedDeletion(null)}
           onSetUnsavedDialogOpen={setIsUnsavedDialogOpen}
@@ -266,9 +269,6 @@ function FormBuilderContent() {
           onDeleteField={fieldActions.handleDeleteField}
           onForceDeleteField={(id) => fieldActions.handleDeleteField(id, true)}
           onUpdateField={fieldActions.handleUpdateField}
-          pendingMasterEdit={fieldActions.pendingMasterEdit}
-          onConfirmMasterEdit={fieldActions.confirmPendingMasterEdit}
-          onCancelMasterEdit={fieldActions.cancelPendingMasterEdit}
           pendingMasterDelete={fieldActions.pendingMasterDelete}
           onConfirmMasterDelete={fieldActions.confirmPendingMasterDelete}
           onCancelMasterDelete={fieldActions.cancelPendingMasterDelete}

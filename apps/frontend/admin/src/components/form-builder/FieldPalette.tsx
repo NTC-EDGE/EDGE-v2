@@ -118,6 +118,7 @@ interface FieldPaletteProps {
   activeFields?: readonly FormField[];
   onAddMasterField?: (masterFieldId: string) => void;
   onAddMasterSection?: (sectionHeaderId: string) => void;
+  requestedTab?: { tab: "components" | "master"; seq: number } | null;
 }
 
 type PaletteTab = "components" | "master";
@@ -139,6 +140,7 @@ export function FieldPalette({
   activeFields = [],
   onAddMasterField,
   onAddMasterSection,
+  requestedTab,
 }: FieldPaletteProps) {
   const isVariantScope = Boolean(selectedVariant && selectedVariant !== "ALL");
   const [activeTab, setActiveTab] = useState<PaletteTab>("components");
@@ -150,6 +152,12 @@ export function FieldPalette({
       setActiveTab("components");
     }
   }, [isVariantScope]);
+
+  useEffect(() => {
+    if (!requestedTab) return;
+    if (requestedTab.tab === "master" && !isVariantScope) return;
+    setActiveTab(requestedTab.tab);
+  }, [requestedTab, isVariantScope]);
 
   const availableMasterGroups = useMemo(() => {
     if (!isVariantScope) return [];

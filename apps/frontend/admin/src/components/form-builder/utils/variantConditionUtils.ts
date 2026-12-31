@@ -580,6 +580,105 @@ export function resetVariantToBaseFields(
     });
 }
 
+function describeFieldModification(prev: FormField, cur: FormField): string | null {
+  const labelChanged =
+    (cur.label || "").trim() !== (prev.label || "").trim() ||
+    (cur.sectionTitle || "").trim() !== (prev.sectionTitle || "").trim();
+  const reqChanged = Boolean(cur.required) !== Boolean(prev.required);
+  const typeChanged = cur.type !== prev.type;
+  const colsChanged = (cur.cols ?? 2) !== (prev.cols ?? 2);
+  const optsChanged = JSON.stringify(cur.options ?? []) !== JSON.stringify(prev.options ?? []);
+  const repColsChanged =
+    JSON.stringify(cur.repeaterColumns ?? []) !== JSON.stringify(prev.repeaterColumns ?? []);
+  const phOrHelpChanged =
+    (cur.placeholder ?? "") !== (prev.placeholder ?? "") ||
+    (cur.helpText ?? "") !== (prev.helpText ?? "") ||
+    (cur.defaultValue ?? "") !== (prev.defaultValue ?? "");
+  const boundsChanged =
+    cur.min !== prev.min ||
+    cur.max !== prev.max ||
+    cur.minLength !== prev.minLength ||
+    cur.maxLength !== prev.max ||
+    JSON.stringify(cur.accessPolicy ?? null) !== JSON.stringify(prev.accessPolicy ?? null);
+
+  if (
+    !labelChanged &&
+    !reqChanged &&
+    !typeChanged &&
+    !colsChanged &&
+    !optsChanged &&
+    !repColsChanged &&
+    !phOrHelpChanged &&
+    !boundsChanged
+  ) {
+    return null;
+  }
+
+  if (labelChanged) {
+    return `Renamed "${prev.sectionTitle || prev.label}" → "${cur.sectionTitle || cur.label}"`;
+  }
+  if (optsChanged || repColsChanged) {
+    return `Updated options/columns on "${cur.sectionTitle || cur.label}"`;
+  }
+  if (reqChanged && !typeChanged && !colsChanged && !phOrHelpChanged && !boundsChanged) {
+    return `Marked "${cur.sectionTitle || cur.label}" as ${cur.required ? "required" : "optional"}`;
+  }
+  return `Updated properties on "${cur.sectionTitle || cur.label}"`;
+}
+
+export function buildFormChangeSummary(
+  originalForm: FormSchema | null,
+  updatedForm: FormSchema,
+  masterBaseForm?: FormSchema | null
+): string[] {
+  if (!originalForm) return [];
+
+  const origById = new Map<string, FormField>();
+  for (const f of originalForm.fields) {
+    origById.set(f.id, f);
+  }
+  const curById = new Map<string, FormField>();
+  for (const f of updatedForm.fields) {
+    curById.set(f.id, f);
+  }
+  const masterIds = new Set<string>(
+    (masterBaseForm?.fields ?? []).map((f) => f.id)
+  );
+
+  const summary: string[] = [];
+
+  for (const cur of updatedForm.fields) {
+    if (cur.type === "divider") continue;
+    const prev = origById.get(cur.id);
+    const kind = cur.type === "section-header" ? "section" : "field";
+    const name = cur.sectionTitle || cur.label || "Untitled";
+    if (!prev) {
+      if (masterIds.has(cur.id)) {
+        summary.push(`Added ${kind} "${name}" from Master Fields`);
+      } else {
+        summary.push(`Added new ${kind} "${name}"`);
+      }
+      continue;
+    }
+
+    const modDesc = describeFieldModification(prev, cur);
+    if (modDesc !== null) {
+      summary.push(modDesc);
+    }
+  }
+
+  for (const prev of originalForm.fields) {
+    if (prev.type === "divider") continue;
+    if (!curById.has(prev.id)) {
+      const kind = prev.type === "section-header" ? "section" : "field";
+      const name = prev.sectionTitle || prev.label || "Untitled";
+      summary.push(`Removed ${kind} "${name}"`);
+    }
+  }
+
+  return summary;
+}
+
 export function detectSharedChangesImpact(
   originalForm: FormSchema | null,
   updatedForm: FormSchema,
@@ -615,35 +714,9 @@ export function detectSharedChangesImpact(
       continue;
     }
 
-    const labelChanged =
-      (cur.label || "").trim() !== (prev.label || "").trim() ||
-      (cur.sectionTitle || "").trim() !== (prev.sectionTitle || "").trim();
-    const reqChanged = Boolean(cur.required) !== Boolean(prev.required);
-    const typeChanged = cur.type !== prev.type;
-    const colsChanged = (cur.cols ?? 2) !== (prev.cols ?? 2);
-    const optsChanged = JSON.stringify(cur.options ?? []) !== JSON.stringify(prev.options ?? []);
-    const repColsChanged =
-      JSON.stringify(cur.repeaterColumns ?? []) !== JSON.stringify(prev.repeaterColumns ?? []);
-    const phOrHelpChanged =
-      (cur.placeholder ?? "") !== (prev.placeholder ?? "") ||
-      (cur.helpText ?? "") !== (prev.helpText ?? "");
-
-    if (
-      labelChanged ||
-      reqChanged ||
-      typeChanged ||
-      colsChanged ||
-      optsChanged ||
-      repColsChanged ||
-      phOrHelpChanged
-    ) {
-      if (labelChanged) {
-        modifiedItems.push(`Renamed "${prev.sectionTitle || prev.label}" → "${cur.sectionTitle || cur.label}"`);
-      } else if (optsChanged || repColsChanged) {
-        modifiedItems.push(`Updated options/columns on "${cur.label}"`);
-      } else {
-        modifiedItems.push(`Updated properties on "${cur.sectionTitle || cur.label}"`);
-      }
+    const modDesc = describeFieldModification(prev, cur);
+    if (modDesc !== null) {
+      modifiedItems.push(modDesc);
       for (const v of usingVariants) affectedSet.add(v.name);
     }
   }
@@ -651,6 +724,83 @@ export function detectSharedChangesImpact(
   // Note: Removing a field/section from Master does NOT remove it from connected services
   // that already use it (services preserve their existing copy), so master-only removals do not
   // require variant propagation confirmation on Save.
+
+  const affectedVariantNames = Array.from(affectedSet);
+  const affectedCustomizedVariantNames = affectedVariantNames.filter((vName) =>
+    customizedVariantNames.some((cv) => variantNamesMatch(cv, vName))
+  );
+
+  return {
+    hasSharedUpdates: modifiedItems.length > 0 && affectedVariantNames.length > 0,
+    modifiedItems,
+    affectedVariantNames,
+    affectedCustomizedVariantNames,
+  };
+}
+
+/**
+ * Detects whether edits made inside a specific Service Variant modify any shared Master field
+ * that is also used by one or more OTHER Service Variants.
+ * Only edits to existing fields present in both the variant and Master trigger propagation choice;
+ * variant-only additions, restorations, and removals stay strictly scoped to the current variant.
+ */
+export function detectVariantSaveImpact(
+  originalForm: FormSchema | null,
+  updatedForm: FormSchema,
+  masterBaseForm: FormSchema | null | undefined,
+  selectedVariant: string,
+  allVariants: ServiceVariantToolbarItem[],
+  customizedVariantNames: string[]
+): SharedChangesImpact {
+  if (
+    !originalForm ||
+    !masterBaseForm ||
+    !selectedVariant ||
+    selectedVariant === "ALL" ||
+    allVariants.length <= 1
+  ) {
+    return {
+      hasSharedUpdates: false,
+      modifiedItems: [],
+      affectedVariantNames: [],
+      affectedCustomizedVariantNames: [],
+    };
+  }
+
+  const origById = new Map<string, FormField>();
+  for (const f of originalForm.fields) {
+    origById.set(f.id, f);
+  }
+
+  const masterById = new Map<string, FormField>();
+  for (const mf of masterBaseForm.fields) {
+    masterById.set(mf.id, mf);
+  }
+
+  const modifiedItems: string[] = [];
+  const affectedSet = new Set<string>();
+
+  for (const cur of updatedForm.fields) {
+    if (cur.type === "divider" || cur.type === "section-header") continue;
+    const prev = origById.get(cur.id);
+    if (!prev) continue;
+
+    const modDesc = describeFieldModification(prev, cur);
+    if (modDesc === null) continue;
+
+    const masterField = masterById.get(cur.id);
+    if (!masterField) continue;
+
+    const otherUsingVariants = getVariantsUsingField(masterField, allVariants).filter(
+      (v) => !variantNamesMatch(v.name, selectedVariant)
+    );
+    if (otherUsingVariants.length === 0) continue;
+
+    modifiedItems.push(modDesc);
+    for (const v of otherUsingVariants) {
+      affectedSet.add(v.name);
+    }
+  }
 
   const affectedVariantNames = Array.from(affectedSet);
   const affectedCustomizedVariantNames = affectedVariantNames.filter((vName) =>

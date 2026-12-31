@@ -19,6 +19,7 @@ export interface ConfirmActionDialogProps {
   confirmLabel?: string;
   cancelLabel?: string;
   loading?: boolean;
+  children?: React.ReactNode;
 }
 
 function isPromiseLike(value: unknown): value is Promise<unknown> {
@@ -39,6 +40,7 @@ export function ConfirmActionDialog({
   confirmLabel = "Confirm",
   cancelLabel = "Cancel",
   loading = false,
+  children,
 }: ConfirmActionDialogProps) {
   const [internalLoading, setInternalLoading] = useState(false);
   const inFlightRef = useRef(false);
@@ -80,6 +82,8 @@ export function ConfirmActionDialog({
             {description}
           </DialogDescription>
         </DialogHeader>
+
+        {children}
 
         <DialogFooter className="mt-4 gap-2 sm:gap-0">
           <Button

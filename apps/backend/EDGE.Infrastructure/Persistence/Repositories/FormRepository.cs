@@ -2625,6 +2625,235 @@ public class FormRepository : IFormRepository
         }
     }
 
+    public async Task PropagateVariantSharedFieldEditsAsync(
+        Form variantForm,
+        ServiceVariant sourceVariant,
+        List<FormSectionDto> incomingSections,
+        CancellationToken cancellationToken = default)
+    {
+        if (!variantForm.IsActive || incomingSections == null || incomingSections.Count == 0)
+        {
+            return;
+        }
+
+        var groupIds = GetCanonicalServiceGroupIds(sourceVariant.ServiceId);
+        var canonicalId = ResolveCanonicalServiceId(sourceVariant.ServiceId);
+
+        var baseForm = await _context.Forms
+            .IgnoreQueryFilters()
+            .Include(f => f.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
+                .ThenInclude(s => s.SectionFields.OrderBy(sf => sf.OrderIndex))
+                    .ThenInclude(sf => sf.Field)
+            .Where(f => groupIds.Contains(f.ServiceId) && f.ServiceVariantId == null && !f.IsDeleted)
+            .OrderByDescending(f => f.IsActive)
+            .ThenByDescending(f => f.ServiceId == canonicalId)
+            .ThenByDescending(f => f.LastModifiedAt ?? f.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (baseForm == null)
+        {
+            return;
+        }
+
+        var baseSfByFieldId = baseForm.Sections
+            .Where(s => !s.IsDeleted)
+            .SelectMany(s => s.SectionFields)
+            .GroupBy(sf => sf.FieldId)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var incomingDtoByFieldId = incomingSections
+            .SelectMany(s => s.Fields ?? new List<FormFieldDto>())
+            .Where(f => f != null && f.FieldId != Guid.Empty)
+            .GroupBy(f => f.FieldId)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var propagatedRequiredByFieldId = new Dictionary<Guid, bool>();
+        bool anyChanges = false;
+
+        foreach (var kvp in incomingDtoByFieldId)
+        {
+            var fieldId = kvp.Key;
+            var dto = kvp.Value;
+
+            if (!baseSfByFieldId.TryGetValue(fieldId, out var baseSf) || baseSf.Field == null)
+            {
+                continue;
+            }
+
+            var baseField = baseSf.Field;
+            var incomingLabel = (dto.Label ?? string.Empty).Trim();
+            var baseLabel = (baseField.Label ?? string.Empty).Trim();
+            var incomingType = (dto.Type ?? string.Empty).Trim();
+            var baseType = (baseField.FieldType ?? string.Empty).Trim();
+
+            bool labelChanged = !string.IsNullOrEmpty(incomingLabel) &&
+                                !string.Equals(incomingLabel, baseLabel, StringComparison.Ordinal);
+            bool typeChanged = !string.IsNullOrEmpty(incomingType) &&
+                               !string.Equals(incomingType, baseType, StringComparison.OrdinalIgnoreCase);
+            bool requiredChanged = baseSf.IsRequired != dto.IsRequired;
+
+            var mergedRules = MergePropagatedValidationRules(
+                baseField.ValidationRules,
+                dto.ValidationRules,
+                out bool contentRulesChanged);
+
+            if (!labelChanged && !typeChanged && !requiredChanged && !contentRulesChanged)
+            {
+                continue;
+            }
+
+            if (labelChanged)
+            {
+                baseField.Label = incomingLabel;
+            }
+            if (typeChanged)
+            {
+                baseField.FieldType = incomingType;
+            }
+            if (mergedRules != null)
+            {
+                baseField.ValidationRules = mergedRules;
+            }
+            else if (!string.IsNullOrWhiteSpace(baseField.ValidationRules))
+            {
+                baseField.ValidationRules = ClearVariantOverridesInValidationRules(baseField.ValidationRules);
+            }
+
+            baseSf.IsRequired = dto.IsRequired;
+            baseField.LastModifiedAt = DateTime.UtcNow;
+            propagatedRequiredByFieldId[fieldId] = dto.IsRequired;
+            anyChanges = true;
+        }
+
+        if (propagatedRequiredByFieldId.Count > 0)
+        {
+            // Propagate IsRequired updates ONLY to active sibling customized variants that ALREADY contain
+            // the edited FieldId. Variants where the field was removed stay untouched and never get it re-added.
+            var siblingVariantForms = await _context.Forms
+                .IgnoreQueryFilters()
+                .Include(f => f.Sections.Where(s => !s.IsDeleted))
+                    .ThenInclude(s => s.SectionFields)
+                .Where(f => groupIds.Contains(f.ServiceId) &&
+                            f.ServiceVariantId.HasValue &&
+                            f.Id != variantForm.Id &&
+                            f.IsActive &&
+                            !f.IsDeleted)
+                .ToListAsync(cancellationToken);
+
+            foreach (var sibling in siblingVariantForms)
+            {
+                bool siblingChanged = false;
+                foreach (var sf in sibling.Sections.Where(s => !s.IsDeleted).SelectMany(s => s.SectionFields))
+                {
+                    if (propagatedRequiredByFieldId.TryGetValue(sf.FieldId, out var newRequired) &&
+                        sf.IsRequired != newRequired)
+                    {
+                        sf.IsRequired = newRequired;
+                        siblingChanged = true;
+                    }
+                }
+
+                if (siblingChanged)
+                {
+                    sibling.LastModifiedAt = DateTime.UtcNow;
+                    anyChanges = true;
+                }
+            }
+        }
+
+        if (anyChanges)
+        {
+            baseForm.LastModifiedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    private static string? MergePropagatedValidationRules(
+        string? baseValidationRules,
+        string? incomingValidationRules,
+        out bool contentChanged)
+    {
+        contentChanged = false;
+
+        JsonObject baseObj;
+        try
+        {
+            baseObj = (!string.IsNullOrWhiteSpace(baseValidationRules) && baseValidationRules.Trim().StartsWith("{", StringComparison.Ordinal)
+                ? JsonNode.Parse(baseValidationRules.Trim()) as JsonObject
+                : null) ?? new JsonObject();
+        }
+        catch
+        {
+            baseObj = new JsonObject();
+        }
+
+        JsonObject incomingObj;
+        try
+        {
+            incomingObj = (!string.IsNullOrWhiteSpace(incomingValidationRules) && incomingValidationRules.Trim().StartsWith("{", StringComparison.Ordinal)
+                ? JsonNode.Parse(incomingValidationRules.Trim()) as JsonObject
+                : null) ?? new JsonObject();
+        }
+        catch
+        {
+            incomingObj = new JsonObject();
+        }
+
+        var metaKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "condition",
+            "variantOverrides",
+            "sectionVariantTitles"
+        };
+
+        var baseContent = new JsonObject();
+        foreach (var prop in baseObj)
+        {
+            if (metaKeys.Contains(prop.Key) || prop.Value == null) continue;
+            baseContent[prop.Key] = prop.Value.DeepClone();
+        }
+
+        var incomingContent = new JsonObject();
+        foreach (var prop in incomingObj)
+        {
+            if (metaKeys.Contains(prop.Key) || prop.Value == null) continue;
+            incomingContent[prop.Key] = prop.Value.DeepClone();
+        }
+
+        // Compare canonical key-by-key content equality (order-insensitive)
+        var allContentKeys = baseContent.Select(p => p.Key)
+            .Union(incomingContent.Select(p => p.Key), StringComparer.Ordinal)
+            .ToList();
+
+        foreach (var key in allContentKeys)
+        {
+            var bRaw = baseContent[key]?.ToJsonString() ?? string.Empty;
+            var iRaw = incomingContent[key]?.ToJsonString() ?? string.Empty;
+            if (!string.Equals(bRaw, iRaw, StringComparison.Ordinal))
+            {
+                contentChanged = true;
+                break;
+            }
+        }
+
+        var merged = new JsonObject();
+        foreach (var prop in incomingContent)
+        {
+            if (prop.Value != null)
+            {
+                merged[prop.Key] = prop.Value.DeepClone();
+            }
+        }
+
+        // Preserve Base Form visibility condition (including excludedVariants / variants scoping) intact
+        if (baseObj["condition"] != null)
+        {
+            merged["condition"] = baseObj["condition"]!.DeepClone();
+        }
+
+        return merged.Count > 0 ? merged.ToJsonString() : null;
+    }
+
     public async Task SyncBaseFormToVariantFormsAsync(
         Form baseForm,
         bool overwriteCustomizedOverrides,

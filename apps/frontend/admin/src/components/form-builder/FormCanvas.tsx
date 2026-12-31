@@ -8,6 +8,7 @@ import { collectAllFormVariants, getEffectiveLinkedServices } from "./canonicalF
 import { ServiceItem, ServiceCategory } from "@/services/catalogService";
 import { useCanvasSections } from "./canvas/useCanvasSections";
 import { isFieldApplicableForVariant } from "./utils/variantConditionUtils";
+import { getAvailableMasterFieldsForVariant } from "./utils/masterFieldUtils";
 import { CanvasVersionBar, CanvasSectionsControlBar } from "./canvas/CanvasVersionAndControlsBar";
 import { CanvasEmptyFormState, CanvasEmptyVariantState } from "./canvas/CanvasEmptyStates";
 import { CanvasSectionCard } from "./canvas/CanvasSectionCard";
@@ -49,6 +50,7 @@ interface FormCanvasProps {
   onResetFromBaseForm?: () => void;
   onRevertVariantToBase?: (variantName: string) => void;
   customizedVariantNames?: string[];
+  onOpenMasterFieldsPicker?: () => void;
 }
 
 const VALID_FIELD_TYPES = new Set<string>([
@@ -89,6 +91,7 @@ export function FormCanvas({
   onResetFromBaseForm,
   onRevertVariantToBase,
   customizedVariantNames = [],
+  onOpenMasterFieldsPicker,
 }: FormCanvasProps) {
   const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
   const [isDragOverCanvas, setIsDragOverCanvas] = useState(false);
@@ -130,6 +133,16 @@ export function FormCanvas({
       ).length,
     [baseForm, form.fields]
   );
+
+  const availableMasterFieldsCount = useMemo(() => {
+    if (!selectedVariant || selectedVariant === "ALL" || !baseForm) return 0;
+    const groups = getAvailableMasterFieldsForVariant(
+      baseForm.fields,
+      form.fields,
+      selectedVariant
+    );
+    return groups.reduce((sum, g) => sum + g.items.length, 0);
+  }, [baseForm, form.fields, selectedVariant]);
 
   const handleCanvasDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -194,7 +207,19 @@ export function FormCanvas({
             customizedVariantNames={customizedVariantNames}
             onRevertVariantToBase={onRevertVariantToBase}
           />
-          <CanvasSectionsControlBar sectionCount={sectionCount} totalFieldsCount={baseFieldsCount} applicableFieldsCount={applicableFieldsCount} selectedVariant={selectedVariant} hasSections={sectionGroups.length > 0} onCollapseAll={collapseAllSections} onExpandAll={expandAllSections} onOpenResetConfirm={() => setIsResetConfirmOpen(true)} canResetVariant={Boolean(onResetFromBaseForm)} />
+          <CanvasSectionsControlBar
+            sectionCount={sectionCount}
+            totalFieldsCount={baseFieldsCount}
+            applicableFieldsCount={applicableFieldsCount}
+            selectedVariant={selectedVariant}
+            hasSections={sectionGroups.length > 0}
+            onCollapseAll={collapseAllSections}
+            onExpandAll={expandAllSections}
+            onOpenResetConfirm={() => setIsResetConfirmOpen(true)}
+            canResetVariant={Boolean(onResetFromBaseForm)}
+            availableMasterFieldsCount={availableMasterFieldsCount}
+            onOpenMasterFieldsPicker={onOpenMasterFieldsPicker}
+          />
           {isLoadingWorkspace ? (
             <div className="py-24 flex flex-col items-center justify-center rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-sm">
               <Loader2 className="w-8 h-8 text-indigo-500 animate-spin mb-3" />

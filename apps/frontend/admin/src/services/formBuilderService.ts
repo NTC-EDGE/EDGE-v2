@@ -245,6 +245,7 @@ export interface UpdateFormRequest {
   isActive?: boolean;
   categorySelectionRequired: boolean;
   propagateToCustomizedVariants?: boolean;
+  propagateToAllVariants?: boolean;
   sections?: FormSectionApiDto[];
 }
 

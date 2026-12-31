@@ -29,7 +29,8 @@ public record SaveVariantFormRequest(
     string? Version = null,
     bool? IsActive = true,
     Guid? FormId = null,
-    bool CreateNewVersion = false
+    bool CreateNewVersion = false,
+    bool PropagateToAllVariants = false
 );
 public record ActivateVariantFormRequest(bool IsActive);
 
@@ -305,7 +306,8 @@ public static class ServiceVariantEndpoints
             request.Version,
             request.IsActive,
             request.FormId,
-            request.CreateNewVersion
+            request.CreateNewVersion,
+            request.PropagateToAllVariants
         );
 
         var validationResult = await validator.ValidateAsync(command);

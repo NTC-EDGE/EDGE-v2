@@ -8,24 +8,30 @@ interface VariantPropagationDialogProps {
   isOpen: boolean;
   isSaving: boolean;
   formName: string;
+  selectedVariant?: string;
   impact: SharedChangesImpact | null;
   onClose: () => void;
-  onConfirmSave: (propagateToCustomizedVariants: boolean) => void;
+  onConfirmSave: (propagateToAllVariants: boolean) => void;
 }
 
 export function VariantPropagationDialog({
   isOpen,
   isSaving,
   formName,
+  selectedVariant = "ALL",
   impact,
   onClose,
   onConfirmSave,
 }: VariantPropagationDialogProps) {
   if (!isOpen) return null;
 
+  const isVariantView = Boolean(selectedVariant && selectedVariant !== "ALL");
   const modifiedItems = impact?.modifiedItems ?? [];
   const affectedVariants = impact?.affectedVariantNames ?? [];
   const customizedVariants = impact?.affectedCustomizedVariantNames ?? [];
+  const totalVariantsUsingFields = isVariantView
+    ? affectedVariants.length + 1
+    : affectedVariants.length;
 
   return (
     <div
@@ -46,12 +52,24 @@ export function VariantPropagationDialog({
             </div>
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
-                Apply Shared Changes to Service Variants?
+                {isVariantView
+                  ? "Apply Shared Field Updates?"
+                  : "Apply Shared Changes to Service Variants?"}
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                You modified Base Form sections or fields in &ldquo;{formName}&rdquo; that are used by{" "}
-                <strong>{affectedVariants.length}</strong> Service{" "}
-                {affectedVariants.length === 1 ? "Variant" : "Variants"}.
+                {isVariantView ? (
+                  <>
+                    You edited shared fields in &ldquo;{selectedVariant}&rdquo; also used by{" "}
+                    <strong>{affectedVariants.length}</strong> other{" "}
+                    {affectedVariants.length === 1 ? "variant" : "variants"}.
+                  </>
+                ) : (
+                  <>
+                    You modified fields in &ldquo;{formName}&rdquo; used by{" "}
+                    <strong>{affectedVariants.length}</strong> Service{" "}
+                    {affectedVariants.length === 1 ? "Variant" : "Variants"}.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -87,59 +105,123 @@ export function VariantPropagationDialog({
             </div>
           )}
 
-          {customizedVariants.length > 0 && (
+          {affectedVariants.length > 0 && (
             <div className="p-3 rounded-xl bg-amber-50/70 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200 space-y-1">
               <p className="font-semibold flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
-                {customizedVariants.length} Customized{" "}
-                {customizedVariants.length === 1 ? "Variant Uses" : "Variants Use"} These Fields
+                {isVariantView
+                  ? `Other Variants Using These Fields (${affectedVariants.length})`
+                  : customizedVariants.length > 0
+                  ? `${customizedVariants.length} Customized ${customizedVariants.length === 1 ? "Variant Uses" : "Variants Use"} These Fields`
+                  : `Variants Using These Fields (${affectedVariants.length})`}
               </p>
               <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed">
-                {customizedVariants.slice(0, 4).join(", ")}
-                {customizedVariants.length > 4 ? ` (+${customizedVariants.length - 4} more)` : ""}
+                {(isVariantView
+                  ? affectedVariants
+                  : customizedVariants.length > 0
+                  ? customizedVariants
+                  : affectedVariants
+                )
+                  .slice(0, 4)
+                  .join(", ")}
+                {(isVariantView
+                  ? affectedVariants
+                  : customizedVariants.length > 0
+                  ? customizedVariants
+                  : affectedVariants
+                ).length > 4
+                  ? ` (+${
+                      (isVariantView
+                        ? affectedVariants
+                        : customizedVariants.length > 0
+                        ? customizedVariants
+                        : affectedVariants
+                      ).length - 4
+                    } more)`
+                  : ""}
               </p>
             </div>
           )}
 
-          <div className="space-y-2.5 pt-1">
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => onConfirmSave(true)}
-              className="w-full p-3.5 rounded-xl border-2 border-indigo-600 bg-indigo-50/70 hover:bg-indigo-100/80 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-left transition-all cursor-pointer disabled:opacity-50"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-indigo-950 dark:text-white flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
-                  Apply to All Service Variants ({affectedVariants.length})
-                </span>
-                <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-600 text-white">
-                  Recommended
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-                Updates the Base Form and propagates the renamed labels, dropdown values, and field updates across{" "}
-                <strong>every</strong> Service Variant using these fields, including customized variants.
-              </p>
-            </button>
+          {isVariantView ? (
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => onConfirmSave(false)}
+                className="w-full p-3.5 rounded-xl border-2 border-indigo-600 bg-indigo-50/70 hover:bg-indigo-100/80 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-left transition-all cursor-pointer disabled:opacity-50"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-indigo-950 dark:text-white flex items-center gap-1.5">
+                    <ShieldCheck className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    Apply Only to &ldquo;{selectedVariant}&rdquo;
+                  </span>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-600 text-white shrink-0">
+                    Recommended
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                  Saves changes strictly for this Service Variant without changing Master or other variants.
+                </p>
+              </button>
 
-            <button
-              type="button"
-              disabled={isSaving}
-              onClick={() => onConfirmSave(false)}
-              className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800/70 text-left transition-all cursor-pointer disabled:opacity-50"
-            >
-              <div className="flex items-center gap-1.5">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span className="text-xs font-bold text-slate-900 dark:text-white">
-                  Apply Only to Base / Uncustomized Variants
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
-                Updates the Base Form for variants inheriting from the blueprint, while keeping any custom labels or values previously configured on customized Service Variants untouched.
-              </p>
-            </button>
-          </div>
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => onConfirmSave(true)}
+                className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800/70 text-left transition-all cursor-pointer disabled:opacity-50"
+              >
+                <div className="flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    Apply to All Service Variants Using These Fields ({totalVariantsUsingFields})
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                  Updates Master and every variant currently using these fields. Variants that removed a field keep it removed.
+                </p>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => onConfirmSave(true)}
+                className="w-full p-3.5 rounded-xl border-2 border-indigo-600 bg-indigo-50/70 hover:bg-indigo-100/80 dark:bg-indigo-950/50 dark:hover:bg-indigo-900/50 text-left transition-all cursor-pointer disabled:opacity-50"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-indigo-950 dark:text-white flex items-center gap-1.5">
+                    <Sparkles className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400 shrink-0" />
+                    Apply to All Service Variants Using These Fields ({affectedVariants.length})
+                  </span>
+                  <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-indigo-600 text-white shrink-0">
+                    Recommended
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
+                  Updates Master and every variant using these fields. Variants that removed a field keep it removed.
+                </p>
+              </button>
+
+              <button
+                type="button"
+                disabled={isSaving}
+                onClick={() => onConfirmSave(false)}
+                className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-900 dark:hover:bg-slate-800/70 text-left transition-all cursor-pointer disabled:opacity-50"
+              >
+                <div className="flex items-center gap-1.5">
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <span className="text-xs font-bold text-slate-900 dark:text-white">
+                    Apply Only to Master / Uncustomized Variants
+                  </span>
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
+                  Updates Master for inherited variants while keeping customized Service Variants untouched.
+                </p>
+              </button>
+            </div>
+          )}
         </div>
 
         <div className="px-5 py-3.5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-950/50 flex items-center justify-end">
