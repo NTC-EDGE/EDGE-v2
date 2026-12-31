@@ -95,6 +95,7 @@ export function FormBuilderWorkspaceView(props: {
   onDiscardAndExit: () => void;
   onDeleteFormConfirm: () => void;
   globalFieldKeyMap?: ReadonlyMap<string, string>;
+  onOpenExport?: () => void;
 }) {
   const {
     activeForm,
@@ -226,6 +227,7 @@ export function FormBuilderWorkspaceView(props: {
         onResetChanges={props.onResetChanges}
         onOpenSaveConfirm={props.onOpenSaveFlow}
         onPreview={() => props.onSetPreviewForm(activeForm)}
+        onOpenExport={props.onOpenExport}
       />
 
       <div className="relative flex flex-1 overflow-hidden">

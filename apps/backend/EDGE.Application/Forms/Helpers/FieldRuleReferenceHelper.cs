@@ -230,12 +230,18 @@ public static class FieldRuleReferenceHelper
             }
         }
 
-        // Update repeaterColumns[].sourceFieldKey if present or derivable from sourceFieldId
+        // Update repeaterColumns[].sourceFieldKey if present or derivable from sourceFieldId,
+        // and recursively rewrite any nested condition/visibility rules inside repeater columns.
         if (obj.TryGetPropertyValue("repeaterColumns", out var colsNode) && colsNode is JsonArray colsArr)
         {
             foreach (var colItem in colsArr)
             {
                 if (colItem is not JsonObject colObj) continue;
+
+                if (RewriteJsonObject(colObj, fieldIdToKeyMap, keyRenameMap, depth + 1))
+                {
+                    changed = true;
+                }
 
                 string? existingSourceKey = null;
                 if (colObj.TryGetPropertyValue("sourceFieldKey", out var sfkNode) &&
@@ -262,6 +268,159 @@ public static class FieldRuleReferenceHelper
                          fieldIdToKeyMap.TryGetValue(sfidGuid, out var mappedSourceKey))
                 {
                     colObj["sourceFieldKey"] = mappedSourceKey;
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    /// <summary>
+    /// Rewrites environment-specific ServiceVariant GUIDs inside VisibilityCondition, ValidationRules,
+    /// and FormSection.MetadataJson (variants, excludedVariants, variantOverrides keys, sectionVariantTitles keys)
+    /// into portable variant display names, and strips draft-only "::form::&lt;guid&gt;" override keys.
+    /// </summary>
+    public static string? RewriteVariantGuidReferencesToPortableNames(
+        string? rawJson,
+        IReadOnlyDictionary<Guid, string> variantIdToPortableNameMap)
+    {
+        if (string.IsNullOrWhiteSpace(rawJson)) return rawJson;
+        var trimmed = rawJson.Trim();
+        if (!trimmed.StartsWith("{", StringComparison.Ordinal)) return rawJson;
+
+        try
+        {
+            var node = JsonNode.Parse(trimmed);
+            if (node is not JsonObject rootObj) return rawJson;
+
+            bool changed = RewriteVariantGuidsInObject(rootObj, variantIdToPortableNameMap, depth: 0);
+            return changed ? rootObj.ToJsonString() : rawJson;
+        }
+        catch
+        {
+            return rawJson;
+        }
+    }
+
+    private static bool RewriteVariantGuidsInObject(
+        JsonObject obj,
+        IReadOnlyDictionary<Guid, string> variantIdToPortableNameMap,
+        int depth)
+    {
+        if (depth > 4) return false;
+        bool changed = false;
+
+        foreach (var arrayProp in new[] { "variants", "excludedVariants", "linkedVariants" })
+        {
+            if (obj.TryGetPropertyValue(arrayProp, out var arrNode) && arrNode is JsonArray arr)
+            {
+                for (int i = 0; i < arr.Count; i++)
+                {
+                    if (arr[i] is JsonValue val &&
+                        val.TryGetValue<string>(out var token) &&
+                        !string.IsNullOrWhiteSpace(token) &&
+                        Guid.TryParse(token.Trim(), out var parsedId) &&
+                        variantIdToPortableNameMap.TryGetValue(parsedId, out var portableName))
+                    {
+                        arr[i] = portableName;
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        foreach (var dictProp in new[] { "variantOverrides", "sectionVariantTitles" })
+        {
+            if (obj.TryGetPropertyValue(dictProp, out var dictNode) && dictNode is JsonObject dictObj)
+            {
+                var keysToProcess = new List<string>();
+                foreach (var kvp in dictObj)
+                {
+                    keysToProcess.Add(kvp.Key);
+                }
+
+                bool dictChanged = false;
+                var rebuilt = new JsonObject();
+                foreach (var key in keysToProcess)
+                {
+                    // Drop draft-scoped "::form::<guid>" keys on export of active forms
+                    if (key.Contains("::form::", StringComparison.OrdinalIgnoreCase))
+                    {
+                        dictChanged = true;
+                        continue;
+                    }
+
+                    var targetKey = key;
+                    if (Guid.TryParse(key.Trim(), out var parsedKeyId) &&
+                        variantIdToPortableNameMap.TryGetValue(parsedKeyId, out var portableName))
+                    {
+                        targetKey = portableName;
+                        dictChanged = true;
+                    }
+
+                    var valueClone = dictObj[key]?.DeepClone();
+                    if (valueClone is JsonObject nestedOv && RewriteVariantGuidsInObject(nestedOv, variantIdToPortableNameMap, depth + 1))
+                    {
+                        dictChanged = true;
+                    }
+
+                    if (!rebuilt.ContainsKey(targetKey))
+                    {
+                        rebuilt[targetKey] = valueClone;
+                    }
+                    else
+                    {
+                        dictChanged = true;
+                    }
+                }
+
+                if (dictChanged)
+                {
+                    if (rebuilt.Count > 0)
+                    {
+                        obj[dictProp] = rebuilt;
+                    }
+                    else
+                    {
+                        obj.Remove(dictProp);
+                    }
+                    changed = true;
+                }
+            }
+        }
+
+        if (obj.TryGetPropertyValue("behaviorRules", out var rulesNode) && rulesNode is JsonArray rulesArr)
+        {
+            foreach (var item in rulesArr)
+            {
+                if (item is JsonObject ruleObj && RewriteVariantGuidsInObject(ruleObj, variantIdToPortableNameMap, depth + 1))
+                {
+                    changed = true;
+                }
+            }
+        }
+
+        foreach (var nestedProp in new[] { "condition", "visibilityCondition", "sectionVisibilityCondition" })
+        {
+            if (!obj.TryGetPropertyValue(nestedProp, out var nestedNode) || nestedNode == null) continue;
+
+            if (nestedNode is JsonObject nestedObj)
+            {
+                if (RewriteVariantGuidsInObject(nestedObj, variantIdToPortableNameMap, depth + 1))
+                {
+                    changed = true;
+                }
+            }
+            else if (nestedNode is JsonValue val &&
+                     val.TryGetValue<string>(out var nestedStr) &&
+                     !string.IsNullOrWhiteSpace(nestedStr) &&
+                     nestedStr.TrimStart().StartsWith("{", StringComparison.Ordinal))
+            {
+                var rewrittenInner = RewriteVariantGuidReferencesToPortableNames(nestedStr, variantIdToPortableNameMap);
+                if (!string.Equals(rewrittenInner, nestedStr, StringComparison.Ordinal))
+                {
+                    obj[nestedProp] = rewrittenInner;
                     changed = true;
                 }
             }

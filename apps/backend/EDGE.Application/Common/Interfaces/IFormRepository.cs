@@ -64,4 +64,17 @@ public interface IFormRepository
         IEnumerable<Guid> serviceIds,
         CancellationToken cancellationToken = default);
     Task<List<FormFieldKeyEntryDto>> GetAllActiveFieldKeysAsync(CancellationToken cancellationToken = default);
+    Task<List<(Form Form, ServiceVariant? EffectiveVariant)>> GetActiveFormsForExportAsync(
+        string scope,
+        Guid? formId,
+        Guid? serviceId,
+        Guid? serviceVariantId,
+        bool includeCustomizedVariants,
+        CancellationToken cancellationToken = default);
+    Task<Dictionary<string, Field>> GetActiveFieldsByKeysAsync(
+        IEnumerable<string> fieldKeys,
+        CancellationToken cancellationToken = default);
+    Task<T> ExecuteInTransactionAsync<T>(
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken cancellationToken = default);
 }

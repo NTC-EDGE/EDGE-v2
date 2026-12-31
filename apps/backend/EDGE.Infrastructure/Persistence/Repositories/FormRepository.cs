@@ -3415,4 +3415,269 @@ public class FormRepository : IFormRepository
         await _context.SaveChangesAsync(cancellationToken);
         return true;
     }
+
+    public async Task<List<(Form Form, ServiceVariant? EffectiveVariant)>> GetActiveFormsForExportAsync(
+        string scope,
+        Guid? formId,
+        Guid? serviceId,
+        Guid? serviceVariantId,
+        bool includeCustomizedVariants,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedScope = (scope ?? "form").Trim().ToLowerInvariant();
+        var results = new List<(Form Form, ServiceVariant? EffectiveVariant)>();
+
+        async Task<List<Form>> LoadFullFormsAsync(IEnumerable<Guid> ids)
+        {
+            var idList = ids.Distinct().ToList();
+            if (idList.Count == 0) return new List<Form>();
+
+            return await _context.Forms
+                .AsNoTracking()
+                .AsSplitQuery()
+                .Include(f => f.Service)
+                .Include(f => f.ServiceVariant)
+                    .ThenInclude(v => v!.Service)
+                .Include(f => f.Sections.Where(s => !s.IsDeleted))
+                    .ThenInclude(s => s.SectionFields)
+                        .ThenInclude(sf => sf.Field)
+                .Where(f => idList.Contains(f.Id) && !f.IsDeleted)
+                .ToListAsync(cancellationToken);
+        }
+
+        if (normalizedScope == "variant")
+        {
+            if (!serviceVariantId.HasValue || serviceVariantId.Value == Guid.Empty)
+            {
+                return results;
+            }
+
+            var variant = await _context.ServiceVariants
+                .AsNoTracking()
+                .Include(v => v.Service)
+                .FirstOrDefaultAsync(v => v.Id == serviceVariantId.Value && !v.IsDeleted, cancellationToken);
+            if (variant == null) return results;
+
+            var activeVarForm = await _context.Forms
+                .AsNoTracking()
+                .Where(f => f.ServiceVariantId == variant.Id && !f.IsDeleted)
+                .OrderByDescending(f => f.IsActive)
+                .ThenByDescending(f => f.LastModifiedAt ?? f.CreatedAt)
+                .Select(f => f.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            if (activeVarForm != Guid.Empty)
+            {
+                var loaded = await LoadFullFormsAsync(new[] { activeVarForm });
+                if (loaded.Count > 0)
+                {
+                    results.Add((loaded[0], variant));
+                    return results;
+                }
+            }
+
+            // Fallback: variant has no customized override yet — export its effective Base Form structure scoped to this variant
+            var effectiveBase = await GetFormByServiceIdAsync(variant.ServiceId, variant.Id, null, cancellationToken);
+            if (effectiveBase != null)
+            {
+                results.Add((effectiveBase, variant));
+            }
+            return results;
+        }
+
+        if (normalizedScope == "form")
+        {
+            if (!formId.HasValue || formId.Value == Guid.Empty) return results;
+
+            var loadedPrimary = await LoadFullFormsAsync(new[] { formId.Value });
+            if (loadedPrimary.Count == 0) return results;
+
+            var primary = loadedPrimary[0];
+            results.Add((primary, primary.ServiceVariant));
+
+            if (!primary.ServiceVariantId.HasValue && includeCustomizedVariants)
+            {
+                var groupIds = GetCanonicalServiceGroupIds(primary.ServiceId).ToList();
+                var varFormIds = await _context.Forms
+                    .AsNoTracking()
+                    .Where(f =>
+                        f.ServiceVariantId != null &&
+                        f.IsActive &&
+                        !f.IsDeleted &&
+                        (groupIds.Contains(f.ServiceId) ||
+                         f.BaseFormId == primary.Id ||
+                         (f.ServiceVariant != null && groupIds.Contains(f.ServiceVariant.ServiceId))))
+                    .Select(f => f.Id)
+                    .ToListAsync(cancellationToken);
+
+                var loadedVars = await LoadFullFormsAsync(varFormIds);
+                foreach (var vf in loadedVars.OrderBy(v => v.ServiceVariant?.Description ?? v.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+                {
+                    results.Add((vf, vf.ServiceVariant));
+                }
+            }
+
+            return results;
+        }
+
+        if (normalizedScope == "service")
+        {
+            if (!serviceId.HasValue || serviceId.Value == Guid.Empty) return results;
+
+            var canonicalId = ResolveCanonicalServiceId(serviceId.Value);
+            var groupIds = GetCanonicalServiceGroupIds(canonicalId).ToList();
+
+            var baseFormId = await _context.Forms
+                .AsNoTracking()
+                .Where(f => f.ServiceVariantId == null && !f.IsDeleted && groupIds.Contains(f.ServiceId))
+                .OrderByDescending(f => f.ServiceId == canonicalId)
+                .ThenByDescending(f => f.IsActive)
+                .ThenByDescending(f => f.LastModifiedAt ?? f.CreatedAt)
+                .Select(f => f.Id)
+                .FirstOrDefaultAsync(cancellationToken);
+
+            var idsToLoad = new List<Guid>();
+            if (baseFormId != Guid.Empty) idsToLoad.Add(baseFormId);
+
+            if (includeCustomizedVariants)
+            {
+                var varFormIds = await _context.Forms
+                    .AsNoTracking()
+                    .Where(f =>
+                        f.ServiceVariantId != null &&
+                        f.IsActive &&
+                        !f.IsDeleted &&
+                        (groupIds.Contains(f.ServiceId) ||
+                         (baseFormId != Guid.Empty && f.BaseFormId == baseFormId) ||
+                         (f.ServiceVariant != null && groupIds.Contains(f.ServiceVariant.ServiceId))))
+                    .Select(f => f.Id)
+                    .ToListAsync(cancellationToken);
+                idsToLoad.AddRange(varFormIds);
+            }
+
+            var loaded = await LoadFullFormsAsync(idsToLoad);
+            foreach (var f in loaded
+                .OrderBy(x => x.ServiceVariantId.HasValue ? 1 : 0)
+                .ThenBy(x => x.Key ?? x.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+            {
+                results.Add((f, f.ServiceVariant));
+            }
+            return results;
+        }
+
+        // Default / "all": all active Base Forms (one per canonical service group) + optional active customized Variant Forms
+        var allCandidates = await _context.Forms
+            .AsNoTracking()
+            .Where(f => f.IsActive && !f.IsDeleted)
+            .Select(f => new
+            {
+                f.Id,
+                f.ServiceId,
+                f.ServiceVariantId,
+                f.Key,
+                f.Name,
+                Updated = f.LastModifiedAt ?? f.CreatedAt
+            })
+            .ToListAsync(cancellationToken);
+
+        var selectedIds = new List<Guid>();
+        var seenCanonicalBase = new HashSet<Guid>();
+        foreach (var bf in allCandidates
+            .Where(x => !x.ServiceVariantId.HasValue)
+            .OrderByDescending(x => x.ServiceId == ResolveCanonicalServiceId(x.ServiceId))
+            .ThenByDescending(x => x.Updated))
+        {
+            var canon = ResolveCanonicalServiceId(bf.ServiceId);
+            if (seenCanonicalBase.Add(canon))
+            {
+                selectedIds.Add(bf.Id);
+            }
+        }
+
+        if (includeCustomizedVariants)
+        {
+            var seenVariants = new HashSet<Guid>();
+            foreach (var vf in allCandidates
+                .Where(x => x.ServiceVariantId.HasValue)
+                .OrderByDescending(x => x.Updated))
+            {
+                if (seenVariants.Add(vf.ServiceVariantId!.Value))
+                {
+                    selectedIds.Add(vf.Id);
+                }
+            }
+        }
+
+        var loadedAll = await LoadFullFormsAsync(selectedIds);
+        foreach (var f in loadedAll
+            .OrderBy(x => x.ServiceVariantId.HasValue ? 1 : 0)
+            .ThenBy(x => x.Key ?? x.Name ?? string.Empty, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(x => x.ServiceVariant?.Description ?? string.Empty, StringComparer.OrdinalIgnoreCase))
+        {
+            results.Add((f, f.ServiceVariant));
+        }
+
+        return results;
+    }
+
+    public async Task<Dictionary<string, Field>> GetActiveFieldsByKeysAsync(
+        IEnumerable<string> fieldKeys,
+        CancellationToken cancellationToken = default)
+    {
+        var keySet = fieldKeys
+            .Where(k => !string.IsNullOrWhiteSpace(k))
+            .Select(k => k.Trim().ToLowerInvariant())
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        if (keySet.Count == 0)
+        {
+            return new Dictionary<string, Field>(StringComparer.OrdinalIgnoreCase);
+        }
+
+        var activeFields = await _context.Fields
+            .AsNoTracking()
+            .Where(f => !f.IsDeleted && !string.IsNullOrEmpty(f.FieldKey))
+            .ToListAsync(cancellationToken);
+
+        var result = new Dictionary<string, Field>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in activeFields)
+        {
+            var norm = f.FieldKey.Trim().ToLowerInvariant();
+            if (keySet.Contains(norm) && !result.ContainsKey(norm))
+            {
+                result[norm] = f;
+            }
+        }
+
+        return result;
+    }
+
+    public async Task<T> ExecuteInTransactionAsync<T>(
+        Func<CancellationToken, Task<T>> action,
+        CancellationToken cancellationToken = default)
+    {
+        // EF Core InMemory provider (used in unit tests) does not support relational transactions
+        if (!_context.Database.IsRelational())
+        {
+            return await action(cancellationToken);
+        }
+
+        var strategy = _context.Database.CreateExecutionStrategy();
+        return await strategy.ExecuteAsync(async () =>
+        {
+            await using var tx = await _context.Database.BeginTransactionAsync(cancellationToken);
+            try
+            {
+                var result = await action(cancellationToken);
+                await tx.CommitAsync(cancellationToken);
+                return result;
+            }
+            catch
+            {
+                await tx.RollbackAsync(cancellationToken);
+                throw;
+            }
+        });
+    }
 }

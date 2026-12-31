@@ -13,6 +13,8 @@ using EDGE.Application.Forms.Commands.UpdateForm;
 using EDGE.Application.Forms.Commands.DeleteForm;
 using EDGE.Application.Forms.Commands.DuplicateForm;
 using EDGE.Application.Forms.Commands.ActivateForm;
+using EDGE.Application.Forms.Commands.ImportForms;
+using EDGE.Application.Forms.Queries.ExportForms;
 using EDGE.Application.Forms.Queries.GetForms;
 using EDGE.Application.Forms.Queries.GetFormSummaries;
 using EDGE.Application.Forms.Queries.GetFormFilterOptions;
@@ -58,6 +60,24 @@ public static class FormEndpoints
             .WithSummary("Get all active field keys for Form Builder uniqueness checks")
             .WithDescription("Retrieves active FieldId + FieldKey pairs across all forms so the Form Builder can prevent cross-form key conflicts before saving.")
             .Produces<EDGE.Application.Common.Models.ApiResponse<List<FormFieldKeyEntryDto>>>(StatusCodes.Status200OK);
+
+        forms.MapGet("/export", ExportForms)
+            .WithName("ExportForms")
+            .WithSummary("Export forms as a portable JSON package")
+            .WithDescription("Exports form templates (all, by service, by form, or by service variant) using portable fieldKey and snake_case section keys for cross-environment promotion.")
+            .Produces<EDGE.Application.Common.Models.ApiResponse<FormExportPackageDto>>(StatusCodes.Status200OK);
+
+        forms.MapPost("/import/preview", PreviewImportForms)
+            .WithName("PreviewImportForms")
+            .WithSummary("Preview / dry-run importing a form package")
+            .WithDescription("Validates an exported form package and resolves destination services, variants, and field keys without modifying the database.")
+            .Produces<EDGE.Application.Common.Models.ApiResponse<FormImportPreviewResultDto>>(StatusCodes.Status200OK);
+
+        forms.MapPost("/import", ImportForms)
+            .WithName("ImportForms")
+            .WithSummary("Import a form package into this environment")
+            .WithDescription("Imports forms from a portable JSON package as safe Draft versions or updates active forms in place.")
+            .Produces<EDGE.Application.Common.Models.ApiResponse<FormImportCommitResultDto>>(StatusCodes.Status200OK);
 
         forms.MapGet("/{id:guid}/workspace", GetFormWorkspace)
             .WithName("GetFormWorkspace")
@@ -161,6 +181,63 @@ public static class FormEndpoints
     {
         var keys = await formRepository.GetAllActiveFieldKeysAsync(cancellationToken);
         return Results.Ok(EDGE.Application.Common.Models.ApiResponse<List<FormFieldKeyEntryDto>>.Success(keys));
+    }
+
+    [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> ExportForms(
+        IMediator mediator,
+        string scope = "form",
+        Guid? formId = null,
+        Guid? serviceId = null,
+        Guid? serviceVariantId = null,
+        bool includeCustomizedVariants = true)
+    {
+        var result = await mediator.Send(new ExportFormsQuery(
+            scope,
+            formId,
+            serviceId,
+            serviceVariantId,
+            includeCustomizedVariants));
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
+    [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> PreviewImportForms(
+        PreviewImportFormsCommand command,
+        IValidator<PreviewImportFormsCommand> validator,
+        IMediator mediator)
+    {
+        var validationResult = await validator.ValidateAsync(command);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command);
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
+    [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> ImportForms(
+        ImportFormsCommand command,
+        IValidator<ImportFormsCommand> validator,
+        IMediator mediator)
+    {
+        var validationResult = await validator.ValidateAsync(command);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(command);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<FormImportCommitResultDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.SystemAdmin)]

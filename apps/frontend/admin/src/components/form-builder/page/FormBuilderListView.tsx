@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { ClipboardList, Layers } from "lucide-react";
+import { ClipboardList, Layers, Download, Upload } from "lucide-react";
 import { FormSchema } from "../types";
 import { ServiceCategory, ServiceItem } from "@/services/catalogService";
 import { FormsList } from "../FormsList";
@@ -47,6 +47,8 @@ export function FormBuilderListView({
   onSetDeleteTarget,
   onDeleteFormConfirm,
   onSetPreviewForm,
+  onOpenExport,
+  onOpenImport,
 }: {
   forms: FormSchema[];
   resolvedTotalCount: number;
@@ -90,6 +92,8 @@ export function FormBuilderListView({
   onSetDeleteTarget: (target: FormSchema | null) => void;
   onDeleteFormConfirm: () => void;
   onSetPreviewForm: (form: FormSchema | null) => void;
+  onOpenExport: () => void;
+  onOpenImport: () => void;
 }) {
   return (
     <div className="w-full space-y-6 transition-colors duration-200">
@@ -110,17 +114,41 @@ export function FormBuilderListView({
           </span>
         }
         actions={
-          <button
-            type="button"
-            onClick={() => {
-              onRequestFilterOptions?.();
-              onSetCreateDialogOpen(true);
-            }}
-            className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-2 shrink-0 text-sm transition-colors"
-          >
-            <ClipboardList className="w-4 h-4" />
-            <span>New Form</span>
-          </button>
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onRequestFilterOptions?.();
+                onOpenExport();
+              }}
+              className="bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center gap-1.5 text-sm transition-colors"
+            >
+              <Download className="w-4 h-4" />
+              <span>Export</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onRequestFilterOptions?.();
+                onOpenImport();
+              }}
+              className="bg-white dark:bg-slate-900 hover:bg-slate-50 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center gap-1.5 text-sm transition-colors"
+            >
+              <Upload className="w-4 h-4" />
+              <span>Import</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onRequestFilterOptions?.();
+                onSetCreateDialogOpen(true);
+              }}
+              className="bg-indigo-600 hover:bg-indigo-500 text-white font-semibold px-4 py-2.5 rounded-xl shadow-sm flex items-center gap-2 shrink-0 text-sm transition-colors"
+            >
+              <ClipboardList className="w-4 h-4" />
+              <span>New Form</span>
+            </button>
+          </div>
         }
       />
 
