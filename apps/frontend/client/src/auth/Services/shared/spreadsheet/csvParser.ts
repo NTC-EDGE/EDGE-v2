@@ -1038,6 +1038,10 @@ export function parseSpreadsheetContent(
       const candidates = rawMappingsByCol.get(colIdx) || [];
       const cellV = (cols[colIdx] || "").trim();
       for (const c of candidates) {
+        if (typeof c.field.fieldKey === "string" && c.field.fieldKey.trim().length > 0) {
+          rowFormValues[c.field.fieldKey.trim()] = cellV;
+          rowFormValues[c.field.fieldKey.trim().toLowerCase()] = cellV;
+        }
         if (c.field.fieldId) rowFormValues[c.field.fieldId] = cellV;
         if (c.field.id) rowFormValues[c.field.id] = cellV;
         if (c.field.label) {
@@ -1160,6 +1164,10 @@ export function parseSpreadsheetContent(
                   ? matchedOpt.label.trim()
                   : cellVal;
               rowFormValues[fieldId] = cellVal;
+              if (typeof primaryField.fieldKey === "string" && primaryField.fieldKey.trim().length > 0) {
+                rowFormValues[primaryField.fieldKey.trim()] = cellVal;
+                rowFormValues[primaryField.fieldKey.trim().toLowerCase()] = cellVal;
+              }
               rowFormValues[fieldLabel] = cellVal;
               rowFormValues[fieldLabel.toLowerCase()] = cellVal;
             } else {

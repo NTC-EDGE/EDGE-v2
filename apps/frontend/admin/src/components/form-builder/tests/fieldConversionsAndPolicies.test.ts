@@ -36,6 +36,7 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
     const fields: FormField[] = [
       {
         id: parentId,
+        fieldKey: "band",
         type: "select",
         label: "Band",
         required: true,
@@ -48,7 +49,7 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
         label: "Frequency Details",
         required: false,
         condition: {
-          fieldDependencies: [{ fieldId: parentId, operator: "equals", value: "VHF" }],
+          fieldDependencies: [{ fieldKey: "band", operator: "equals", value: "VHF" }],
         },
       },
     ];
@@ -87,8 +88,8 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
         contractRequired: true,
         required: false,
       },
-      { id: makeId, type: "text", label: "Make / Brand", required: true },
-      { id: modelId, type: "number", label: "Power Output (W)", required: false },
+      { id: makeId, fieldKey: "make_brand", type: "text", label: "Make / Brand", required: true },
+      { id: modelId, fieldKey: "power_output_w", type: "number", label: "Power Output (W)", required: false },
       {
         id: "sec-other",
         type: "section-header",
@@ -102,7 +103,7 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
         type: "text",
         label: "Follow-up",
         required: false,
-        condition: { fieldDependencies: [{ fieldId: makeId, operator: "is_not_empty" }] },
+        condition: { fieldDependencies: [{ fieldKey: "make_brand", operator: "is_not_empty" }] },
       },
     ];
 
@@ -137,16 +138,17 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
     const fields: FormField[] = [
       {
         id: idA,
+        fieldKey: "field_a",
         type: "text",
         label: "Field A",
         required: false,
-        condition: { fieldDependencies: [{ fieldId: idB, operator: "equals", value: "Yes" }] },
+        condition: { fieldDependencies: [{ fieldKey: "field_b", operator: "equals", value: "Yes" }] },
       },
-      { id: idB, type: "text", label: "Field B", required: false },
+      { id: idB, fieldKey: "field_b", type: "text", label: "Field B", required: false },
     ];
 
     const check = detectCircularDependency(fields, idB, {
-      fieldDependencies: [{ fieldId: idA, operator: "equals", value: "Yes" }],
+      fieldDependencies: [{ fieldKey: "field_a", operator: "equals", value: "Yes" }],
     });
     expect(check.hasCycle).toBe(true);
     expect(check.cyclePath.length).toBeGreaterThanOrEqual(2);
@@ -170,7 +172,7 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
         accessPolicy: { mode: "client_readonly", clientDisabledNotice: "Assigned by NTC" },
         condition: {
           combinator: "OR",
-          fieldDependencies: [{ fieldId: idB, operator: "is_not_empty" }],
+          fieldDependencies: [{ fieldKey: "field_b", operator: "is_not_empty" }],
           behaviorRules: [
             {
               id: "r1",

@@ -9,6 +9,9 @@ import {
   ShieldCheck,
   Repeat,
   Lock,
+  Unlock,
+  KeyRound,
+  AlertCircle,
   SplitSquareVertical,
   ArrowLeft,
   GitBranch,
@@ -19,7 +22,7 @@ import {
 import { useFeesService } from "@/services/feesService";
 import { FieldType, FormField, FormSchema, ServiceVariantToolbarItem } from "./types";
 import { ConditionBuilder } from "./ConditionBuilder";
-import { getFieldLabel, getFieldIcon } from "./utils";
+import { getFieldLabel, getFieldIcon, findFieldKeyConflict } from "./utils";
 import { findParentChoiceBranch } from "./utils/optionBranchUtils";
 import { analyzeFieldRepeaterConversion } from "./utils/fieldConversions";
 import { LabeledSection, inputClass, FIELDS_WITH_PLACEHOLDER, FIELDS_WITH_OPTIONS } from "./field-editor/FieldEditorPrimitives";
@@ -80,6 +83,7 @@ interface FieldEditorProps {
   selectedVariant?: string;
   isVariantEditMode?: boolean;
   isReadOnly?: boolean;
+  globalFieldKeyMap?: ReadonlyMap<string, string>;
 }
 
 export function FieldEditor({
@@ -96,8 +100,10 @@ export function FieldEditor({
   onRequestSetActive,
   selectedVariant = "ALL",
   isReadOnly = false,
+  globalFieldKeyMap,
 }: FieldEditorProps) {
   const [confirmFieldRepeater, setConfirmFieldRepeater] = useState(false);
+  const [isKeyUnlocked, setIsKeyUnlocked] = useState(false);
   const { useFormFieldFeeRuleLinks } = useFeesService();
   const { data: formFeeLinks = [] } = useFormFieldFeeRuleLinks(
     form?.serviceId ?? null,
@@ -109,11 +115,23 @@ export function FieldEditor({
     if (!field || field.type === "section-header" || field.type === "divider") return [];
     const signalKeys = inferFieldSignalKeys(field.label ?? "");
     return formFeeLinks.filter((link) => {
+      if (
+        link.fieldKey &&
+        field.fieldKey &&
+        link.fieldKey.toLowerCase() === field.fieldKey.toLowerCase()
+      ) {
+        return true;
+      }
       if (link.fieldId && link.fieldId.toLowerCase() === field.id.toLowerCase()) return true;
       if (link.signalKey && signalKeys.includes(link.signalKey)) return true;
       return false;
     });
   }, [field, formFeeLinks]);
+
+  const fieldKeyConflict = useMemo(() => {
+    if (!field || field.type === "section-header") return null;
+    return findFieldKeyConflict(field.fieldKey, field.id, form?.fields ?? [], globalFieldKeyMap);
+  }, [field, form?.fields, globalFieldKeyMap]);
 
   const feeLinkedOptionValues = useMemo(() => {
     const set = new Set<string>();
@@ -131,6 +149,7 @@ export function FieldEditor({
 
   useEffect(() => {
     setConfirmFieldRepeater(false);
+    setIsKeyUnlocked(false);
   }, [field?.id]);
 
   const parentChoiceBranch = useMemo(() => {
@@ -173,7 +192,11 @@ export function FieldEditor({
             <h2 className="text-xs font-bold text-slate-800 dark:text-slate-200 uppercase tracking-wider truncate">
               {getFieldLabel(field.type)}
             </h2>
-            <p className="text-[10px] text-slate-400 font-mono truncate">ID: {field.id}</p>
+            <p className="text-[10px] text-slate-400 font-mono truncate">
+              {field.type !== "section-header" && field.fieldKey
+                ? `Key: ${field.fieldKey}`
+                : `ID: ${field.id}`}
+            </p>
           </div>
         </div>
         {onSelectField && (
@@ -437,9 +460,15 @@ export function FieldEditor({
               <input
                 type="text"
                 value={field.sectionKey ?? ""}
-                onChange={(e) => onUpdateField({ sectionKey: e.target.value })}
+                onChange={(e) => {
+                  const sanitized = e.target.value
+                    .toLowerCase()
+                    .replace(/[^a-z0-9_]/g, "_")
+                    .slice(0, 100);
+                  onUpdateField({ sectionKey: sanitized });
+                }}
                 className={`${inputClass} font-mono`}
-                placeholder="e.g. applicant_information"
+                placeholder="e.g. station_equipment"
               />
             </LabeledSection>
           </>
@@ -457,6 +486,53 @@ export function FieldEditor({
                 className={inputClass}
                 placeholder="e.g. Full Legal Name, Business Address..."
               />
+            </LabeledSection>
+
+            <LabeledSection
+              title="Field Key"
+              icon={KeyRound}
+              description="Unique snake_case key used in validation and visibility rules."
+            >
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="text"
+                  value={field.fieldKey ?? ""}
+                  disabled={Boolean(field.isPersisted && !isKeyUnlocked)}
+                  onChange={(e) => {
+                    const sanitized = e.target.value
+                      .toLowerCase()
+                      .replace(/[^a-z0-9_]/g, "_")
+                      .slice(0, 100);
+                    onUpdateField({ fieldKey: sanitized, isFieldKeyManual: true });
+                  }}
+                  className={`${inputClass} font-mono ${
+                    fieldKeyConflict !== null
+                      ? "border-rose-400 dark:border-rose-600 focus:ring-rose-500"
+                      : ""
+                  } ${
+                    field.isPersisted && !isKeyUnlocked
+                      ? "bg-slate-100 dark:bg-slate-800/70 text-slate-500 cursor-not-allowed"
+                      : ""
+                  }`}
+                  placeholder="e.g. station_class"
+                />
+                {field.isPersisted && !isReadOnly && (
+                  <button
+                    type="button"
+                    onClick={() => setIsKeyUnlocked((prev) => !prev)}
+                    className="p-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 hover:text-indigo-600 hover:border-indigo-300 transition-colors shrink-0"
+                    title={isKeyUnlocked ? "Lock Field Key" : "Unlock to rename Field Key"}
+                  >
+                    {isKeyUnlocked ? <Unlock className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5" />}
+                  </button>
+                )}
+              </div>
+              {fieldKeyConflict !== null && (
+                <p className="mt-1 text-[11px] font-medium text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />
+                  <span>{fieldKeyConflict.message}</span>
+                </p>
+              )}
             </LabeledSection>
 
             {canConvertFieldType && onConvertFieldType && (

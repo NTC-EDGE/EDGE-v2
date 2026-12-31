@@ -1,4 +1,5 @@
 import { FieldType, FormField, FormSchema } from "../types";
+import { normalizeFieldKey } from "./fieldKeyUtils";
 import { DEFAULT_EQUIPMENT_COLUMNS, DEFAULT_BULK_FREQUENCY_COLUMNS } from "./repeaterPresets";
 
 export function generateId(): string {
@@ -61,10 +62,12 @@ export function getFieldLabel(type: FieldType): string {
 }
 
 export function createDefaultField(type: FieldType): FormField {
+  const defaultLabel = getFieldLabel(type);
   const base: FormField = {
     id: generateId(),
+    fieldKey: type === "section-header" ? undefined : normalizeFieldKey(defaultLabel),
     type,
-    label: getFieldLabel(type),
+    label: defaultLabel,
     required: false,
     cols: 2,
   };
@@ -94,6 +97,7 @@ export function createDefaultField(type: FieldType): FormField {
     return {
       ...base,
       label: "Equipment Inventory / Specifications",
+      fieldKey: normalizeFieldKey("Equipment Inventory / Specifications"),
       helpText: "List all radio equipment units included in this application.",
       addButtonLabel: "Add Equipment",
       repeaterColumns: [...DEFAULT_EQUIPMENT_COLUMNS],
@@ -105,6 +109,7 @@ export function createDefaultField(type: FieldType): FormField {
     return {
       ...base,
       label: "Bulk Frequency / Data Schedule",
+      fieldKey: normalizeFieldKey("Bulk Frequency / Data Schedule"),
       helpText: "Paste rows from Excel/Sheets or drag & drop an .xlsx/.csv file.",
       addButtonLabel: "Add Row",
       repeaterColumns: [...DEFAULT_BULK_FREQUENCY_COLUMNS],

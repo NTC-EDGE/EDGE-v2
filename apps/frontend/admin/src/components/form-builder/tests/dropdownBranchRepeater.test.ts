@@ -222,12 +222,12 @@ describe("Dropdown with Conditional Option Branches -> Repeater Conversion", () 
     const unpackedDigital = unpacked?.fields.find((f) => f.label === "Digital Standard");
 
     expect(unpackedFreq?.condition?.fieldDependencies?.[0]).toEqual({
-      fieldId: unpackedDropdown?.id,
+      fieldKey: unpackedDropdown?.fieldKey,
       operator: "equals",
       value: "Radio",
     });
     expect(unpackedDigital?.condition?.fieldDependencies?.[0]).toEqual({
-      fieldId: unpackedMod?.id,
+      fieldKey: unpackedMod?.fieldKey,
       operator: "equals",
       value: "Digital",
     });

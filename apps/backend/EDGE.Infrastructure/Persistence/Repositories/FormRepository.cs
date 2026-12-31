@@ -9,8 +9,10 @@ using System.Threading.Tasks;
 using Microsoft.EntityFrameworkCore;
 using EDGE.Domain.Entities;
 using EDGE.Domain.Enums;
+using EDGE.Domain.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Forms.Dtos;
+using EDGE.Application.Forms.Helpers;
 using EDGE.Application.Services.Dtos;
 
 namespace EDGE.Infrastructure.Persistence.Repositories;
@@ -1842,7 +1844,20 @@ public class FormRepository : IFormRepository
             protectedBaseFieldIds = baseFieldList.ToHashSet();
         }
 
-        // 2. Upsert Fields
+        // 2. Upsert Fields with deterministic, globally unique FieldKey enforcement
+        var sectionKeyByFieldId = new Dictionary<Guid, string>();
+        foreach (var sec in incomingSections ?? new List<FormSectionDto>())
+        {
+            if (sec?.Fields == null) continue;
+            foreach (var f in sec.Fields)
+            {
+                if (f != null && f.FieldId != Guid.Empty && !sectionKeyByFieldId.ContainsKey(f.FieldId))
+                {
+                    sectionKeyByFieldId[f.FieldId] = sec.Key ?? string.Empty;
+                }
+            }
+        }
+
         var allFieldDtos = (incomingSections ?? new List<FormSectionDto>())
             .SelectMany(s => s.Fields ?? new List<FormFieldDto>())
             .Where(f => f.FieldId != Guid.Empty)
@@ -1856,11 +1871,88 @@ public class FormRepository : IFormRepository
             .Where(f => fieldIds.Contains(f.Id))
             .ToDictionaryAsync(f => f.Id, cancellationToken);
 
+        // Load all active FieldKeys across the DB to prevent any global key conflict
+        var activeDbKeyRows = await _context.Fields
+            .AsNoTracking()
+            .IgnoreQueryFilters()
+            .Where(f => !f.IsDeleted && f.FieldKey != "")
+            .Select(f => new { f.Id, f.FieldKey })
+            .ToListAsync(cancellationToken);
+
+        var activeKeyToFieldId = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        var usedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var row in activeDbKeyRows)
+        {
+            var norm = row.FieldKey.Trim().ToLowerInvariant();
+            if (string.IsNullOrEmpty(norm)) continue;
+            usedKeys.Add(norm);
+            if (!activeKeyToFieldId.ContainsKey(norm))
+            {
+                activeKeyToFieldId[norm] = row.Id;
+            }
+        }
+
+        var fieldIdToKeyMap = new Dictionary<Guid, string>();
+        var fieldKeyRenames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
         foreach (var fDto in allFieldDtos)
         {
+            sectionKeyByFieldId.TryGetValue(fDto.FieldId, out var secKey);
+            var requestedKeyRaw = (fDto.FieldKey ?? string.Empty).Trim();
+
             if (existingFields.TryGetValue(fDto.FieldId, out var existingField))
             {
                 bool isProtectedSharedBaseField = form.ServiceVariantId.HasValue && protectedBaseFieldIds.Contains(fDto.FieldId);
+                var previousKey = (existingField.FieldKey ?? string.Empty).Trim();
+                string resolvedKey;
+
+                if (isProtectedSharedBaseField)
+                {
+                    // Variant saves never rename shared base FieldKeys
+                    resolvedKey = !string.IsNullOrWhiteSpace(previousKey)
+                        ? previousKey
+                        : FieldKeyHelper.GenerateUnique(fDto.Label, secKey, usedKeys);
+                    existingField.FieldKey = resolvedKey;
+                }
+                else if (!string.IsNullOrWhiteSpace(requestedKeyRaw))
+                {
+                    var desiredKey = requestedKeyRaw.ToLowerInvariant();
+                    if (!FieldKeyHelper.IsValid(desiredKey))
+                    {
+                        throw new InvalidOperationException(
+                            $"Field key '{requestedKeyRaw}' is invalid. Use lowercase snake_case (letters, numbers, underscores; starting with a letter).");
+                    }
+                    if (activeKeyToFieldId.TryGetValue(desiredKey, out var ownerId) && ownerId != fDto.FieldId)
+                    {
+                        throw new InvalidOperationException(
+                            $"Field key '{desiredKey}' is already used by another field. Choose a unique key.");
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(previousKey) &&
+                        !string.Equals(previousKey, desiredKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        activeKeyToFieldId.Remove(previousKey);
+                        usedKeys.Remove(previousKey);
+                        fieldKeyRenames[previousKey] = desiredKey;
+                    }
+
+                    resolvedKey = desiredKey;
+                    existingField.FieldKey = resolvedKey;
+                    activeKeyToFieldId[resolvedKey] = fDto.FieldId;
+                    usedKeys.Add(resolvedKey);
+                }
+                else
+                {
+                    resolvedKey = !string.IsNullOrWhiteSpace(previousKey)
+                        ? previousKey
+                        : FieldKeyHelper.GenerateUnique(fDto.Label, secKey, usedKeys);
+                    existingField.FieldKey = resolvedKey;
+                    activeKeyToFieldId[resolvedKey] = fDto.FieldId;
+                    usedKeys.Add(resolvedKey);
+                }
+
+                fieldIdToKeyMap[fDto.FieldId] = resolvedKey;
+
                 if (!isProtectedSharedBaseField)
                 {
                     existingField.Label = fDto.Label ?? string.Empty;
@@ -1882,9 +1974,36 @@ public class FormRepository : IFormRepository
             }
             else
             {
+                string resolvedKey;
+                if (!string.IsNullOrWhiteSpace(requestedKeyRaw))
+                {
+                    var desiredKey = requestedKeyRaw.ToLowerInvariant();
+                    if (!FieldKeyHelper.IsValid(desiredKey))
+                    {
+                        throw new InvalidOperationException(
+                            $"Field key '{requestedKeyRaw}' is invalid. Use lowercase snake_case (letters, numbers, underscores; starting with a letter).");
+                    }
+                    if (activeKeyToFieldId.TryGetValue(desiredKey, out var ownerId) && ownerId != fDto.FieldId)
+                    {
+                        throw new InvalidOperationException(
+                            $"Field key '{desiredKey}' is already used by another field. Choose a unique key.");
+                    }
+                    resolvedKey = desiredKey;
+                    activeKeyToFieldId[resolvedKey] = fDto.FieldId;
+                    usedKeys.Add(resolvedKey);
+                }
+                else
+                {
+                    resolvedKey = FieldKeyHelper.GenerateUnique(fDto.Label, secKey, usedKeys);
+                    activeKeyToFieldId[resolvedKey] = fDto.FieldId;
+                }
+
+                fieldIdToKeyMap[fDto.FieldId] = resolvedKey;
+
                 var newField = new Field
                 {
                     Id = fDto.FieldId,
+                    FieldKey = resolvedKey,
                     Label = fDto.Label ?? string.Empty,
                     FieldType = fDto.Type ?? "text",
                     ValidationRules = fDto.ValidationRules,
@@ -1897,6 +2016,20 @@ public class FormRepository : IFormRepository
             }
         }
 
+        // Canonicalize all rule references (ValidationRules, VisibilityCondition, MetadataJson) from fieldId -> fieldKey
+        var renameLookup = fieldKeyRenames.Count > 0 ? fieldKeyRenames : null;
+        foreach (var existingField in existingFields.Values)
+        {
+            var rewritten = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(
+                existingField.ValidationRules,
+                fieldIdToKeyMap,
+                renameLookup);
+            if (!string.Equals(rewritten, existingField.ValidationRules, StringComparison.Ordinal))
+            {
+                existingField.ValidationRules = rewritten;
+            }
+        }
+
         await _context.SaveChangesAsync(cancellationToken);
 
         // 3. Upsert FormSections
@@ -1906,7 +2039,7 @@ public class FormRepository : IFormRepository
             .ToListAsync(cancellationToken);
 
         var existingSectionsByKey = existingSections
-            .GroupBy(s => s.Key, StringComparer.OrdinalIgnoreCase)
+            .GroupBy(s => FieldKeyHelper.Normalize(s.Key, "section"), StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
         var existingSectionsByNormTitle = existingSections
@@ -1922,21 +2055,29 @@ public class FormRepository : IFormRepository
         int secIndex = 0;
         foreach (var secDto in incomingSections ?? new List<FormSectionDto>())
         {
-            var rawKey = string.IsNullOrWhiteSpace(secDto.Key)
-                ? $"section-{secIndex}"
-                : secDto.Key.Trim();
+            var rawKey = FieldKeyHelper.Normalize(
+                string.IsNullOrWhiteSpace(secDto.Key) ? secDto.Title : secDto.Key,
+                $"section_{secIndex + 1}");
 
             var uniqueKey = rawKey;
             int suffix = 1;
             while (usedSectionKeys.Contains(uniqueKey))
             {
                 suffix++;
-                uniqueKey = $"{rawKey}-{suffix}";
+                uniqueKey = $"{rawKey}_{suffix}";
             }
             usedSectionKeys.Add(uniqueKey);
 
             var normTitle = NormalizeAlphaNum(secDto.Title);
-            var normalizedSecMeta = FormSectionDto.BuildNormalizedMetadataJson(secDto.MetadataJson, secDto.VisibilityCondition);
+            var rawSecVis = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(
+                secDto.VisibilityCondition,
+                fieldIdToKeyMap,
+                renameLookup);
+            var rawSecMeta = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(
+                secDto.MetadataJson,
+                fieldIdToKeyMap,
+                renameLookup);
+            var normalizedSecMeta = FormSectionDto.BuildNormalizedMetadataJson(rawSecMeta, rawSecVis);
             bool incomingHasMeta = !string.IsNullOrWhiteSpace(normalizedSecMeta);
             if (!existingSectionsByKey.TryGetValue(uniqueKey, out var existingSec) ||
                 usedExistingSectionIds.Contains(existingSec.Id))
@@ -2037,13 +2178,18 @@ public class FormRepository : IFormRepository
                     continue;
                 }
 
+                var normalizedFieldVis = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(
+                    fDto.VisibilityCondition,
+                    fieldIdToKeyMap,
+                    renameLookup);
+
                 newSectionFields.Add(new SectionField
                 {
                     FormSectionId = sectionEntity.Id,
                     FieldId = fDto.FieldId,
                     IsRequired = fDto.IsRequired,
                     OrderIndex = fIdx++,
-                    VisibilityCondition = fDto.VisibilityCondition
+                    VisibilityCondition = normalizedFieldVis
                 });
             }
             secIndex++;
@@ -2058,6 +2204,16 @@ public class FormRepository : IFormRepository
         // Return a fresh AsNoTracking projection without in-memory superset resurrection
         // so deleted Base Form fields stay deleted before SyncBaseFormToVariantFormsAsync runs (Row 74).
         return await GetByIdNoTrackingAsync(form.Id, includeSuperset: false, cancellationToken) ?? form;
+    }
+
+    public async Task<List<FormFieldKeyEntryDto>> GetAllActiveFieldKeysAsync(CancellationToken cancellationToken = default)
+    {
+        return await _context.Fields
+            .AsNoTracking()
+            .Where(f => !f.IsDeleted && f.FieldKey != "")
+            .OrderBy(f => f.FieldKey)
+            .Select(f => new FormFieldKeyEntryDto(f.Id, f.FieldKey, f.Label))
+            .ToListAsync(cancellationToken);
     }
 
     private async Task DeactivateOtherActiveFormsInScopeAsync(Form activeForm, CancellationToken cancellationToken)

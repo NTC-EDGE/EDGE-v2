@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading.Tasks;
+using EDGE.Application.Forms.Helpers;
 using EDGE.Domain.Entities;
+using EDGE.Domain.Helpers;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -100,12 +102,29 @@ public static class FastTrackFormSeeder
         var fieldsPool = FastTrackSeederData.GetFieldsPool();
 
         var existingFields = await context.Fields.IgnoreQueryFilters().ToListAsync();
+        var usedFieldKeys = existingFields
+            .Where(x => !x.IsDeleted && !string.IsNullOrWhiteSpace(x.FieldKey))
+            .Select(x => x.FieldKey.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         bool anyFieldChange = false;
         foreach (var f in fieldsPool.Values)
         {
             var existing = existingFields.FirstOrDefault(x => x.Id == f.Id);
             if (existing == null)
             {
+                if (string.IsNullOrWhiteSpace(f.FieldKey) || usedFieldKeys.Contains(f.FieldKey))
+                {
+                    f.FieldKey = FieldKeyHelper.GenerateUnique(
+                        !string.IsNullOrWhiteSpace(f.FieldKey) ? f.FieldKey : f.Label,
+                        null,
+                        usedFieldKeys);
+                }
+                else
+                {
+                    usedFieldKeys.Add(f.FieldKey);
+                }
+
                 context.Fields.Add(f);
                 existingFields.Add(f);
                 anyFieldChange = true;
@@ -116,6 +135,13 @@ public static class FastTrackFormSeeder
                 {
                     existing.IsDeleted = false;
                     existing.IsDeletedBy = string.Empty;
+                    anyFieldChange = true;
+                }
+
+                if (string.IsNullOrWhiteSpace(existing.FieldKey))
+                {
+                    var desiredKey = !string.IsNullOrWhiteSpace(f.FieldKey) ? f.FieldKey : f.Label;
+                    existing.FieldKey = FieldKeyHelper.GenerateUnique(desiredKey, null, usedFieldKeys);
                     anyFieldChange = true;
                 }
 
@@ -142,7 +168,67 @@ public static class FastTrackFormSeeder
                 }
             }
         }
+
+        // Backfill any custom fields that do not yet have a valid deterministic FieldKey
+        foreach (var existing in existingFields.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id))
+        {
+            if (string.IsNullOrWhiteSpace(existing.FieldKey))
+            {
+                existing.FieldKey = FieldKeyHelper.GenerateUnique(existing.Label, null, usedFieldKeys);
+                anyFieldChange = true;
+            }
+        }
+
+        // Idempotently rewrite legacy fieldId references inside Field.ValidationRules, SectionField.VisibilityCondition, and FormSection.MetadataJson to FieldKey
+        var fieldIdToKeyMap = existingFields
+            .Where(x => !string.IsNullOrWhiteSpace(x.FieldKey))
+            .GroupBy(x => x.Id)
+            .ToDictionary(g => g.Key, g => g.First().FieldKey);
+
+        foreach (var existing in existingFields)
+        {
+            var rewritten = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(existing.ValidationRules, fieldIdToKeyMap);
+            if (!string.Equals(rewritten, existing.ValidationRules, StringComparison.Ordinal))
+            {
+                existing.ValidationRules = rewritten;
+                anyFieldChange = true;
+            }
+        }
+
         if (anyFieldChange)
+        {
+            await context.SaveChangesAsync();
+        }
+
+        // Normalize legacy fieldId references on existing SectionFields and FormSections
+        var existingSectionFieldsForKeyMigration = await context.SectionFields
+            .Where(sf => sf.VisibilityCondition != null && sf.VisibilityCondition.Contains("fieldId"))
+            .ToListAsync();
+        bool anyRuleMigrated = false;
+        foreach (var sf in existingSectionFieldsForKeyMigration)
+        {
+            var rewritten = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(sf.VisibilityCondition, fieldIdToKeyMap);
+            if (!string.Equals(rewritten, sf.VisibilityCondition, StringComparison.Ordinal))
+            {
+                sf.VisibilityCondition = rewritten;
+                anyRuleMigrated = true;
+            }
+        }
+
+        var existingSectionsForKeyMigration = await context.FormSections
+            .Where(s => s.MetadataJson != null && s.MetadataJson.Contains("fieldId"))
+            .ToListAsync();
+        foreach (var sec in existingSectionsForKeyMigration)
+        {
+            var rewritten = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(sec.MetadataJson, fieldIdToKeyMap);
+            if (!string.Equals(rewritten, sec.MetadataJson, StringComparison.Ordinal))
+            {
+                sec.MetadataJson = rewritten;
+                anyRuleMigrated = true;
+            }
+        }
+
+        if (anyRuleMigrated)
         {
             await context.SaveChangesAsync();
         }
@@ -187,12 +273,12 @@ public static class FastTrackFormSeeder
             return new string(title.Trim().ToLowerInvariant().Where(char.IsLetterOrDigit).ToArray());
         }
 
-        // 2a. Deduplicate FormSections by (FormId, Key) AND by (FormId, NormalizedTitle)
+        // 2a. Deduplicate FormSections by (FormId, NormalizedSnakeCaseKey) AND by (FormId, NormalizedTitle)
         for (int pass = 0; pass < 2; pass++)
         {
             var globalDuplicates = pass == 0
                 ? allDbSections
-                    .GroupBy(s => new { s.FormId, GroupKey = (s.Key ?? string.Empty).Trim().ToLowerInvariant() })
+                    .GroupBy(s => new { s.FormId, GroupKey = FieldKeyHelper.Normalize(s.Key, "") })
                     .Where(g => !string.IsNullOrEmpty(g.Key.GroupKey) && g.Count() > 1)
                     .ToList()
                 : allDbSections
@@ -289,6 +375,45 @@ public static class FastTrackFormSeeder
                 allDbSections = allDbSections.Where(s => !removedSecIds.Contains(s.Id)).ToList();
                 logger?.LogInformation("Self-healing (pass {Pass}): Cleaned up {Count} duplicate FormSection entries across existing forms.", pass + 1, totalRemoved);
             }
+        }
+
+        // 2a-bis. Normalize all remaining FormSection.Key values to canonical lowercase snake_case after deduplication
+        bool anySectionKeyNormalized = false;
+        foreach (var formGroup in allDbSections.GroupBy(s => s.FormId))
+        {
+            var formSections = formGroup.OrderBy(s => s.IsDeleted).ThenBy(s => s.OrderIndex).ThenBy(s => s.Id).ToList();
+            var takenKeys = new HashSet<string>(
+                formSections
+                    .Select(s => (s.Key ?? string.Empty).Trim())
+                    .Where(k => FieldKeyHelper.IsValid(k)),
+                StringComparer.OrdinalIgnoreCase);
+
+            foreach (var sec in formSections)
+            {
+                var currentKey = (sec.Key ?? string.Empty).Trim();
+                if (FieldKeyHelper.IsValid(currentKey) && string.Equals(sec.Key, currentKey, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var normalizedBase = FieldKeyHelper.Normalize(
+                    string.IsNullOrWhiteSpace(currentKey) ? sec.Title : currentKey,
+                    "section");
+                var candidate = normalizedBase;
+                int suffix = 2;
+                while (takenKeys.Contains(candidate))
+                {
+                    candidate = $"{normalizedBase}_{suffix}";
+                    suffix++;
+                }
+                takenKeys.Add(candidate);
+                sec.Key = candidate;
+                anySectionKeyNormalized = true;
+            }
+        }
+        if (anySectionKeyNormalized)
+        {
+            await context.SaveChangesAsync();
         }
 
         // 2b. Self-heal duplicate SectionFields within the same FormSection (same FieldId or same normalized Label+Type, plus redundant equipment fields next to equipmentDetails repeater)
@@ -629,10 +754,10 @@ public static class FastTrackFormSeeder
 
         foreach (var (rawKey, title, fieldKeys) in deduplicatedSections)
         {
-            var key = rawKey.Trim();
-            if (forbiddenSectionKeys.Contains(key)) continue;
+            var key = FieldKeyHelper.Normalize(rawKey, "section");
+            if (forbiddenSectionKeys.Contains(key) || forbiddenSectionKeys.Contains(rawKey.Trim())) continue;
             var sec = existingSections.FirstOrDefault(s =>
-                string.Equals((s.Key ?? string.Empty).Trim(), key, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(FieldKeyHelper.Normalize(s.Key, "section"), key, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals((s.Title ?? string.Empty).Trim(), title.Trim(), StringComparison.OrdinalIgnoreCase));
             if (sec == null)
             {
@@ -713,7 +838,7 @@ public static class FastTrackFormSeeder
                         {
                             FormSectionId = sec.Id,
                             FieldId = f.Id,
-                            IsRequired = fk != "callSign" && fk != "serviceArea" && fk != "exactLocation" && fk != "longitude" && fk != "latitude" && fk != "bsdNo" && fk != "antennaType" && fk != "height" && fk != "gain" && fk != "directivity" && fk != "diameter" && fk != "polarization" && fk != "beamwidth" && fk != "antennaRemarks" && key != "antennaSystem" && key != "signalReception" && key != "bsd" && key != "assistanceRequest" && key != "applicantEducation" && key != "knownByAnotherName" && key != "club" && key != "examination" && key != "radioOfficers" && key != "payment",
+                            IsRequired = fk != "callSign" && fk != "serviceArea" && fk != "exactLocation" && fk != "longitude" && fk != "latitude" && fk != "bsdNo" && fk != "antennaType" && fk != "height" && fk != "gain" && fk != "directivity" && fk != "diameter" && fk != "polarization" && fk != "beamwidth" && fk != "antennaRemarks" && key != "antenna_system" && key != "signal_reception" && key != "bsd" && key != "assistance_request" && key != "applicant_education" && key != "known_by_another_name" && key != "club" && key != "examination" && key != "radio_officers" && key != "payment",
                             OrderIndex = fieldOrder++,
                             VisibilityCondition = GetCanonicalFieldDefaultVisibilityCondition(serviceKey, fk)
                         });

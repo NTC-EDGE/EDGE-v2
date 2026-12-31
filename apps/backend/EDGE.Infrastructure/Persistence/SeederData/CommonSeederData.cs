@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using EDGE.Domain.Entities;
+using EDGE.Domain.Helpers;
 
 namespace EDGE.Infrastructure.Persistence.SeederData;
 
@@ -47,7 +48,7 @@ public static class CommonSeederData
 
     public static Dictionary<string, Field> GetFieldsPool()
     {
-        return new Dictionary<string, Field>
+        var pool = new Dictionary<string, Field>
         {
             // Core Personal / Applicant
             ["fullName"] = new() { Id = Guid.Parse("fd000000-0000-0000-0000-000000000001"), FieldType = "text", Label = "Full Legal Name", SyncBackOnSubmit = true },
@@ -341,5 +342,13 @@ public static class CommonSeederData
             ["frequencyBand"] = new() { Id = Guid.Parse("fd000000-0000-0000-0000-000000000344"), FieldType = "dropdown", Label = "Frequency Band", SyncBackOnSubmit = false, ValidationRules = @"[""< 1 GHz"",""1-3 GHz"",""3-10 GHz"",""> 10 GHz""]" },
             ["modificationScope"] = new() { Id = Guid.Parse("fd000000-0000-0000-0000-000000000345"), FieldType = "dropdown", Label = "Modification Type / Scope", SyncBackOnSubmit = false, ValidationRules = @"[""Technical (Change of Location / Equipment / Frequency / Power)"",""Technical & Administrative (Combined Name + Address / Location / Frequency / Equipment)"",""Administrative Only (Change of Name / Ownership / Clerical)""]" }
         };
+
+        var usedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (dictKey, field) in pool)
+        {
+            field.FieldKey = FieldKeyHelper.GenerateUnique(dictKey, null, usedKeys);
+        }
+
+        return pool;
     }
 }

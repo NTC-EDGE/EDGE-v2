@@ -6,18 +6,20 @@ export interface CircularDependencyCheck {
   cyclePath: string[];
 }
 
-function getAllDependencyIds(cond?: FieldCondition): string[] {
+function getAllDependencyTokens(cond?: FieldCondition): string[] {
   if (!cond) return [];
-  const ids = new Set<string>();
+  const tokens = new Set<string>();
   for (const dep of cond.fieldDependencies ?? []) {
-    if (dep.fieldId.trim().length > 0) ids.add(dep.fieldId.trim());
+    const ref = (dep.fieldKey || dep.fieldId || "").trim();
+    if (ref.length > 0) tokens.add(ref.toLowerCase());
   }
   for (const rule of cond.behaviorRules ?? []) {
     for (const dep of rule.fieldDependencies ?? []) {
-      if (dep.fieldId.trim().length > 0) ids.add(dep.fieldId.trim());
+      const ref = (dep.fieldKey || dep.fieldId || "").trim();
+      if (ref.length > 0) tokens.add(ref.toLowerCase());
     }
   }
-  return Array.from(ids);
+  return Array.from(tokens);
 }
 
 /**
@@ -31,16 +33,29 @@ export function detectCircularDependency(
 ): CircularDependencyCheck {
   const adjacency = new Map<string, string[]>();
   const labelById = new Map<string, string>();
+  const refToFieldId = new Map<string, string>();
 
   for (const f of fields) {
-    labelById.set(f.id, f.label || f.id);
+    labelById.set(f.id, f.label || f.fieldKey || f.id);
+    refToFieldId.set(f.id.trim().toLowerCase(), f.id);
+    if (typeof f.fieldKey === "string" && f.fieldKey.trim().length > 0) {
+      refToFieldId.set(f.fieldKey.trim().toLowerCase(), f.id);
+    }
+  }
+
+  for (const f of fields) {
     const cond =
       f.id === targetFieldId
         ? candidateCondition
         : f.condition ?? (f.visibilityCondition ? parseFieldCondition(f.visibilityCondition) : undefined);
-    const deps = getAllDependencyIds(cond);
-    if (deps.length > 0) {
-      adjacency.set(f.id, deps);
+    const depTokens = getAllDependencyTokens(cond);
+    const resolvedDeps: string[] = [];
+    for (const tok of depTokens) {
+      const resolvedId = refToFieldId.get(tok);
+      if (resolvedId) resolvedDeps.push(resolvedId);
+    }
+    if (resolvedDeps.length > 0) {
+      adjacency.set(f.id, resolvedDeps);
     }
   }
 
@@ -87,11 +102,16 @@ export function getDependencyOrderWarnings(
 
   const warnings: string[] = [];
   for (const dep of deps) {
-    const parentIdx = fields.findIndex((f) => f.id === dep.fieldId);
+    const depRef = (dep.fieldKey || dep.fieldId || "").trim().toLowerCase();
+    const parentIdx = fields.findIndex(
+      (f) =>
+        (typeof f.fieldKey === "string" && f.fieldKey.trim().toLowerCase() === depRef) ||
+        f.id.trim().toLowerCase() === depRef
+    );
     if (parentIdx > targetIdx) {
       const parentField = fields[parentIdx];
       warnings.push(
-        `"${parentField?.label || dep.fieldId}" appears below this field on the form. Consider moving it above so applicants answer it first.`
+        `"${parentField?.label || dep.fieldKey}" appears below this field on the form. Consider moving it above so applicants answer it first.`
       );
     }
   }

@@ -526,17 +526,17 @@ const SEMANTIC_FIELD_ALIASES: Record<string, string[]> = {
 };
 
 export function resolveFieldValue(formValues: Record<string, string>, dep: SingleDependencyRule): string | undefined {
-  if (dep.fieldId && typeof formValues[dep.fieldId] === "string") {
-    return formValues[dep.fieldId];
-  }
   if (dep.fieldKey && typeof formValues[dep.fieldKey] === "string") {
     return formValues[dep.fieldKey];
+  }
+  if (dep.fieldId && typeof formValues[dep.fieldId] === "string") {
+    return formValues[dep.fieldId];
   }
   if (dep.fieldLabel && typeof formValues[dep.fieldLabel] === "string") {
     return formValues[dep.fieldLabel];
   }
 
-  const baseKeys = [dep.fieldId, dep.fieldKey, dep.fieldLabel]
+  const baseKeys = [dep.fieldKey, dep.fieldId, dep.fieldLabel]
     .filter((k): k is string => typeof k === "string" && k.length > 0)
     .map((k) => k.toLowerCase().trim());
 
@@ -980,8 +980,8 @@ export function evaluateVisibilityCondition(
             const standaloneDeps: SingleDependencyRule[] = [];
             for (const singleDep of validDeps) {
               const targetKey = (
-                singleDep.fieldId ||
                 singleDep.fieldKey ||
+                singleDep.fieldId ||
                 singleDep.fieldLabel ||
                 ""
               )
@@ -1006,11 +1006,14 @@ export function evaluateVisibilityCondition(
             }
           }
         }
-      } else if (typeof rule.field === "string" && rule.field.trim().length > 0) {
+      } else if (
+        (typeof rule.fieldKey === "string" && rule.fieldKey.trim().length > 0) ||
+        (typeof rule.field === "string" && rule.field.trim().length > 0)
+      ) {
         if (!context.formValues) return false;
         const singleDep: SingleDependencyRule = {
-          fieldId: rule.field.trim(),
           fieldKey: typeof rule.fieldKey === "string" ? rule.fieldKey.trim() : undefined,
+          fieldId: typeof rule.field === "string" ? rule.field.trim() : undefined,
           fieldLabel: typeof rule.fieldLabel === "string" ? rule.fieldLabel.trim() : undefined,
           operator: typeof rule.operator === "string" ? rule.operator : "equals",
           value: rule.value,
@@ -1143,10 +1146,13 @@ export function extractFieldDependencyRules(
             }
           }
         }
-      } else if (typeof rule.field === "string" && rule.field.trim().length > 0) {
+      } else if (
+        (typeof rule.fieldKey === "string" && rule.fieldKey.trim().length > 0) ||
+        (typeof rule.field === "string" && rule.field.trim().length > 0)
+      ) {
         deps.push({
-          fieldId: rule.field.trim(),
           fieldKey: typeof rule.fieldKey === "string" ? rule.fieldKey.trim() : undefined,
+          fieldId: typeof rule.field === "string" ? rule.field.trim() : undefined,
           fieldLabel: typeof rule.fieldLabel === "string" ? rule.fieldLabel.trim() : undefined,
           operator: typeof rule.operator === "string" ? rule.operator : "equals",
           value: rule.value,
@@ -1437,15 +1443,25 @@ export function resolveEffectiveFieldPolicy(
         const parsedDeps: SingleDependencyRule[] = [];
         for (const depItem of rawDeps) {
           if (!isRecord(depItem)) continue;
+          const fKey =
+            typeof depItem["fieldKey"] === "string" && depItem["fieldKey"].trim().length > 0
+              ? depItem["fieldKey"].trim()
+              : undefined;
           const fId =
             typeof depItem["fieldId"] === "string"
               ? depItem["fieldId"].trim()
               : typeof depItem["field"] === "string"
               ? depItem["field"].trim()
               : undefined;
-          if (fId && fId.length > 0) {
+          const fLabel =
+            typeof depItem["fieldLabel"] === "string" && depItem["fieldLabel"].trim().length > 0
+              ? depItem["fieldLabel"].trim()
+              : undefined;
+          if ((fKey && fKey.length > 0) || (fId && fId.length > 0) || (fLabel && fLabel.length > 0)) {
             parsedDeps.push({
+              fieldKey: fKey,
               fieldId: fId,
+              fieldLabel: fLabel,
               operator: typeof depItem["operator"] === "string" ? depItem["operator"] : "equals",
               value: depItem["value"],
             });
@@ -1742,6 +1758,11 @@ export function buildInstanceEvaluationValues(
     if (field.fieldId) {
       next[field.fieldId] = instVal;
       next[field.fieldId.toLowerCase()] = instVal;
+    }
+    if (typeof field.fieldKey === "string" && field.fieldKey.trim().length > 0) {
+      const fKey = field.fieldKey.trim();
+      next[fKey] = instVal;
+      next[fKey.toLowerCase()] = instVal;
     }
     if (field.label) {
       next[field.label] = instVal;

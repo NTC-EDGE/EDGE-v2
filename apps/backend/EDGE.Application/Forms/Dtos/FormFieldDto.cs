@@ -8,6 +8,8 @@ using EDGE.Domain.Enums;
 
 namespace EDGE.Application.Forms.Dtos;
 
+public sealed record FormFieldKeyEntryDto(Guid FieldId, string FieldKey, string Label);
+
 public class FormFieldOptionDto
 {
     public string? Id { get; set; }
@@ -18,9 +20,13 @@ public class FormFieldOptionDto
 public class FormFieldDto
 {
     /// <summary>
-    /// The FieldId (GUID) — the frontend sends this back as the key in form submission payloads.
+    /// The FieldId (GUID) — relational database identifier for form submission values.
     /// </summary>
     public Guid FieldId { get; set; }
+    /// <summary>
+    /// Deterministic, human-readable, conflict-free key (lowercase snake_case) referenced by validation & visibility rules.
+    /// </summary>
+    public string FieldKey { get; set; } = string.Empty;
     public string Label { get; set; } = string.Empty;
     public string Type { get; set; } = string.Empty;
     public bool IsRequired { get; set; }
@@ -148,6 +154,7 @@ public class FormFieldDto
         return new FormFieldDto
         {
             FieldId = sf.FieldId,
+            FieldKey = sf.Field?.FieldKey ?? string.Empty,
             Label = label,
             Type = type,
             IsRequired = isRequired,

@@ -227,9 +227,13 @@ public static class ConditionalComputationRuleEvaluator
         var key = pred.TryGetProperty("key", out var keyEl) && keyEl.ValueKind == JsonValueKind.String
             ? keyEl.GetString()?.Trim()
             : null;
+        var fieldKey = pred.TryGetProperty("fieldKey", out var fKeyEl) && fKeyEl.ValueKind == JsonValueKind.String
+            ? fKeyEl.GetString()?.Trim()
+            : null;
         var fieldId = pred.TryGetProperty("fieldId", out var fidEl) && fidEl.ValueKind == JsonValueKind.String
             ? fidEl.GetString()?.Trim()
             : null;
+        var effectiveKey = !string.IsNullOrWhiteSpace(fieldKey) ? fieldKey : key;
         var columnKey = pred.TryGetProperty("columnKey", out var colEl) && colEl.ValueKind == JsonValueKind.String
             ? colEl.GetString()?.Trim()
             : null;
@@ -270,7 +274,7 @@ public static class ConditionalComputationRuleEvaluator
         decimal? minVal = TryReadDecimalProperty(pred, "min");
         decimal? maxVal = TryReadDecimalProperty(pred, "max");
 
-        var actualValues = ResolvePredicateValues(source, key, fieldId, columnKey, request);
+        var actualValues = ResolvePredicateValues(source, effectiveKey, fieldId, columnKey, request);
         if (actualValues.Count > 1)
         {
             return op switch
@@ -414,6 +418,10 @@ public static class ConditionalComputationRuleEvaluator
 
         if (source == "field")
         {
+            if (!string.IsNullOrWhiteSpace(key) && ctx?.RawFieldValuesByKey != null)
+            {
+                if (ctx.RawFieldValuesByKey.TryGetValue(key, out var byKey)) return byKey;
+            }
             if (!string.IsNullOrWhiteSpace(fieldId) && ctx?.RawFieldValuesById != null &&
                 ctx.RawFieldValuesById.TryGetValue(fieldId, out var byId))
             {
@@ -421,7 +429,6 @@ public static class ConditionalComputationRuleEvaluator
             }
             if (!string.IsNullOrWhiteSpace(key) && ctx?.RawFieldValuesByKey != null)
             {
-                if (ctx.RawFieldValuesByKey.TryGetValue(key, out var byKey)) return byKey;
                 var norm = NormalizeAlphaNum(key);
                 foreach (var kvp in ctx.RawFieldValuesByKey)
                 {

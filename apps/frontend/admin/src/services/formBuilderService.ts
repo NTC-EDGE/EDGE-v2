@@ -4,12 +4,18 @@ import { ServiceCategory, ServiceItem, ServiceVariantItem } from './catalogServi
 
 export interface FormFieldApiDto {
   fieldId: string;
+  fieldKey?: string;
   label: string;
   type: string;
   isRequired: boolean;
   orderIndex: number;
   validationRules?: string;
   visibilityCondition?: string;
+}
+
+export interface FormFieldKeyEntryApiDto {
+  fieldId: string;
+  fieldKey: string;
 }
 
 export interface FormSectionApiDto {
@@ -146,9 +152,17 @@ export function useFormBuilderService() {
       (key: unknown) =>
         typeof key === 'string' &&
         (key.includes('/api/v2/fees/variants/') ||
-          key.includes('/api/v2/fees/computation-rules/')),
+          key.includes('/api/v2/fees/computation-rules/') ||
+          key.includes('/api/v2/forms/field-keys')),
       undefined,
       { revalidate: true }
+    );
+  };
+
+  const useGlobalFieldKeys = (enabled = true) => {
+    return useQuery<FormApiResponse<FormFieldKeyEntryApiDto[]>>(
+      enabled ? '/api/v2/forms/field-keys' : null,
+      { revalidateOnFocus: false, dedupingInterval: 15000 }
     );
   };
 
@@ -272,7 +286,9 @@ export function useFormBuilderService() {
   };
 
   const createForm = async (request: CreateFormRequest): Promise<FormApiDto> => {
-    return post<FormApiDto, CreateFormRequest>('/api/v2/forms', request);
+    const res = await post<FormApiDto, CreateFormRequest>('/api/v2/forms', request);
+    invalidateFeeRuleCaches();
+    return res;
   };
 
   const updateForm = async (id: string, request: UpdateFormRequest): Promise<FormApiResponse<FormApiDto>> => {
@@ -288,7 +304,9 @@ export function useFormBuilderService() {
   };
 
   const duplicateForm = async (id: string, version?: string): Promise<FormApiResponse<FormApiDto>> => {
-    return post<FormApiResponse<FormApiDto>, DuplicateFormRequest>(`/api/v2/forms/${id}/duplicate`, { id, version });
+    const res = await post<FormApiResponse<FormApiDto>, DuplicateFormRequest>(`/api/v2/forms/${id}/duplicate`, { id, version });
+    if (res.succeeded) invalidateFeeRuleCaches();
+    return res;
   };
 
   const activateForm = async (id: string): Promise<FormApiResponse<FormApiDto>> => {
@@ -339,6 +357,7 @@ export function useFormBuilderService() {
     useForms,
     useFormSummaries,
     useFormFilterOptions,
+    useGlobalFieldKeys,
     useFormById,
     useFormByServiceId,
     getFormById,

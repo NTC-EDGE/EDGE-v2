@@ -53,6 +53,12 @@ public static class FormEndpoints
             .WithDescription("Retrieves lightweight category and service options on demand without service contract payloads.")
             .Produces<EDGE.Application.Common.Models.ApiResponse<FormFilterOptionsDto>>(StatusCodes.Status200OK);
 
+        forms.MapGet("/field-keys", GetActiveFieldKeys)
+            .WithName("GetActiveFieldKeys")
+            .WithSummary("Get all active field keys for Form Builder uniqueness checks")
+            .WithDescription("Retrieves active FieldId + FieldKey pairs across all forms so the Form Builder can prevent cross-form key conflicts before saving.")
+            .Produces<EDGE.Application.Common.Models.ApiResponse<List<FormFieldKeyEntryDto>>>(StatusCodes.Status200OK);
+
         forms.MapGet("/{id:guid}/workspace", GetFormWorkspace)
             .WithName("GetFormWorkspace")
             .WithSummary("Get complete Form Builder workspace payload by ID")
@@ -99,8 +105,15 @@ public static class FormEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        return Results.Created($"/api/v2/forms/{result.FormId}", result);
+        try
+        {
+            var result = await mediator.Send(command);
+            return Results.Created($"/api/v2/forms/{result.FormId}", result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<FormDto>.Fail(ex.Message));
+        }
     }
 
     [Authorize]
@@ -142,6 +155,15 @@ public static class FormEndpoints
     }
 
     [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> GetActiveFieldKeys(
+        EDGE.Application.Common.Interfaces.IFormRepository formRepository,
+        CancellationToken cancellationToken)
+    {
+        var keys = await formRepository.GetAllActiveFieldKeysAsync(cancellationToken);
+        return Results.Ok(EDGE.Application.Common.Models.ApiResponse<List<FormFieldKeyEntryDto>>.Success(keys));
+    }
+
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> GetFormWorkspace(Guid id, IMediator mediator)
     {
         var result = await mediator.Send(new GetFormWorkspaceQuery(id));
@@ -173,13 +195,20 @@ public static class FormEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        if (result.IsNotFound)
+        try
         {
-            return Results.NotFound(result);
-        }
+            var result = await mediator.Send(command);
+            if (result.IsNotFound)
+            {
+                return Results.NotFound(result);
+            }
 
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<FormDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.SystemAdmin)]
@@ -195,13 +224,20 @@ public static class FormEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        if (result.IsNotFound)
+        try
         {
-            return Results.NotFound(result);
-        }
+            var result = await mediator.Send(command);
+            if (result.IsNotFound)
+            {
+                return Results.NotFound(result);
+            }
 
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<FormDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.SystemAdmin)]
@@ -245,12 +281,19 @@ public static class FormEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        if (result.IsNotFound)
+        try
         {
-            return Results.NotFound(result);
-        }
+            var result = await mediator.Send(command);
+            if (result.IsNotFound)
+            {
+                return Results.NotFound(result);
+            }
 
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<FormDto>.Fail(ex.Message));
+        }
     }
 }

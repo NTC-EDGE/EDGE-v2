@@ -188,6 +188,19 @@ export function GeneralFilingDetailsStep({
     });
 
     const schemaFields = (effectiveForm?.sections || []).flatMap((s) => s.fields || []);
+    // Mirror field values under each schema field's deterministic fieldKey so fieldKey-based rules resolve cleanly
+    for (const sf of schemaFields) {
+      if (typeof sf.fieldKey !== "string" || sf.fieldKey.trim().length === 0) continue;
+      const fKey = sf.fieldKey.trim();
+      const fid = sf.fieldId || sf.id || "";
+      const val =
+        (fid ? record[fid] ?? record[fid.toLowerCase().trim()] : undefined) ??
+        (sf.label ? record[sf.label] ?? record[sf.label.toLowerCase().trim()] : undefined);
+      if (val !== undefined) {
+        record[fKey] = val;
+        record[fKey.toLowerCase()] = val;
+      }
+    }
     const hasSchemaField = (guid: string, keywords: string[]) =>
       schemaFields.some((f) => {
         const fid = (f.fieldId || f.id || "").toLowerCase().trim();

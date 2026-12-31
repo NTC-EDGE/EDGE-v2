@@ -64,7 +64,8 @@ public record ConnectedFormFieldSummaryDto(
     string SectionTitle,
     List<string> Options,
     List<ConnectedFieldOptionDto>? OptionItems = null,
-    List<ConnectedRepeaterColumnDto>? RepeaterColumns = null
+    List<ConnectedRepeaterColumnDto>? RepeaterColumns = null,
+    string? FieldKey = null
 );
 
 public record VariantElementOptionDto(
@@ -82,7 +83,8 @@ public record FormRuleSyncIssueDto(
     string? FieldLabel,
     string? ColumnKey,
     string? ReferencedValue,
-    string Message
+    string Message,
+    string? FieldKey = null
 );
 
 public record FormRuleSyncStatusDto(
@@ -124,5 +126,6 @@ public record FormFieldFeeRuleLinkDto(
     Guid ServiceVariantId,
     string? VariantName,
     List<string> ReferencedValues,
-    string? ColumnKey = null
+    string? ColumnKey = null,
+    string? FieldKey = null
 );

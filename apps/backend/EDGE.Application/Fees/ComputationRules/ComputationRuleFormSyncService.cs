@@ -16,7 +16,8 @@ public sealed record FormFieldSnapshotEntry(
     string Label,
     string FieldType,
     List<ConnectedFieldOptionDto> Options,
-    Dictionary<string, List<ConnectedFieldOptionDto>> RepeaterColumnOptions
+    Dictionary<string, List<ConnectedFieldOptionDto>> RepeaterColumnOptions,
+    string? FieldKey = null
 );
 
 public sealed record FormRuleSyncSnapshot(
@@ -271,10 +272,32 @@ public sealed class ComputationRuleFormSyncService : IComputationRuleFormSyncSer
                         : "signal";
                     if (source != "field") continue;
 
+                    var fieldKeyStr = pred.TryGetProperty("fieldKey", out var fkEl) && fkEl.ValueKind == JsonValueKind.String
+                        ? fkEl.GetString()?.Trim()
+                        : null;
                     var fieldIdStr = pred.TryGetProperty("fieldId", out var fidEl) && fidEl.ValueKind == JsonValueKind.String
                         ? fidEl.GetString()?.Trim()
                         : null;
-                    if (string.IsNullOrWhiteSpace(fieldIdStr) || !Guid.TryParse(fieldIdStr, out var parsedFieldId))
+
+                    Guid parsedFieldId = Guid.Empty;
+                    FormFieldSnapshotEntry? matchedSnapByKey = null;
+                    if (!string.IsNullOrWhiteSpace(fieldKeyStr))
+                    {
+                        matchedSnapByKey = fieldMap.Values.FirstOrDefault(s =>
+                            !string.IsNullOrWhiteSpace(s.FieldKey) &&
+                            string.Equals(s.FieldKey, fieldKeyStr, StringComparison.OrdinalIgnoreCase));
+                        if (matchedSnapByKey != null)
+                        {
+                            parsedFieldId = matchedSnapByKey.FieldId;
+                        }
+                    }
+
+                    if (parsedFieldId == Guid.Empty && !string.IsNullOrWhiteSpace(fieldIdStr))
+                    {
+                        Guid.TryParse(fieldIdStr, out parsedFieldId);
+                    }
+
+                    if (parsedFieldId == Guid.Empty && string.IsNullOrWhiteSpace(fieldKeyStr))
                     {
                         continue;
                     }
@@ -286,21 +309,23 @@ public sealed class ComputationRuleFormSyncService : IComputationRuleFormSyncSer
                         ? (opEl.GetString() ?? "equals").Trim().ToLowerInvariant()
                         : "equals";
 
-                    if (!fieldMap.TryGetValue(parsedFieldId, out var fieldSnap))
+                    var fieldSnap = matchedSnapByKey ?? (parsedFieldId != Guid.Empty && fieldMap.TryGetValue(parsedFieldId, out var byIdSnap) ? byIdSnap : null);
+                    if (fieldSnap == null)
                     {
                         var fallbackLabel = pred.TryGetProperty("key", out var kEl) && kEl.ValueKind == JsonValueKind.String
                             ? kEl.GetString()
-                            : fieldIdStr;
+                            : (fieldKeyStr ?? fieldIdStr);
                         issues.Add(new FormRuleSyncIssueDto(
                             Severity: "Error",
                             Code: "MissingField",
                             RuleId: rule.Id,
                             RuleName: rule.RuleName,
-                            FieldId: parsedFieldId,
+                            FieldId: parsedFieldId != Guid.Empty ? parsedFieldId : null,
                             FieldLabel: fallbackLabel,
                             ColumnKey: columnKey,
                             ReferencedValue: null,
-                            Message: $"Rule '{rule.RuleName}' references removed or hidden field '{fallbackLabel}'."
+                            Message: $"Rule '{rule.RuleName}' references removed or hidden field '{fallbackLabel}'.",
+                            FieldKey: fieldKeyStr
                         ));
                         continue;
                     }
@@ -523,7 +548,8 @@ public sealed class ComputationRuleFormSyncService : IComputationRuleFormSyncSer
                     Label: dto.Label,
                     FieldType: dto.Type,
                     Options: opts,
-                    RepeaterColumnOptions: colOptMap
+                    RepeaterColumnOptions: colOptMap,
+                    FieldKey: !string.IsNullOrWhiteSpace(dto.FieldKey) ? dto.FieldKey : null
                 );
             }
         }

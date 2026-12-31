@@ -63,4 +63,5 @@ public interface IFormRepository
     Task<Dictionary<Guid, (int LinkedVariantsCount, List<Guid> CustomizedVariantIds)>> GetBatchVariantMetadataForServicesAsync(
         IEnumerable<Guid> serviceIds,
         CancellationToken cancellationToken = default);
+    Task<List<FormFieldKeyEntryDto>> GetAllActiveFieldKeysAsync(CancellationToken cancellationToken = default);
 }

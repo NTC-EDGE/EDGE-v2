@@ -249,8 +249,15 @@ public static class ServiceVariantEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        try
+        {
+            var result = await mediator.Send(command);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<EDGE.Application.Forms.Dtos.FormDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.ReadServices)]
@@ -307,8 +314,15 @@ public static class ServiceVariantEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        try
+        {
+            var result = await mediator.Send(command);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<EDGE.Application.Forms.Dtos.FormDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.SystemAdmin)]
@@ -325,8 +339,15 @@ public static class ServiceVariantEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        try
+        {
+            var result = await mediator.Send(command);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<EDGE.Application.Forms.Dtos.FormDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.SystemAdmin)]

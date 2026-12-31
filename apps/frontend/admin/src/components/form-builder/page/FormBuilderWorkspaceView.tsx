@@ -94,6 +94,7 @@ export function FormBuilderWorkspaceView(props: {
   onSaveAndExit: () => void;
   onDiscardAndExit: () => void;
   onDeleteFormConfirm: () => void;
+  globalFieldKeyMap?: ReadonlyMap<string, string>;
 }) {
   const {
     activeForm,
@@ -335,6 +336,7 @@ export function FormBuilderWorkspaceView(props: {
                 onSelectField={props.onSelectField}
                 onRequestSetActive={requestActivateVersion}
                 selectedVariant={selectedVariant}
+                globalFieldKeyMap={props.globalFieldKeyMap}
               />
             </div>
           </div>

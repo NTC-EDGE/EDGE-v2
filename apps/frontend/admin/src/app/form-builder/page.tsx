@@ -56,6 +56,20 @@ function FormBuilderContent() {
     shouldLoadFilterOptions,
   });
 
+  const { data: globalFieldKeysRes } = catalog.formService.useGlobalFieldKeys(view === "builder");
+  const globalFieldKeyMap = useMemo(() => {
+    const map = new Map<string, string>();
+    const entries = globalFieldKeysRes?.data;
+    if (Array.isArray(entries)) {
+      for (const entry of entries) {
+        if (typeof entry.fieldKey === "string" && entry.fieldKey.trim().length > 0) {
+          map.set(entry.fieldKey.trim().toLowerCase(), entry.fieldId);
+        }
+      }
+    }
+    return map;
+  }, [globalFieldKeysRes]);
+
   const lifecycle = useFormPersistenceAndLifecycle({
     activeForm,
     masterBaseForm,
@@ -107,6 +121,7 @@ function FormBuilderContent() {
     setIsUnsavedDialogOpen,
     setBlockedDeletion,
     isDirty,
+    globalFieldKeyMap,
   });
 
   const saveNav = useFormSaveAndNavigation({
@@ -133,6 +148,7 @@ function FormBuilderContent() {
     currentFormVariants: catalog.currentFormVariants,
     customizedVariantNames: catalog.customizedVariantNames,
     masterBaseForm,
+    globalFieldKeyMap,
   });
 
   useEffect(() => {
@@ -237,6 +253,7 @@ function FormBuilderContent() {
         onSaveAndExit={saveNav.handleSaveAndExit}
         onDiscardAndExit={saveNav.handleDiscardAndExit}
         onDeleteFormConfirm={lifecycle.handleDeleteFormConfirm}
+        globalFieldKeyMap={globalFieldKeyMap}
       />
     );
   }

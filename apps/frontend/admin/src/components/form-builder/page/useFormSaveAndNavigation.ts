@@ -1,6 +1,7 @@
 import { useCallback, useState, MutableRefObject } from "react";
 import { FormSchema, ServiceVariantToolbarItem, SharedChangesImpact } from "../types";
 import { isRecord, isFormSchema } from "../utils/fieldDefaults";
+import { findFieldKeyConflict } from "../utils/fieldKeyUtils";
 import { convertBackendFormToSchema } from "../utils/schemaFromBackend";
 import { convertSchemaToBackendSections } from "../utils/schemaToBackend";
 import {
@@ -47,6 +48,7 @@ export function useFormSaveAndNavigation(params: {
   currentFormVariants?: ServiceVariantToolbarItem[];
   customizedVariantNames?: string[];
   masterBaseForm?: FormSchema | null;
+  globalFieldKeyMap?: ReadonlyMap<string, string>;
 }) {
   const {
     activeForm,
@@ -72,6 +74,7 @@ export function useFormSaveAndNavigation(params: {
     currentFormVariants = [],
     customizedVariantNames = [],
     masterBaseForm,
+    globalFieldKeyMap,
   } = params;
   const { getFormById, getVariantForm, createForm, updateForm, saveVariantForm } = formService;
 
@@ -93,6 +96,20 @@ export function useFormSaveAndNavigation(params: {
       formToSave: FormSchema,
       propagateToCustomizedVariants = false
     ): Promise<{ success: boolean; message: string; form: FormSchema }> => {
+      // Pre-validate every field's deterministic FieldKey before hitting the API
+      for (const f of formToSave.fields) {
+        if (f.type === "section-header") continue;
+        const conflict = findFieldKeyConflict(f.fieldKey, f.id, formToSave.fields, globalFieldKeyMap);
+        if (conflict !== null) {
+          setSelectedFieldId(f.id);
+          return {
+            success: false,
+            message: `Field "${f.label || f.fieldKey || f.id}": ${conflict.message}`,
+            form: formToSave,
+          };
+        }
+      }
+
       setIsSaving(true);
       try {
         // 1. Dedicated Per-Service-Variant Save Flow (`PUT /api/v2/service-variants/{variantId}/form`)
@@ -289,6 +306,8 @@ export function useFormSaveAndNavigation(params: {
       selectedVariant,
       backendServiceVariants,
       masterBaseForm,
+      globalFieldKeyMap,
+      setSelectedFieldId,
     ]
   );
 

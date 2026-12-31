@@ -292,8 +292,8 @@ public class FormContractAndSeederTests
         var ntc109 = formDefs.FirstOrDefault(f => f.ServiceKey.Equals("NTC_1_09", StringComparison.OrdinalIgnoreCase));
         ntc109.Should().NotBeNull("NTC_1_09 form definition must exist in seeded forms.");
 
-        var stationSection = ntc109!.Sections.FirstOrDefault(s => s.Key.Equals("stationEquipment", StringComparison.OrdinalIgnoreCase));
-        stationSection.Should().NotBeNull("stationEquipment section must exist in NTC_1_09 form.");
+        var stationSection = ntc109!.Sections.FirstOrDefault(s => s.Key.Equals("station_equipment", StringComparison.OrdinalIgnoreCase));
+        stationSection.Should().NotBeNull("station_equipment section must exist in NTC_1_09 form.");
 
         stationSection!.FieldKeys.Should().Contain(new[] { "noOfYears", "preferredCallSign", "callSign" });
         stationSection!.FieldKeys.Should().ContainInOrder(new[]
@@ -317,8 +317,8 @@ public class FormContractAndSeederTests
         var ntc109 = formDefs.FirstOrDefault(f => f.ServiceKey.Equals("NTC_1_09", StringComparison.OrdinalIgnoreCase));
         ntc109.Should().NotBeNull("NTC_1_09 form definition must exist in seeded forms.");
 
-        var stationSection = ntc109!.Sections.FirstOrDefault(s => s.Key.Equals("stationEquipment", StringComparison.OrdinalIgnoreCase));
-        stationSection.Should().NotBeNull("stationEquipment section must exist in NTC_1_09 form.");
+        var stationSection = ntc109!.Sections.FirstOrDefault(s => s.Key.Equals("station_equipment", StringComparison.OrdinalIgnoreCase));
+        stationSection.Should().NotBeNull("station_equipment section must exist in NTC_1_09 form.");
 
         stationSection!.FieldKeys.Should().ContainInOrder(new[]
         {
@@ -428,7 +428,7 @@ public class FormContractAndSeederTests
         await FastTrackSeeder.SeedAsync(context);
 
         var ntc101Form = await context.Forms.FirstAsync(f => f.Key == "NTC_1_01");
-        var existingSection = await context.FormSections.FirstAsync(s => s.FormId == ntc101Form.Id && s.Key == "educationalBackground");
+        var existingSection = await context.FormSections.FirstAsync(s => s.FormId == ntc101Form.Id && s.Key == "educational_background");
 
         // 1. Simulate a duplicate FormSection where the original has 0 fields and the duplicate has fields
         var existingSfs = await context.SectionFields.Where(sf => sf.FormSectionId == existingSection.Id).ToListAsync();
@@ -479,7 +479,7 @@ public class FormContractAndSeederTests
         // Assert: Duplicate section was cleaned up and fields were preserved on the kept section
         var sectionsFor101 = await context.FormSections
             .IgnoreQueryFilters()
-            .Where(s => s.FormId == ntc101Form.Id && s.Key.Trim().ToLower() == "educationalbackground")
+            .Where(s => s.FormId == ntc101Form.Id && s.Key.Trim().ToLower() == "educational_background")
             .ToListAsync();
         sectionsFor101.Should().HaveCount(1);
 

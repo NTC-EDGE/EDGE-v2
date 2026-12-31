@@ -1,5 +1,6 @@
-import { FieldCondition, FieldType, FormField } from "../types";
+import { FieldCondition, FieldDependencyRule, FieldType, FormField } from "../types";
 import { createDefaultField, generateId } from "./fieldDefaults";
+import { buildUsedFieldKeySet, deriveUniqueFieldKey, findSectionKeyForField } from "./fieldKeyUtils";
 import { parseFieldCondition } from "./fieldParsers";
 import { detectCircularDependency } from "./conditionGraph";
 import { deleteFieldWithSection } from "./variantConditionUtils";
@@ -28,10 +29,32 @@ function normOptionToken(val: string | undefined): string {
   return (val ?? "").trim().toLowerCase();
 }
 
+function getParentRefKey(fields: readonly FormField[], parentFieldId: string): string {
+  const parent = fields.find((f) => f.id === parentFieldId);
+  if (parent && typeof parent.fieldKey === "string" && parent.fieldKey.trim().length > 0) {
+    return parent.fieldKey.trim();
+  }
+  return parentFieldId;
+}
+
+function depMatchesParent(
+  dep: FieldDependencyRule,
+  parentFieldId: string,
+  parentFieldKey?: string
+): boolean {
+  const depRef = (dep.fieldKey || dep.fieldId || "").trim().toLowerCase();
+  if (depRef.length === 0) return false;
+  if (depRef === parentFieldId.trim().toLowerCase()) return true;
+  if (parentFieldKey && depRef === parentFieldKey.trim().toLowerCase()) return true;
+  if (dep.fieldId && dep.fieldId.trim().toLowerCase() === parentFieldId.trim().toLowerCase()) return true;
+  return false;
+}
+
 function matchesParentOptionDependency(
   field: FormField,
   parentFieldId: string,
-  optionValue: string
+  optionValue: string,
+  parentFieldKey?: string
 ): boolean {
   const cond = getEffectiveCondition(field);
   if (!cond?.fieldDependencies || cond.fieldDependencies.length === 0) return false;
@@ -40,7 +63,7 @@ function matchesParentOptionDependency(
 
   return cond.fieldDependencies.some(
     (dep) =>
-      dep.fieldId === parentFieldId &&
+      depMatchesParent(dep, parentFieldId, parentFieldKey) &&
       dep.operator === "equals" &&
       normOptionToken(dep.value) === targetVal
   );
@@ -74,13 +97,14 @@ export function getOptionBranchItems(
   const matchedFields: FormField[] = [];
   const matchedSections: OptionBranchSectionItem[] = [];
   const sectionChildIds = new Set<string>();
+  const parentFieldKey = fields.find((f) => f.id === parentFieldId)?.fieldKey;
 
   for (let i = 0; i < fields.length; i++) {
     const f = fields[i];
     if (!f || f.id === parentFieldId) continue;
 
     if (f.type === "section-header") {
-      if (matchesParentOptionDependency(f, parentFieldId, optionValue)) {
+      if (matchesParentOptionDependency(f, parentFieldId, optionValue, parentFieldKey)) {
         const end = getSectionBlockEnd(fields, i);
         const children = fields.slice(i + 1, end);
         for (const c of children) {
@@ -100,7 +124,7 @@ export function getOptionBranchItems(
       continue;
     }
     if (sectionChildIds.has(f.id)) continue;
-    if (matchesParentOptionDependency(f, parentFieldId, optionValue)) {
+    if (matchesParentOptionDependency(f, parentFieldId, optionValue, parentFieldKey)) {
       matchedFields.push(f);
     }
   }
@@ -148,17 +172,26 @@ export function addFieldForOption(
   parentFieldId: string,
   optionValue: string,
   fieldType: FieldType,
-  selectedVariant?: string
+  selectedVariant?: string,
+  globalKeyToFieldId?: ReadonlyMap<string, string>
 ): { fields: FormField[]; newFieldId: string } {
   const parentIdx = fields.findIndex((f) => f.id === parentFieldId);
+  const parentRefKey = getParentRefKey(fields, parentFieldId);
+  const parentFieldKey = fields[parentIdx]?.fieldKey;
   const newField = createDefaultField(fieldType);
+  const usedKeys = buildUsedFieldKeySet(fields, globalKeyToFieldId);
+  const sectionKey = findSectionKeyForField(fields, parentFieldId);
+  const uniqueFieldKey =
+    fieldType === "section-header"
+      ? undefined
+      : deriveUniqueFieldKey(newField.fieldKey || newField.label, sectionKey, usedKeys);
   const isVariantScoped = Boolean(selectedVariant && selectedVariant !== "ALL");
 
   const condition: FieldCondition = {
     ...(isVariantScoped && selectedVariant ? { variants: [selectedVariant] } : {}),
     fieldDependencies: [
       {
-        fieldId: parentFieldId,
+        fieldKey: parentRefKey,
         operator: "equals",
         value: optionValue,
       },
@@ -167,6 +200,7 @@ export function addFieldForOption(
 
   const stampedField: FormField = {
     ...newField,
+    fieldKey: uniqueFieldKey,
     condition,
     visibilityCondition: JSON.stringify(condition),
   };
@@ -183,7 +217,7 @@ export function addFieldForOption(
   // Group after existing branch fields for this option inside the same enclosing section
   for (let i = parentIdx + 1; i < enclosingEnd; i++) {
     const candidate = fields[i];
-    if (candidate && matchesParentOptionDependency(candidate, parentFieldId, optionValue)) {
+    if (candidate && matchesParentOptionDependency(candidate, parentFieldId, optionValue, parentFieldKey)) {
       insertIdx = i + 1;
     }
   }
@@ -194,7 +228,7 @@ export function addFieldForOption(
 
 /**
  * Adds a new conditional Section (`section-header` + optional starter field) triggered by
- * `(parentFieldId === optionValue)` placed cleanly AFTER the dropdown's enclosing section
+ * `(parentFieldKey === optionValue)` placed cleanly AFTER the dropdown's enclosing section
  * so sibling fields in the dropdown's section are never split or stolen!
  */
 export function addSectionForOption(
@@ -202,9 +236,15 @@ export function addSectionForOption(
   parentFieldId: string,
   optionValue: string,
   sectionTitle: string,
-  options?: { starterFieldType?: FieldType; selectedVariant?: string }
+  options?: {
+    starterFieldType?: FieldType;
+    selectedVariant?: string;
+    globalKeyToFieldId?: ReadonlyMap<string, string>;
+  }
 ): { fields: FormField[]; sectionHeaderId: string; starterFieldId?: string } {
   const parentIdx = fields.findIndex((f) => f.id === parentFieldId);
+  const parentRefKey = getParentRefKey(fields, parentFieldId);
+  const parentFieldKey = fields[parentIdx]?.fieldKey;
   const cleanTitle = sectionTitle.trim() || `${optionValue} Details`;
   const sectionKey =
     cleanTitle
@@ -217,7 +257,7 @@ export function addSectionForOption(
     ...(isVariantScoped && options?.selectedVariant ? { variants: [options.selectedVariant] } : {}),
     fieldDependencies: [
       {
-        fieldId: parentFieldId,
+        fieldKey: parentRefKey,
         operator: "equals",
         value: optionValue,
       },
@@ -242,6 +282,8 @@ export function addSectionForOption(
 
   if (options?.starterFieldType && options.starterFieldType !== "section-header") {
     const starter = createDefaultField(options.starterFieldType);
+    const usedKeys = buildUsedFieldKeySet(fields, options.globalKeyToFieldId);
+    starter.fieldKey = deriveUniqueFieldKey(starter.fieldKey || starter.label, sectionKey, usedKeys);
     starterFieldId = starter.id;
     blockToInsert.push(starter);
   }
@@ -259,7 +301,7 @@ export function addSectionForOption(
     const secHeader = fields[insertIdx];
     const cond = secHeader ? getEffectiveCondition(secHeader) : undefined;
     const belongsToSameDropdown = Boolean(
-      cond?.fieldDependencies?.some((d) => d.fieldId === parentFieldId)
+      cond?.fieldDependencies?.some((d) => depMatchesParent(d, parentFieldId, parentFieldKey))
     );
     if (!belongsToSameDropdown) break;
     insertIdx = getSectionBlockEnd(fields, insertIdx);
@@ -275,20 +317,26 @@ export function addSectionForOption(
 export function addFieldInsideBranchSection(
   fields: FormField[],
   sectionHeaderId: string,
-  fieldType: FieldType
+  fieldType: FieldType,
+  globalKeyToFieldId?: ReadonlyMap<string, string>
 ): { fields: FormField[]; newFieldId: string } | null {
   const headerIdx = fields.findIndex((f) => f.id === sectionHeaderId && f.type === "section-header");
   if (headerIdx < 0) return null;
 
   const insertIdx = getSectionBlockEnd(fields, headerIdx);
   const newField = createDefaultField(fieldType);
+  if (fieldType !== "section-header") {
+    const usedKeys = buildUsedFieldKeySet(fields, globalKeyToFieldId);
+    const secKey = fields[headerIdx]?.sectionKey || fields[headerIdx]?.sectionTitle || fields[headerIdx]?.label;
+    newField.fieldKey = deriveUniqueFieldKey(newField.fieldKey || newField.label, secKey, usedKeys);
+  }
   const nextFields = [...fields];
   nextFields.splice(insertIdx, 0, newField);
   return { fields: nextFields, newFieldId: newField.id };
 }
 
 /**
- * Links an already-existing field or section header to `(parentFieldId === optionValue)`.
+ * Links an already-existing field or section header to `(parentFieldKey === optionValue)`.
  * Rejects circular dependencies safely.
  */
 export function linkExistingItemToOption(
@@ -303,18 +351,20 @@ export function linkExistingItemToOption(
   const target = fields.find((f) => f.id === targetId);
   if (!target) return { fields };
 
+  const parentRefKey = getParentRefKey(fields, parentFieldId);
+  const parentFieldKey = fields.find((f) => f.id === parentFieldId)?.fieldKey;
   const existingCond = getEffectiveCondition(target) ?? {};
   const existingDeps = existingCond.fieldDependencies ?? [];
   const alreadyLinked = existingDeps.some(
     (d) =>
-      d.fieldId === parentFieldId &&
+      depMatchesParent(d, parentFieldId, parentFieldKey) &&
       d.operator === "equals" &&
       normOptionToken(d.value) === normOptionToken(optionValue)
   );
   if (alreadyLinked) return { fields };
 
   const hasSameParentEquals = existingDeps.some(
-    (d) => d.fieldId === parentFieldId && d.operator === "equals"
+    (d) => depMatchesParent(d, parentFieldId, parentFieldKey) && d.operator === "equals"
   );
 
   const nextCondition: FieldCondition = {
@@ -323,7 +373,7 @@ export function linkExistingItemToOption(
     fieldDependencies: [
       ...existingDeps,
       {
-        fieldId: parentFieldId,
+        fieldKey: parentRefKey,
         operator: "equals",
         value: optionValue,
       },
@@ -361,6 +411,7 @@ export function unlinkItemFromOption(
   targetId: string
 ): FormField[] {
   const targetVal = normOptionToken(optionValue);
+  const parentFieldKey = fields.find((f) => f.id === parentFieldId)?.fieldKey;
   return fields.map((f) => {
     if (f.id !== targetId) return f;
     const cond = getEffectiveCondition(f);
@@ -369,7 +420,7 @@ export function unlinkItemFromOption(
     const remainingDeps = cond.fieldDependencies.filter(
       (d) =>
         !(
-          d.fieldId === parentFieldId &&
+          depMatchesParent(d, parentFieldId, parentFieldKey) &&
           d.operator === "equals" &&
           normOptionToken(d.value) === targetVal
         )
@@ -412,6 +463,7 @@ export function cascadeRenameOptionDependencies(
 ): FormField[] {
   const normOld = normOptionToken(oldValue);
   if (!normOld || normOld === normOptionToken(newValue)) return fields;
+  const parentFieldKey = fields.find((f) => f.id === parentFieldId)?.fieldKey;
 
   return fields.map((f) => {
     if (f.id === parentFieldId) return f;
@@ -420,7 +472,7 @@ export function cascadeRenameOptionDependencies(
 
     let mutated = false;
     const updatedDeps = cond.fieldDependencies?.map((dep) => {
-      if (dep.fieldId === parentFieldId && normOptionToken(dep.value) === normOld) {
+      if (depMatchesParent(dep, parentFieldId, parentFieldKey) && normOptionToken(dep.value) === normOld) {
         mutated = true;
         return { ...dep, value: newValue };
       }
@@ -431,7 +483,7 @@ export function cascadeRenameOptionDependencies(
       if (!rule.fieldDependencies) return rule;
       let ruleMutated = false;
       const nextRuleDeps = rule.fieldDependencies.map((dep) => {
-        if (dep.fieldId === parentFieldId && normOptionToken(dep.value) === normOld) {
+        if (depMatchesParent(dep, parentFieldId, parentFieldKey) && normOptionToken(dep.value) === normOld) {
           ruleMutated = true;
           mutated = true;
           return { ...dep, value: newValue };
@@ -514,7 +566,7 @@ export function findParentChoiceBranch(
       if (dep.operator !== "equals" || !dep.value) continue;
       const parent = fields.find(
         (f) =>
-          f.id === dep.fieldId &&
+          depMatchesParent(dep, f.id, f.fieldKey) &&
           (f.type === "select" || f.type === "radio" || f.type === "checkbox")
       );
       if (parent) {

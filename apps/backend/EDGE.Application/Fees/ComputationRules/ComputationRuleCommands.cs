@@ -550,21 +550,29 @@ public class SimulateVariantComputationCommandHandler
 
         if (request.FieldValuesByKey != null)
         {
+            var fieldByKeyLookup = fieldLookup.Values
+                .Where(f => !string.IsNullOrWhiteSpace(f.FieldKey))
+                .GroupBy(f => f.FieldKey.Trim(), StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
             foreach (var (rawKey, rawVal) in request.FieldValuesByKey)
             {
                 if (string.IsNullOrWhiteSpace(rawVal) || string.IsNullOrWhiteSpace(rawKey)) continue;
-                // Avoid duplicating entries already matched by ID
+                var matchedField = fieldByKeyLookup.TryGetValue(rawKey.Trim(), out var byFieldKey) ? byFieldKey : null;
+                // Avoid duplicating entries already matched by ID, FieldKey, or Label
                 var alreadyPresent = fieldValues.Any(fv =>
-                    fv.Field != null &&
-                    string.Equals(fv.Field.Label, rawKey, StringComparison.OrdinalIgnoreCase));
+                    (matchedField != null && fv.FieldId == matchedField.Id) ||
+                    (fv.Field != null && (
+                        string.Equals(fv.Field.FieldKey, rawKey, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(fv.Field.Label, rawKey, StringComparison.OrdinalIgnoreCase))));
                 if (alreadyPresent) continue;
 
                 fieldValues.Add(new FormFieldValue
                 {
                     Id = Guid.NewGuid(),
                     FormSubmissionId = submissionId,
-                    FieldId = Guid.Empty,
-                    Field = new Field { Id = Guid.Empty, Label = rawKey, FieldType = "text" },
+                    FieldId = matchedField?.Id ?? Guid.Empty,
+                    Field = matchedField ?? new Field { Id = Guid.Empty, FieldKey = rawKey, Label = rawKey, FieldType = "text" },
                     Value = rawVal
                 });
             }

@@ -1,5 +1,6 @@
-import { FieldAccessPolicy, FieldCondition, FormField, LinkedServiceItem, SectionRepeatConfig } from "../types";
+import { FieldAccessPolicy, FieldCondition, FieldDependencyRule, FormField, LinkedServiceItem, SectionRepeatConfig } from "../types";
 import { generateId, isRecord } from "./fieldDefaults";
+import { deriveUniqueFieldKey, isValidFieldKey, normalizeFieldKey } from "./fieldKeyUtils";
 import { parseFieldCondition } from "./fieldParsers";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -23,29 +24,40 @@ function extractStaticVariantConditionOnly(visJson: string | undefined): string 
 
 function remapConditionReferences(
   cond: FieldCondition | undefined,
-  optionRenamesByFieldId: ReadonlyMap<string, ReadonlyMap<string, string>>,
-  fieldIdRemap: ReadonlyMap<string, string>
+  optionRenamesByFieldKey: ReadonlyMap<string, ReadonlyMap<string, string>>,
+  refToFieldKey: ReadonlyMap<string, string>
 ): FieldCondition | undefined {
-  if (!cond || (optionRenamesByFieldId.size === 0 && fieldIdRemap.size === 0)) return cond;
+  if (!cond) return cond;
 
   let changed = false;
-  const remapDepList = (deps: FieldCondition["fieldDependencies"]) =>
+  const remapDepList = (deps: FieldDependencyRule[] | undefined): FieldDependencyRule[] | undefined =>
     deps?.map((dep) => {
-      const remappedFieldId = fieldIdRemap.get(dep.fieldId) ?? dep.fieldId;
-      let nextDep = dep;
-      if (remappedFieldId !== dep.fieldId) {
-        changed = true;
-        nextDep = { ...nextDep, fieldId: remappedFieldId };
-      }
+      const rawToken = (dep.fieldKey || dep.fieldId || "").trim();
+      const resolvedKey =
+        refToFieldKey.get(rawToken.toLowerCase()) ??
+        (dep.fieldId ? refToFieldKey.get(dep.fieldId.trim().toLowerCase()) : undefined) ??
+        rawToken;
+
+      let nextValue = dep.value;
       const renameMap =
-        optionRenamesByFieldId.get(dep.fieldId) ?? optionRenamesByFieldId.get(remappedFieldId);
-      if (!renameMap || !nextDep.value) return nextDep;
-      const mapped = renameMap.get(nextDep.value.trim().toLowerCase());
-      if (mapped && mapped !== nextDep.value) {
-        changed = true;
-        return { ...nextDep, value: mapped };
+        optionRenamesByFieldKey.get(resolvedKey.toLowerCase()) ??
+        optionRenamesByFieldKey.get(rawToken.toLowerCase());
+      if (renameMap && nextValue) {
+        const mappedVal = renameMap.get(nextValue.trim().toLowerCase());
+        if (mappedVal && mappedVal !== nextValue) {
+          nextValue = mappedVal;
+        }
       }
-      return nextDep;
+
+      if (resolvedKey !== dep.fieldKey || dep.fieldId !== undefined || nextValue !== dep.value) {
+        changed = true;
+      }
+
+      return {
+        fieldKey: resolvedKey,
+        operator: dep.operator,
+        ...(nextValue !== undefined ? { value: nextValue } : {}),
+      };
     });
 
   const nextDeps = remapDepList(cond.fieldDependencies);
@@ -107,6 +119,7 @@ export function convertSchemaToBackendSections(
     metadataJson?: string;
     fields: Array<{
       fieldId: string;
+      fieldKey: string;
       label: string;
       type: string;
       isRequired: boolean;
@@ -119,27 +132,54 @@ export function convertSchemaToBackendSections(
   const sections: SectionItemOutput[] = [];
   const usedSectionKeys = new Set<string>();
 
-  // Pre-scan non-section fields to resolve final persisted UUIDs up-front so any reminted ID
-  // automatically updates fieldDependencies/behaviorRules across all sections and fields.
-  const fieldIdRemap = new Map<string, string>();
+  // Pre-scan non-section fields to resolve final persisted UUIDs and unique fieldKeys up-front so
+  // all serialized fieldDependencies/behaviorRules reference deterministic fieldKey (never fieldId).
+  const refToFieldKey = new Map<string, string>();
   const resolvedFieldIdsByIndex = new Map<number, string>();
+  const resolvedFieldKeysByIndex = new Map<number, string>();
   const preScannedFieldIds = new Set<string>();
+  const preScannedFieldKeys = new Set<string>();
+  let scanSectionKey: string | undefined = "general";
+
   fields.forEach((field, idx) => {
-    if (field.type === "section-header") return;
+    if (field.type === "section-header") {
+      scanSectionKey = field.sectionKey || field.sectionTitle || field.label || undefined;
+      return;
+    }
     let finalId = field.id;
     if (!finalId || !UUID_REGEX.test(finalId) || preScannedFieldIds.has(finalId)) {
       finalId = generateId();
     }
     preScannedFieldIds.add(finalId);
     resolvedFieldIdsByIndex.set(idx, finalId);
-    if (field.id && field.id !== finalId && !fieldIdRemap.has(field.id)) {
-      fieldIdRemap.set(field.id, finalId);
+
+    const candidateKey = typeof field.fieldKey === "string" ? field.fieldKey.trim().toLowerCase() : "";
+    let finalKey: string;
+    if (candidateKey.length > 0 && isValidFieldKey(candidateKey) && !preScannedFieldKeys.has(candidateKey)) {
+      finalKey = candidateKey;
+      preScannedFieldKeys.add(finalKey);
+    } else {
+      finalKey = deriveUniqueFieldKey(
+        candidateKey.length > 0 ? candidateKey : field.label,
+        scanSectionKey,
+        preScannedFieldKeys
+      );
     }
+    resolvedFieldKeysByIndex.set(idx, finalKey);
+
+    if (field.id) {
+      refToFieldKey.set(field.id.trim().toLowerCase(), finalKey);
+    }
+    refToFieldKey.set(finalId.trim().toLowerCase(), finalKey);
+    if (candidateKey.length > 0) {
+      refToFieldKey.set(candidateKey, finalKey);
+    }
+    refToFieldKey.set(finalKey, finalKey);
   });
 
   // Pre-scan choice fields for legacy option value normalization (e.g. "option_1" -> "Option 1")
   // so any dependent fields or sections referencing the old token are auto-remapped on save!
-  const optionRenamesByFieldId = new Map<string, Map<string, string>>();
+  const optionRenamesByFieldKey = new Map<string, Map<string, string>>();
   fields.forEach((field, idx) => {
     if (
       (field.type === "select" || field.type === "radio" || field.type === "checkbox") &&
@@ -164,20 +204,27 @@ export function convertSchemaToBackendSections(
         }
       });
       if (renameMap.size > 0) {
-        optionRenamesByFieldId.set(field.id, renameMap);
+        const finalKey = resolvedFieldKeysByIndex.get(idx);
+        if (finalKey) {
+          optionRenamesByFieldKey.set(finalKey.toLowerCase(), renameMap);
+        }
+        if (field.id) {
+          optionRenamesByFieldKey.set(field.id.toLowerCase(), renameMap);
+        }
         const mappedId = resolvedFieldIdsByIndex.get(idx);
         if (mappedId && mappedId !== field.id) {
-          optionRenamesByFieldId.set(mappedId, renameMap);
+          optionRenamesByFieldKey.set(mappedId.toLowerCase(), renameMap);
         }
       }
     }
   });
   const getUniqueSectionKey = (baseKey: string): string => {
-    let key = baseKey;
+    const cleanBase = normalizeFieldKey(baseKey, "section");
+    let key = cleanBase;
     let suffix = 1;
     while (usedSectionKeys.has(key)) {
       suffix++;
-      key = `${baseKey}-${suffix}`;
+      key = `${cleanBase}_${suffix}`;
     }
     usedSectionKeys.add(key);
     return key;
@@ -215,18 +262,15 @@ export function convertSchemaToBackendSections(
       currentSectionAccessPolicy = field.accessPolicy;
       currentSectionRepeatConfig = field.repeatConfig?.enabled ? field.repeatConfig : undefined;
       const title = field.sectionTitle || field.label || `Section ${sectionIndex + 1}`;
-      const baseKey =
-        field.sectionKey && field.sectionKey.trim().length > 0
-          ? field.sectionKey.trim()
-          : title
-              .toLowerCase()
-              .replace(/[^a-z0-9]+/g, "-")
-              .replace(/(^-|-$)/g, "") || `section-${sectionIndex}`;
+      const baseKey = normalizeFieldKey(
+        field.sectionKey && field.sectionKey.trim().length > 0 ? field.sectionKey : title,
+        `section_${sectionIndex + 1}`
+      );
       const key = getUniqueSectionKey(baseKey);
       const parsedSecCond = remapConditionReferences(
         field.condition ?? (field.visibilityCondition ? parseFieldCondition(field.visibilityCondition) : undefined),
-        optionRenamesByFieldId,
-        fieldIdRemap
+        optionRenamesByFieldKey,
+        refToFieldKey
       );
       const sectionVis = parsedSecCond
         ? JSON.stringify(parsedSecCond)
@@ -251,6 +295,9 @@ export function convertSchemaToBackendSections(
     }
 
     const fieldId = resolvedFieldIdsByIndex.get(i) ?? generateId();
+    const fieldKey =
+      resolvedFieldKeysByIndex.get(i) ??
+      deriveUniqueFieldKey(field.fieldKey || field.label, currentSection.key, preScannedFieldKeys);
 
     let cleanOptions = field.options;
     if (field.type === "select" || field.type === "radio" || field.type === "checkbox") {
@@ -277,8 +324,8 @@ export function convertSchemaToBackendSections(
 
     let resolvedCondition = remapConditionReferences(
       field.condition ?? (field.visibilityCondition ? parseFieldCondition(field.visibilityCondition) : undefined),
-      optionRenamesByFieldId,
-      fieldIdRemap
+      optionRenamesByFieldKey,
+      refToFieldKey
     );
     if (scopedVariantId && resolvedCondition?.variants && resolvedCondition.variants.length > 0) {
       if (!resolvedCondition.variants.includes(scopedVariantId)) {
@@ -307,8 +354,18 @@ export function convertSchemaToBackendSections(
       didAttachFormMetadata = true;
     }
 
+    const normalizedRepeaterColumns = Array.isArray(field.repeaterColumns)
+      ? field.repeaterColumns.map((col) => {
+          const resolvedSourceKey =
+            col.sourceFieldKey ??
+            (col.sourceFieldId ? refToFieldKey.get(col.sourceFieldId.trim().toLowerCase()) : undefined);
+          return resolvedSourceKey ? { ...col, sourceFieldKey: resolvedSourceKey } : col;
+        })
+      : field.repeaterColumns;
+
     const fieldDto = {
       fieldId,
+      fieldKey,
       label: field.label || (field.type === "divider" ? "Divider" : "Untitled Field"),
       type: field.type,
       isRequired: Boolean(field.required),
@@ -326,7 +383,7 @@ export function convertSchemaToBackendSections(
         maxFileSizeMb: field.maxFileSizeMb,
         options: cleanOptions,
         cols: field.cols,
-        repeaterColumns: field.repeaterColumns,
+        repeaterColumns: normalizedRepeaterColumns,
         minRows: field.minRows,
         maxRows: field.maxRows,
         addButtonLabel: field.addButtonLabel,

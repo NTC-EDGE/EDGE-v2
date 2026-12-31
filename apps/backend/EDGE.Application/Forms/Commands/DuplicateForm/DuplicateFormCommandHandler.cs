@@ -4,6 +4,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using MediatR;
 using EDGE.Domain.Entities;
+using EDGE.Domain.Helpers;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Forms.Dtos;
@@ -75,6 +76,9 @@ public class DuplicateFormCommandHandler : IRequestHandler<DuplicateFormCommand,
                 {
                     var clonedField = new Field
                     {
+                        FieldKey = !string.IsNullOrWhiteSpace(sourceField.Field?.FieldKey)
+                            ? FieldKeyHelper.Normalize($"{sourceField.Field.FieldKey}_{Guid.NewGuid().ToString("N")[..6]}")
+                            : FieldKeyHelper.Normalize($"{sourceField.Field?.Label}_{Guid.NewGuid().ToString("N")[..6]}"),
                         Label = sourceField.Field?.Label ?? string.Empty,
                         FieldType = sourceField.Field?.FieldType ?? string.Empty,
                         ValidationRules = sourceField.Field?.ValidationRules,

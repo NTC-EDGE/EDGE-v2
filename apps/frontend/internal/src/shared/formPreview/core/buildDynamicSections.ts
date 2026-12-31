@@ -37,6 +37,7 @@ import { getSectionIcon, getSectionAccentColor, isRecord } from './formPreviewHe
 export type PreviewRawField = {
   id?: string;
   fieldId?: string;
+  fieldKey?: string;
   label?: string;
   type?: string | null;
   fieldType?: string | null;
@@ -445,10 +446,10 @@ function evaluateSinglePreviewDependency(
   formMap: Record<string, string>
 ): boolean | null {
   const targetField =
-    typeof item['fieldId'] === 'string'
-      ? item['fieldId'].trim()
-      : typeof item['fieldKey'] === 'string'
+    typeof item['fieldKey'] === 'string' && item['fieldKey'].trim().length > 0
       ? item['fieldKey'].trim()
+      : typeof item['fieldId'] === 'string' && item['fieldId'].trim().length > 0
+      ? item['fieldId'].trim()
       : typeof item['field'] === 'string'
       ? item['field'].trim()
       : '';
@@ -761,6 +762,10 @@ export function buildDynamicSections(
   // Prepare a lookup map of submitted values for fast dependency and match resolution
   const formFieldMap: Record<string, string> = {};
   for (const fv of formFieldValues) {
+    if (fv.fieldKey) {
+      formFieldMap[fv.fieldKey] = fv.value;
+      formFieldMap[fv.fieldKey.toLowerCase().trim()] = fv.value;
+    }
     if (fv.fieldId) {
       formFieldMap[fv.fieldId] = fv.value;
       formFieldMap[fv.fieldId.toLowerCase().trim()] = fv.value;
@@ -768,6 +773,22 @@ export function buildDynamicSections(
     if (fv.fieldLabel) {
       formFieldMap[fv.fieldLabel] = fv.value;
       formFieldMap[fv.fieldLabel.toLowerCase().trim()] = fv.value;
+    }
+  }
+  if (form?.sections && Array.isArray(form.sections)) {
+    for (const sec of form.sections) {
+      for (const f of sec.fields || []) {
+        if (typeof f.fieldKey !== 'string' || f.fieldKey.trim().length === 0) continue;
+        const fKey = f.fieldKey.trim();
+        const fid = f.fieldId || f.id || '';
+        const val =
+          (fid ? formFieldMap[fid] ?? formFieldMap[fid.toLowerCase().trim()] : undefined) ??
+          (f.label ? formFieldMap[f.label] ?? formFieldMap[f.label.toLowerCase().trim()] : undefined);
+        if (val !== undefined) {
+          formFieldMap[fKey] = val;
+          formFieldMap[fKey.toLowerCase()] = val;
+        }
+      }
     }
   }
 
@@ -956,6 +977,11 @@ export function buildDynamicSections(
             if (mf.field.id) {
               instValuesMap[mf.field.id] = instVal;
               instValuesMap[mf.field.id.toLowerCase().trim()] = instVal;
+            }
+            if (typeof mf.field.fieldKey === 'string' && mf.field.fieldKey.trim().length > 0) {
+              const fKey = mf.field.fieldKey.trim();
+              instValuesMap[fKey] = instVal;
+              instValuesMap[fKey.toLowerCase()] = instVal;
             }
             if (mf.fieldLabel) {
               instValuesMap[mf.fieldLabel] = instVal;

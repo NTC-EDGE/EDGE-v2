@@ -264,7 +264,9 @@ public static class LegacyImportFormSchemaResolver
                             tabularFields.Add(new LegacyImportTabularFieldSchemaDto
                             {
                                 FieldId = projected.FieldId,
-                                Key = ToSlugKey(projected.Label, $"table_{tabularFields.Count + 1}"),
+                                Key = !string.IsNullOrWhiteSpace(projected.FieldKey)
+                                    ? projected.FieldKey.Trim()
+                                    : ToSlugKey(projected.Label, $"table_{tabularFields.Count + 1}"),
                                 Label = projected.Label.Trim(),
                                 SectionTitle = sectionTitle.Trim(),
                                 SheetName = sheetName,
@@ -302,7 +304,9 @@ public static class LegacyImportFormSchemaResolver
                         scalarFields.Add(new LegacyImportScalarFieldSchemaDto
                         {
                             FieldId = projected.FieldId,
-                            Key = ToSlugKey(cleanLabel, $"field_{scalarFields.Count + 1}"),
+                            Key = !string.IsNullOrWhiteSpace(projected.FieldKey)
+                                ? projected.FieldKey.Trim()
+                                : ToSlugKey(cleanLabel, $"field_{scalarFields.Count + 1}"),
                             Label = cleanLabel,
                             SectionTitle = sectionTitle.Trim(),
                             FieldType = string.IsNullOrWhiteSpace(projected.Type) ? "text" : projected.Type.Trim().ToLowerInvariant(),

@@ -35,6 +35,7 @@ public class ApplicationFormSectionDto
 public class ApplicationFormFieldValueDto
 {
     public Guid FieldId { get; set; }
+    public string FieldKey { get; set; } = string.Empty;
     public string Label { get; set; } = string.Empty;
     public string Type { get; set; } = string.Empty;
     public bool IsRequired { get; set; }

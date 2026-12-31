@@ -9,6 +9,7 @@ import {
   RepeaterColumnType,
 } from "../types";
 import { generateId } from "./fieldDefaults";
+import { buildUsedFieldKeySet, deriveUniqueFieldKey, findSectionKeyForField, normalizeFieldKey } from "./fieldKeyUtils";
 import { remapFieldDependenciesWithIdMap } from "./fieldOperations";
 import { parseFieldCondition } from "./fieldParsers";
 
@@ -175,14 +176,27 @@ function getEffectiveFieldCondition(field: FormField): FieldCondition | undefine
   return undefined;
 }
 
+function depTargetsField(dep: FieldDependencyRule, targetField: FormField): boolean {
+  const ref = (dep.fieldKey || dep.fieldId || "").trim().toLowerCase();
+  if (ref.length === 0) return false;
+  if (ref === targetField.id.trim().toLowerCase()) return true;
+  if (typeof targetField.fieldKey === "string" && ref === targetField.fieldKey.trim().toLowerCase()) {
+    return true;
+  }
+  if (dep.fieldId && dep.fieldId.trim().toLowerCase() === targetField.id.trim().toLowerCase()) {
+    return true;
+  }
+  return false;
+}
+
 function getDirectDependencyOnParent(
   field: FormField,
-  parentFieldId: string
+  parentField: FormField
 ): FieldDependencyRule | null {
   const cond = getEffectiveFieldCondition(field);
   const deps = cond?.fieldDependencies;
   if (!deps || deps.length === 0) return null;
-  const matched = deps.find((d) => d.fieldId === parentFieldId);
+  const matched = deps.find((d) => depTargetsField(d, parentField));
   return matched ?? null;
 }
 
@@ -219,7 +233,8 @@ function collectBranchSubtree(
     visitedParents.add(parentId);
 
     const parentField = fields.find((f) => f.id === parentId);
-    const parentOptionOrder = (parentField?.options ?? []).map((o) =>
+    if (!parentField) return;
+    const parentOptionOrder = (parentField.options ?? []).map((o) =>
       (o.value || o.label).trim().toLowerCase()
     );
 
@@ -238,7 +253,7 @@ function collectBranchSubtree(
       }
       if (absorbedSectionHeaderIds.has(f.id)) continue;
 
-      const dep = getDirectDependencyOnParent(f, parentId);
+      const dep = getDirectDependencyOnParent(f, parentField);
       if (!dep) continue;
 
       absorbedSectionHeaderIds.add(f.id);
@@ -254,11 +269,12 @@ function collectBranchSubtree(
           : -1;
       const effectiveRank = rank >= 0 ? rank : parentOptionOrder.length + 1;
 
-      const sectionSiblingIds = new Set<string>();
+      const sectionSiblingRefs = new Set<string>();
       for (let j = i + 1; j < end; j++) {
         const sibling = fields[j];
         if (sibling && sibling.id !== rootFieldId && sibling.type !== "divider") {
-          sectionSiblingIds.add(sibling.id);
+          sectionSiblingRefs.add(sibling.id.trim().toLowerCase());
+          if (sibling.fieldKey) sectionSiblingRefs.add(sibling.fieldKey.trim().toLowerCase());
         }
       }
 
@@ -274,10 +290,17 @@ function collectBranchSubtree(
         // inside the same branch section (e.g., a nested dropdown branch), let recursion on that
         // sibling absorb it with its exact nested parent condition!
         const childCond = getEffectiveFieldCondition(child);
+        const childSelfKey = child.fieldKey?.trim().toLowerCase();
         const dependsOnSectionSibling = Boolean(
-          childCond?.fieldDependencies?.some(
-            (d) => d.fieldId !== child.id && sectionSiblingIds.has(d.fieldId)
-          )
+          childCond?.fieldDependencies?.some((d) => {
+            const ref = (d.fieldKey || d.fieldId || "").trim().toLowerCase();
+            return (
+              ref.length > 0 &&
+              ref !== child.id.trim().toLowerCase() &&
+              ref !== childSelfKey &&
+              sectionSiblingRefs.has(ref)
+            );
+          })
         );
         if (dependsOnSectionSibling) {
           continue;
@@ -312,7 +335,7 @@ function collectBranchSubtree(
       }
       if (sectionChildIds.has(f.id) || absorbedFieldIds.has(f.id)) continue;
 
-      const dep = getDirectDependencyOnParent(f, parentId);
+      const dep = getDirectDependencyOnParent(f, parentField);
       if (!dep) continue;
 
       absorbedFieldIds.add(f.id);
@@ -505,6 +528,7 @@ function buildRepeaterColumnsForBranchEntries(
           options: subCol.options ? cloneOptions(subCol.options) : undefined,
           accessPolicy: subCol.accessPolicy ? { ...subCol.accessPolicy } : undefined,
           sourceFieldId: subCol.sourceFieldId ?? child.id,
+          sourceFieldKey: subCol.sourceFieldKey ?? child.fieldKey,
           condition: remappedSubCond,
           branchSectionTitle: entry.branchSectionTitle ?? subCol.branchSectionTitle,
         });
@@ -525,6 +549,7 @@ function buildRepeaterColumnsForBranchEntries(
       options: CHOICE_TYPES.includes(child.type) ? cloneOptions(child.options) : undefined,
       accessPolicy: child.accessPolicy ? { ...child.accessPolicy } : undefined,
       sourceFieldId: child.id,
+      sourceFieldKey: child.fieldKey,
       condition: colCondition,
       branchSectionTitle: entry.branchSectionTitle,
     });
@@ -581,6 +606,7 @@ export function convertFieldType(
       options: CHOICE_TYPES.includes(current.type) ? cloneOptions(current.options) : undefined,
       accessPolicy: current.accessPolicy ? { ...current.accessPolicy } : undefined,
       sourceFieldId: current.id,
+      sourceFieldKey: current.fieldKey,
     };
 
     const subtree = collectBranchSubtree(fields, current.id);
@@ -656,8 +682,22 @@ export function convertFieldType(
     .filter((f) => !idsToRemove.has(f.id));
 
   if (mintedFreshId) {
-    const idMap = new Map<string, string>([[current.id, nextId]]);
-    nextFields = nextFields.map((f) => remapFieldDependenciesWithIdMap(f, idMap));
+    const usedKeys = buildUsedFieldKeySet(nextFields, undefined, nextId);
+    const secKey = findSectionKeyForField(nextFields, nextId);
+    const freshKey = deriveUniqueFieldKey(
+      converted.fieldKey || converted.label,
+      secKey,
+      usedKeys
+    );
+    converted = { ...converted, fieldKey: freshKey, isPersisted: false };
+    nextFields = nextFields.map((f) => (f.id === nextId ? converted : f));
+
+    const refMap = new Map<string, string>([[current.id, freshKey], [current.id.toLowerCase(), freshKey]]);
+    if (current.fieldKey) {
+      refMap.set(current.fieldKey, freshKey);
+      refMap.set(current.fieldKey.toLowerCase(), freshKey);
+    }
+    nextFields = nextFields.map((f) => remapFieldDependenciesWithIdMap(f, refMap));
   }
 
   return {
@@ -725,8 +765,16 @@ export function analyzeSectionConversionImpact(
     }
   }
 
-  const absorbedIds = new Set(convertibleFields.map((f) => f.id));
-  const absorbedLabelsById = new Map(convertibleFields.map((f) => [f.id, f.label]));
+  const absorbedRefs = new Set<string>();
+  const absorbedLabelsByRef = new Map<string, string>();
+  for (const f of convertibleFields) {
+    absorbedRefs.add(f.id.trim().toLowerCase());
+    absorbedLabelsByRef.set(f.id.trim().toLowerCase(), f.label);
+    if (f.fieldKey) {
+      absorbedRefs.add(f.fieldKey.trim().toLowerCase());
+      absorbedLabelsByRef.set(f.fieldKey.trim().toLowerCase(), f.label);
+    }
+  }
   const externalDependencies: Array<{ dependentFieldLabel: string; targetFieldLabel: string }> = [];
   const sliceStart = bounds.isDefaultSection ? 0 : bounds.start;
 
@@ -744,10 +792,11 @@ export function analyzeSectionConversionImpact(
     ];
 
     for (const dep of allDeps) {
-      if (absorbedIds.has(dep.fieldId)) {
+      const ref = (dep.fieldKey || dep.fieldId || "").trim().toLowerCase();
+      if (ref.length > 0 && absorbedRefs.has(ref)) {
         externalDependencies.push({
           dependentFieldLabel: other.label || other.id,
-          targetFieldLabel: absorbedLabelsById.get(dep.fieldId) || dep.fieldId,
+          targetFieldLabel: absorbedLabelsByRef.get(ref) || dep.fieldKey,
         });
       }
     }
@@ -799,9 +848,14 @@ export function convertSectionToRepeater(
   let columns: RepeaterColumn[];
   if (convertible.length > 0) {
     // First pass: map all direct section children and assign column keys
+    const keyBySourceRef = new Map<string, string>();
     columns = convertible.map((child, idx) => {
       const colKey = deriveUniqueColumnKey(child.label || `Field ${idx + 1}`, usedKeys, idx + 1);
       keyBySourceFieldId.set(child.id, colKey);
+      keyBySourceRef.set(child.id.trim().toLowerCase(), colKey);
+      if (child.fieldKey) {
+        keyBySourceRef.set(child.fieldKey.trim().toLowerCase(), colKey);
+      }
       return {
         id: generateId(),
         key: colKey,
@@ -812,6 +866,7 @@ export function convertSectionToRepeater(
         options: CHOICE_TYPES.includes(child.type) ? cloneOptions(child.options) : undefined,
         accessPolicy: child.accessPolicy ? { ...child.accessPolicy } : undefined,
         sourceFieldId: child.id,
+        sourceFieldKey: child.fieldKey,
       };
     });
 
@@ -820,11 +875,14 @@ export function convertSectionToRepeater(
       const child = convertible[idx];
       if (!child) return col;
       const cond = getEffectiveFieldCondition(child);
-      const intraDep = cond?.fieldDependencies?.find(
-        (d) => d.fieldId !== child.id && keyBySourceFieldId.has(d.fieldId)
-      );
+      const childSelfId = child.id.trim().toLowerCase();
+      const childSelfKey = child.fieldKey?.trim().toLowerCase();
+      const intraDep = cond?.fieldDependencies?.find((d) => {
+        const ref = (d.fieldKey || d.fieldId || "").trim().toLowerCase();
+        return ref.length > 0 && ref !== childSelfId && ref !== childSelfKey && keyBySourceRef.has(ref);
+      });
       if (!intraDep) return col;
-      const parentColKey = keyBySourceFieldId.get(intraDep.fieldId);
+      const parentColKey = keyBySourceRef.get((intraDep.fieldKey || intraDep.fieldId || "").trim().toLowerCase());
       if (!parentColKey) return col;
       return {
         ...col,
@@ -884,10 +942,19 @@ export function convertSectionToRepeater(
   const repeaterFieldId = generateId();
   const anyRequired = convertible.some((c) => c.required);
 
+  const repeaterUsedKeys = buildUsedFieldKeySet(fields);
+  const repeaterLabel = options?.repeaterLabel?.trim() || sectionTitle;
+  const repeaterFieldKey = deriveUniqueFieldKey(
+    repeaterLabel,
+    header?.sectionKey || sectionTitle,
+    repeaterUsedKeys
+  );
+
   const repeaterField: FormField = {
     id: repeaterFieldId,
+    fieldKey: repeaterFieldKey,
     type: "repeater",
-    label: options?.repeaterLabel?.trim() || sectionTitle,
+    label: repeaterLabel,
     required: anyRequired,
     cols: 2,
     repeaterColumns: columns,
@@ -1032,6 +1099,7 @@ export function createRepeatableSectionBlock(options?: {
   const starterFields: FormField[] = [
     {
       id: generateId(),
+      fieldKey: normalizeFieldKey(`${fieldPrefix} Name`),
       type: "text",
       label: `${fieldPrefix} Name`,
       placeholder: `Enter ${fieldPrefix.toLowerCase()} name...`,
@@ -1041,6 +1109,7 @@ export function createRepeatableSectionBlock(options?: {
     },
     {
       id: generateId(),
+      fieldKey: normalizeFieldKey(`${fieldPrefix} Details Specification`),
       type: "text",
       label: "Details / Specification",
       placeholder: "Enter details...",
@@ -1070,12 +1139,19 @@ export function unpackRepeaterToSectionFields(
   const cols = repeater.repeaterColumns ?? [];
   if (cols.length === 0) return null;
 
-  const keyToNewFieldId = new Map<string, string>();
-  const newIds = cols.map((col) => {
+  const usedFieldKeys = buildUsedFieldKeySet(fields, undefined, repeaterFieldId);
+  const secKey = findSectionKeyForField(fields, repeaterFieldId);
+  const keyToNewFieldKey = new Map<string, string>();
+  const newIds: string[] = [];
+  const newFieldKeys: string[] = [];
+
+  for (const col of cols) {
     const newId = generateId();
-    keyToNewFieldId.set(col.key, newId);
-    return newId;
-  });
+    const newFieldKey = deriveUniqueFieldKey(col.sourceFieldKey || col.label || col.key, secKey, usedFieldKeys);
+    newIds.push(newId);
+    newFieldKeys.push(newFieldKey);
+    keyToNewFieldKey.set(col.key, newFieldKey);
+  }
 
   const expandedFields: FormField[] = cols.map((col, colIdx) => {
     const fieldType = mapRepeaterColumnTypeToFieldType(col.type);
@@ -1088,15 +1164,15 @@ export function unpackRepeaterToSectionFields(
 
     let nextCondition: FieldCondition | undefined = baseCond;
     if (col.condition && col.condition.columnKey) {
-      const parentNewId = keyToNewFieldId.get(col.condition.columnKey);
-      if (parentNewId) {
+      const parentNewKey = keyToNewFieldKey.get(col.condition.columnKey);
+      if (parentNewKey) {
         const existingDeps = baseCond?.fieldDependencies ?? [];
         nextCondition = {
           ...(baseCond ?? {}),
           fieldDependencies: [
             ...existingDeps,
             {
-              fieldId: parentNewId,
+              fieldKey: parentNewKey,
               operator: col.condition.operator,
               value: col.condition.value,
             },
@@ -1107,6 +1183,7 @@ export function unpackRepeaterToSectionFields(
 
     return {
       id: newIds[colIdx] ?? generateId(),
+      fieldKey: newFieldKeys[colIdx] ?? normalizeFieldKey(col.label || col.key),
       type: fieldType,
       label: col.label || col.key,
       placeholder: col.placeholder,

@@ -294,7 +294,7 @@ function resolveDependencyActualValue(
   formValues: Record<string, string>,
   labelToFieldId: ReadonlyMap<string, string>
 ): string {
-  const candidates = [dep.fieldId, dep.fieldKey, dep.fieldLabel];
+  const candidates = [dep.fieldKey, dep.fieldId, dep.fieldLabel];
   for (const candidate of candidates) {
     if (!candidate) continue;
     const direct = formValues[candidate];
@@ -399,7 +399,7 @@ export function evaluateBranchCondition(
   const standalone: ParsedDependencyRule[] = [];
   for (const d of deps) {
     const opLower = d.operator.trim().toLowerCase();
-    const targetKey = (d.fieldId ?? d.fieldKey ?? d.fieldLabel ?? "").trim().toLowerCase();
+    const targetKey = (d.fieldKey ?? d.fieldId ?? d.fieldLabel ?? "").trim().toLowerCase();
     if (opLower === "equals" && targetKey.length > 0) {
       const grp = sameFieldEquals.get(targetKey) ?? [];
       grp.push(d);
@@ -420,6 +420,9 @@ export function buildLabelToFieldIdMap(formSchema: FormDto | null | undefined): 
   if (!formSchema) return map;
   for (const sec of formSchema.sections) {
     for (const f of sec.fields) {
+      if (typeof f.fieldKey === "string" && f.fieldKey.trim().length > 0) {
+        map.set(f.fieldKey.trim().toLowerCase(), f.fieldId);
+      }
       if (f.label.trim().length > 0) {
         map.set(f.label.trim().toLowerCase(), f.fieldId);
       }

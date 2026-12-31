@@ -34,8 +34,21 @@ interface EffectivePreviewFieldState {
   disabledNotice?: string;
 }
 
-function evaluateDepRule(dep: FieldDependencyRule, formValues: Record<string, string>): boolean {
-  const parentVal = (formValues[dep.fieldId] ?? formValues[dep.fieldId.toLowerCase()] ?? "").trim();
+function evaluateDepRule(
+  dep: FieldDependencyRule,
+  formValues: Record<string, string>,
+  keyToFieldId?: ReadonlyMap<string, string>
+): boolean {
+  const refKey = (dep.fieldKey || dep.fieldId || "").trim();
+  const refLower = refKey.toLowerCase();
+  const mappedId = keyToFieldId?.get(refLower);
+  const parentVal = (
+    formValues[refKey] ??
+    formValues[refLower] ??
+    (mappedId ? formValues[mappedId] : undefined) ??
+    (dep.fieldId ? formValues[dep.fieldId] : undefined) ??
+    ""
+  ).trim();
   const targetVal = (dep.value ?? "").trim();
   const normParent = parentVal.toLowerCase();
   const normTarget = targetVal.toLowerCase();
@@ -63,21 +76,23 @@ function evaluateDepRule(dep: FieldDependencyRule, formValues: Record<string, st
 function evaluateDependencies(
   deps: FieldDependencyRule[] | undefined,
   combinator: "AND" | "OR" | undefined,
-  formValues: Record<string, string>
+  formValues: Record<string, string>,
+  keyToFieldId?: ReadonlyMap<string, string>
 ): boolean {
   if (!deps || deps.length === 0) return true;
   if (combinator === "OR") {
-    return deps.some((d) => evaluateDepRule(d, formValues));
+    return deps.some((d) => evaluateDepRule(d, formValues, keyToFieldId));
   }
   if (combinator === "AND") {
-    return deps.every((d) => evaluateDepRule(d, formValues));
+    return deps.every((d) => evaluateDepRule(d, formValues, keyToFieldId));
   }
   // Unspecified combinator: group multiple `equals` rules targeting the SAME parent field with OR
   const sameFieldEquals = new Map<string, FieldDependencyRule[]>();
   const standalone: FieldDependencyRule[] = [];
   for (const d of deps) {
-    if (d.operator === "equals" && d.fieldId.trim().length > 0) {
-      const k = d.fieldId.trim().toLowerCase();
+    const depRef = (d.fieldKey || d.fieldId || "").trim();
+    if (d.operator === "equals" && depRef.length > 0) {
+      const k = depRef.toLowerCase();
       const grp = sameFieldEquals.get(k) ?? [];
       grp.push(d);
       sameFieldEquals.set(k, grp);
@@ -86,9 +101,9 @@ function evaluateDependencies(
     }
   }
   for (const grp of sameFieldEquals.values()) {
-    if (!grp.some((d) => evaluateDepRule(d, formValues))) return false;
+    if (!grp.some((d) => evaluateDepRule(d, formValues, keyToFieldId))) return false;
   }
-  return standalone.every((d) => evaluateDepRule(d, formValues));
+  return standalone.every((d) => evaluateDepRule(d, formValues, keyToFieldId));
 }
 
 function evaluatePreviewFieldState(
@@ -97,7 +112,8 @@ function evaluatePreviewFieldState(
   role: PreviewRole,
   selectedVariant: string,
   applicantType: "all" | "individual" | "company",
-  formValues: Record<string, string>
+  formValues: Record<string, string>,
+  keyToFieldId?: ReadonlyMap<string, string>
 ): EffectivePreviewFieldState {
   if (field.type === "divider") {
     return { visible: true, disabled: false, required: false, isEvaluatorManaged: false };
@@ -111,7 +127,7 @@ function evaluatePreviewFieldState(
     if (applicantType !== "all" && cond.applicantTypes && cond.applicantTypes.length > 0) {
       if (!cond.applicantTypes.includes(applicantType)) return false;
     }
-    if (!evaluateDependencies(cond.fieldDependencies, cond.combinator, formValues)) {
+    if (!evaluateDependencies(cond.fieldDependencies, cond.combinator, formValues, keyToFieldId)) {
       return false;
     }
     return true;
@@ -176,7 +192,7 @@ function evaluatePreviewFieldState(
       rule.applicantTypes.length === 0 ||
       applicantType === "all" ||
       rule.applicantTypes.includes(applicantType);
-    const depMatch = evaluateDependencies(rule.fieldDependencies, rule.combinator, formValues);
+    const depMatch = evaluateDependencies(rule.fieldDependencies, rule.combinator, formValues, keyToFieldId);
     if (varMatch && appTypeMatch && depMatch) {
       if (rule.action === "hide") {
         visible = false;
@@ -918,6 +934,16 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
     Record<string, Array<{ instanceId: string; values: Record<string, string> }>>
   >({});
 
+  const keyToFieldId = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const f of form.fields) {
+      if (typeof f.fieldKey === "string" && f.fieldKey.trim().length > 0) {
+        map.set(f.fieldKey.trim().toLowerCase(), f.id);
+      }
+    }
+    return map;
+  }, [form.fields]);
+
   const availableVariants = React.useMemo(() => {
     const all = collectAllFormVariants(form);
     return all.map((v) => v.name);
@@ -1012,7 +1038,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
             previewRole,
             selectedVariant,
             applicantType,
-            merged
+            merged,
+            keyToFieldId
           );
           if (!st.visible) {
             delete nextInst[sf.id];
@@ -1053,7 +1080,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
             previewRole,
             selectedVariant,
             applicantType,
-            next
+            next,
+            keyToFieldId
           );
           if (!st.visible) {
             delete next[resolved.id];
@@ -1124,7 +1152,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
           previewRole,
           selectedVariant,
           applicantType,
-          formValues
+          formValues,
+          keyToFieldId
         );
         currentGroup = {
           id: resolved.id,
@@ -1322,7 +1351,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                               previewRole,
                               selectedVariant,
                               applicantType,
-                              mergedVals
+                              mergedVals,
+                              keyToFieldId
                             ),
                           }))
                           .filter((item) => item.state.visible);
@@ -1408,7 +1438,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                       previewRole,
                       selectedVariant,
                       applicantType,
-                      formValues
+                      formValues,
+                      keyToFieldId
                     ),
                   }))
                   .filter((item) => item.state.visible);

@@ -966,6 +966,7 @@ export interface ConnectedRepeaterColumnDto {
 
 export interface ConnectedFormFieldSummaryDto {
   fieldId: string;
+  fieldKey?: string | null;
   label: string;
   fieldType: string;
   sectionTitle: string;
@@ -986,6 +987,7 @@ export interface FormRuleSyncIssueDto {
   ruleId?: string | null;
   ruleName?: string | null;
   fieldId?: string | null;
+  fieldKey?: string | null;
   fieldLabel?: string | null;
   columnKey?: string | null;
   referencedValue?: string | null;
@@ -1025,6 +1027,7 @@ export interface VariantComputationRulesResponseDto {
 
 export interface FormFieldFeeRuleLinkDto {
   fieldId?: string | null;
+  fieldKey?: string | null;
   signalKey?: string | null;
   ruleId: string;
   ruleName: string;
@@ -2236,6 +2239,7 @@ export interface ReturnOpRequest {
 
 export interface FormFieldDto {
   fieldId: string;
+  fieldKey?: string;
   label: string;
   type: string;
   isRequired: boolean;
@@ -2269,6 +2273,7 @@ export interface FormDto {
 
 export interface ApplicationFormFieldValueDto {
   fieldId: string;
+  fieldKey?: string;
   label: string;
   type: string;
   isRequired: boolean;

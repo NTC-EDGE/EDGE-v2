@@ -74,7 +74,7 @@ public static class CertificatesCategorySeederData
             { ""code"": ""3PHN"", ""condition"": ""Standard"", ""description"": ""Third Class Radiotelephone Operator"" }
         ],
         ""requiredSections"": [
-            { ""key"": ""examSeminarDetails"", ""required"": false }
+            { ""key"": ""exam_seminar_details"", ""required"": false }
         ],
         ""allowsBulkSubmission"": true,
         ""categorySpecific"": {
@@ -94,8 +94,8 @@ public static class CertificatesCategorySeederData
         ""applicationTypes"": [""New"", ""Renewal"", ""Modification""],
         ""elements"": [],
         ""requiredSections"": [
-            { ""key"": ""certificateParticulars"", ""required"": false },
-            { ""key"": ""examSeminarDetails"", ""required"": false }
+            { ""key"": ""certificate_particulars"", ""required"": false },
+            { ""key"": ""exam_seminar_details"", ""required"": false }
         ],
         ""allowsBulkSubmission"": false,
         ""categorySpecific"": {
@@ -114,7 +114,7 @@ public static class CertificatesCategorySeederData
         ""applicationTypes"": [""For Dealers"", ""For Non-Dealers""],
         ""elements"": [],
         ""requiredSections"": [
-            { ""key"": ""invoiceDetails"", ""required"": false },
+            { ""key"": ""invoice_details"", ""required"": false },
             { ""key"": ""devices"", ""required"": true }
         ],
         ""allowsBulkSubmission"": true,
@@ -140,9 +140,9 @@ public static class CertificatesCategorySeederData
         ""applicationTypes"": [""Renewal""],
         ""elements"": [],
         ""requiredSections"": [
-            { ""key"": ""vasParticulars"", ""required"": true },
-            { ""key"": ""valueAddedServices"", ""required"": true },
-            { ""key"": ""knownByAnotherName"", ""required"": false }
+            { ""key"": ""vas_particulars"", ""required"": true },
+            { ""key"": ""value_added_services"", ""required"": true },
+            { ""key"": ""known_by_another_name"", ""required"": false }
         ],
         ""allowsBulkSubmission"": true,
         ""categorySpecific"": {
@@ -163,7 +163,7 @@ public static class CertificatesCategorySeederData
         ""applicationTypes"": [""Certified True Copy"", ""Duplicate Copy""],
         ""elements"": [],
         ""requiredSections"": [
-            { ""key"": ""permitLicenseCertificateNo"", ""required"": true },
+            { ""key"": ""permit_license_certificate_no"", ""required"": true },
             { ""key"": ""circumstances"", ""required"": true }
         ],
         ""allowsBulkSubmission"": false,
@@ -184,9 +184,9 @@ public static class CertificatesCategorySeederData
         ""elements"": [],
         ""requiredSections"": [
             { ""key"": ""location"", ""required"": true },
-            { ""key"": ""tvroEquipment"", ""required"": true },
-            { ""key"": ""antennaSystem"", ""required"": false },
-            { ""key"": ""signalReception"", ""required"": false }
+            { ""key"": ""tvro_equipment"", ""required"": true },
+            { ""key"": ""antenna_system"", ""required"": false },
+            { ""key"": ""signal_reception"", ""required"": false }
         ],
         ""allowsBulkSubmission"": true,
         ""categorySpecific"": {
@@ -454,37 +454,37 @@ public static class CertificatesCategorySeederData
     {
         new("NTC_1_02", Guid.Parse("f0200000-0000-0000-0000-000000000001"), Guid.Parse("f02a0000-0000-0000-0000-000000000000"), new()
         {
-            new("examSeminarDetails", "Exam / Seminar Details", new() { "noOfYears", "examSeminarAddress", "examSeminarDate", "examSeminarRating" })
+            new("exam_seminar_details", "Exam / Seminar Details", new() { "noOfYears", "examSeminarAddress", "examSeminarDate", "examSeminarRating" })
         }),
         new("NTC_1_03", Guid.Parse("f0300000-0000-0000-0000-000000000001"), Guid.Parse("f03a0000-0000-0000-0000-000000000000"), new()
         {
-            new("certificateParticulars", "Certificate Particulars", new() { "noOfYears", "classOfAmateur", "clubOperationMode", "licenseNo", "dateOfExpiry", "modificationDueTo" }),
-            new("examSeminarDetails", "Exam / Seminar Details", new() { "examSeminarAddress", "examSeminarDate", "examSeminarRating" })
+            new("certificate_particulars", "Certificate Particulars", new() { "noOfYears", "classOfAmateur", "clubOperationMode", "licenseNo", "dateOfExpiry", "modificationDueTo" }),
+            new("exam_seminar_details", "Exam / Seminar Details", new() { "examSeminarAddress", "examSeminarDate", "examSeminarRating" })
         }),
         new("NTC_1_19", Guid.Parse("f1900000-0000-0000-0000-000000000001"), Guid.Parse("f19a0000-0000-0000-0000-000000000000"), new()
         {
-            new("invoiceDetails", "Commercial Invoice Information", new() { "invoiceNumber" }),
+            new("invoice_details", "Commercial Invoice Information", new() { "invoiceNumber" }),
             new("devices", "Registered Devices", new() { "devicesDetails" })
         }),
         new("NTC_1_20", Guid.Parse("f2000000-0000-0000-0000-000000000001"), Guid.Parse("f20a0000-0000-0000-0000-000000000000"), new()
         {
-            new("vasParticulars", "VAS Registration Particulars", new() { "noOfYears", "entityType", "cpcnPaCaNo", "cpcnDateOfExpiry", "corVasNo", "corVasExpiryDate" }),
-            new("valueAddedServices", "Value Added Service", new() { "valueAddedServices" }),
-            new("knownByAnotherName", "Known by other Name", new() { "knownByAnotherName", "otherTradeName" })
+            new("vas_particulars", "VAS Registration Particulars", new() { "noOfYears", "entityType", "cpcnPaCaNo", "cpcnDateOfExpiry", "corVasNo", "corVasExpiryDate" }),
+            new("value_added_services", "Value Added Service", new() { "valueAddedServices" }),
+            new("known_by_another_name", "Known by other Name", new() { "knownByAnotherName", "otherTradeName" })
         }),
         // Canonical Form: NTC 1-21 (Unified Certified True Copy / Duplicate Request)
         // Shared across NTC_1_21, NTC_COPY_PERMITS, and NTC_COPY_LICENSES
         new("NTC_1_21", Guid.Parse("f7600000-0000-0000-0000-000000000001"), Guid.Parse("f76a0000-0000-0000-0000-000000000000"), new()
         {
-            new("permitLicenseCertificateNo", "Reference & Particulars", new() { "callSign", "permitRslNo", "stationLocation", "detailsService", "targetPermitType", "permitNo", "targetService", "targetCertificateType", "targetCertificateNumber", "noOfCopies" }),
+            new("permit_license_certificate_no", "Reference & Particulars", new() { "callSign", "permitRslNo", "stationLocation", "detailsService", "targetPermitType", "permitNo", "targetService", "targetCertificateType", "targetCertificateNumber", "noOfCopies" }),
             new("circumstances", "Circumstances of Loss/Damage", new() { "circumstances" })
         }),
         new("NTC_1_22", Guid.Parse("f2200000-0000-0000-0000-000000000001"), Guid.Parse("f22a0000-0000-0000-0000-000000000000"), new()
         {
             new("location", "Location", new() { "noOfYears", "dateOfExpiry", "serviceArea", "exactLocation", "longitude", "latitude" }),
-            new("tvroEquipment", "Particulars of Equipment", new() { "tvroEquipment" }),
-            new("antennaSystem", "Particulars of Antenna System", new() { "tvroAntenna" }),
-            new("signalReception", "Particulars of Signal to be Received", new() { "tvroSignal" })
+            new("tvro_equipment", "Particulars of Equipment", new() { "tvroEquipment" }),
+            new("antenna_system", "Particulars of Antenna System", new() { "tvroAntenna" }),
+            new("signal_reception", "Particulars of Signal to be Received", new() { "tvroSignal" })
         })
     };
 

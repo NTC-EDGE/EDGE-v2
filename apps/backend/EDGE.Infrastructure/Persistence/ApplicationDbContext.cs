@@ -372,7 +372,11 @@ public class ApplicationDbContext : DbContext, IUnitOfWork
 
         modelBuilder.Entity<Field>(entity =>
         {
+            entity.Property(e => e.FieldKey).IsRequired().HasMaxLength(100);
             entity.Property(e => e.FieldType).IsRequired();
+            entity.HasIndex(e => e.FieldKey)
+                  .IsUnique()
+                  .HasFilter("\"IsDeleted\" = false");
         });
 
         modelBuilder.Entity<SectionField>(entity =>

@@ -1,0 +1,358 @@
+using System;
+using System.Collections.Generic;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace EDGE.Application.Forms.Helpers;
+
+/// <summary>
+/// Normalizes, rewrites, and extracts cross-field references inside Form Builder JSON rules
+/// (Field.ValidationRules, SectionField.VisibilityCondition, FormSection.MetadataJson).
+/// Canonical target reference is "fieldKey"; legacy "fieldId" references are rewritten to "fieldKey" on save/seed.
+/// </summary>
+public static class FieldRuleReferenceHelper
+{
+    public sealed record DependencyTargetRef(string Target, bool IsFieldKey);
+
+    public static List<DependencyTargetRef> ExtractDependencyTargets(string? rawJson)
+    {
+        var results = new List<DependencyTargetRef>();
+        if (string.IsNullOrWhiteSpace(rawJson)) return results;
+
+        var trimmed = rawJson.Trim();
+        if (!trimmed.StartsWith("{", StringComparison.Ordinal)) return results;
+
+        try
+        {
+            using var doc = JsonDocument.Parse(trimmed);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object) return results;
+            CollectTargetsFromElement(doc.RootElement, results, depth: 0);
+        }
+        catch
+        {
+            // Malformed JSON is validated separately
+        }
+
+        return results;
+    }
+
+    private static void CollectTargetsFromElement(JsonElement obj, List<DependencyTargetRef> results, int depth)
+    {
+        if (depth > 4 || obj.ValueKind != JsonValueKind.Object) return;
+
+        CollectFromDepArrayProp(obj, "fieldDependencies", results);
+        CollectFromDepArrayProp(obj, "dependsOn", results);
+        CollectFromDepArrayProp(obj, "when", results);
+        CollectFromDepArrayProp(obj, "conditions", results);
+
+        if (obj.TryGetProperty("behaviorRules", out var behaviorRulesEl) &&
+            behaviorRulesEl.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var rule in behaviorRulesEl.EnumerateArray())
+            {
+                if (rule.ValueKind == JsonValueKind.Object)
+                {
+                    CollectTargetsFromElement(rule, results, depth + 1);
+                }
+            }
+        }
+
+        foreach (var nestedProp in new[] { "condition", "visibilityCondition", "sectionVisibilityCondition" })
+        {
+            if (!obj.TryGetProperty(nestedProp, out var nestedEl)) continue;
+            if (nestedEl.ValueKind == JsonValueKind.Object)
+            {
+                CollectTargetsFromElement(nestedEl, results, depth + 1);
+            }
+            else if (nestedEl.ValueKind == JsonValueKind.String)
+            {
+                var nestedStr = nestedEl.GetString();
+                if (!string.IsNullOrWhiteSpace(nestedStr) && nestedStr.TrimStart().StartsWith("{", StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        using var innerDoc = JsonDocument.Parse(nestedStr);
+                        if (innerDoc.RootElement.ValueKind == JsonValueKind.Object)
+                        {
+                            CollectTargetsFromElement(innerDoc.RootElement, results, depth + 1);
+                        }
+                    }
+                    catch
+                    {
+                        // Ignore unparseable nested string
+                    }
+                }
+            }
+        }
+    }
+
+    private static void CollectFromDepArrayProp(JsonElement obj, string propName, List<DependencyTargetRef> results)
+    {
+        if (!obj.TryGetProperty(propName, out var el)) return;
+
+        if (el.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var item in el.EnumerateArray())
+            {
+                TryAddSingleDepTarget(item, results);
+            }
+        }
+        else if (el.ValueKind == JsonValueKind.Object)
+        {
+            TryAddSingleDepTarget(el, results);
+        }
+    }
+
+    private static void TryAddSingleDepTarget(JsonElement dep, List<DependencyTargetRef> results)
+    {
+        if (dep.ValueKind != JsonValueKind.Object) return;
+
+        if (dep.TryGetProperty("fieldKey", out var fkEl) && fkEl.ValueKind == JsonValueKind.String)
+        {
+            var fk = fkEl.GetString()?.Trim();
+            if (!string.IsNullOrEmpty(fk))
+            {
+                results.Add(new DependencyTargetRef(fk, IsFieldKey: true));
+                return;
+            }
+        }
+
+        if (dep.TryGetProperty("fieldId", out var fidEl) && fidEl.ValueKind == JsonValueKind.String)
+        {
+            var fid = fidEl.GetString()?.Trim();
+            if (!string.IsNullOrEmpty(fid))
+            {
+                results.Add(new DependencyTargetRef(fid, IsFieldKey: false));
+                return;
+            }
+        }
+
+        if (dep.TryGetProperty("field", out var fEl) && fEl.ValueKind == JsonValueKind.String)
+        {
+            var f = fEl.GetString()?.Trim();
+            if (!string.IsNullOrEmpty(f))
+            {
+                results.Add(new DependencyTargetRef(f, IsFieldKey: !Guid.TryParse(f, out _)));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Rewrites rule references inside VisibilityCondition, ValidationRules, or Section MetadataJson
+    /// from legacy fieldId (UUID) to canonical fieldKey, and optionally cascades fieldKey renames.
+    /// Returns the original string if unchanged or not a JSON object.
+    /// </summary>
+    public static string? RewriteRuleReferencesToFieldKeys(
+        string? rawJson,
+        IReadOnlyDictionary<Guid, string> fieldIdToKeyMap,
+        IReadOnlyDictionary<string, string>? keyRenameMap = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawJson)) return rawJson;
+        var trimmed = rawJson.Trim();
+        if (!trimmed.StartsWith("{", StringComparison.Ordinal)) return rawJson;
+
+        try
+        {
+            var node = JsonNode.Parse(trimmed);
+            if (node is not JsonObject rootObj) return rawJson;
+
+            bool changed = RewriteJsonObject(rootObj, fieldIdToKeyMap, keyRenameMap, depth: 0);
+            return changed ? rootObj.ToJsonString() : rawJson;
+        }
+        catch
+        {
+            return rawJson;
+        }
+    }
+
+    private static bool RewriteJsonObject(
+        JsonObject obj,
+        IReadOnlyDictionary<Guid, string> fieldIdToKeyMap,
+        IReadOnlyDictionary<string, string>? keyRenameMap,
+        int depth)
+    {
+        if (depth > 4) return false;
+        bool changed = false;
+
+        foreach (var depProp in new[] { "fieldDependencies", "dependsOn", "when", "conditions" })
+        {
+            if (obj.TryGetPropertyValue(depProp, out var depNode))
+            {
+                if (depNode is JsonArray arr)
+                {
+                    foreach (var item in arr)
+                    {
+                        if (item is JsonObject depObj && RewriteSingleDependency(depObj, fieldIdToKeyMap, keyRenameMap))
+                        {
+                            changed = true;
+                        }
+                    }
+                }
+                else if (depNode is JsonObject singleDepObj && RewriteSingleDependency(singleDepObj, fieldIdToKeyMap, keyRenameMap))
+                {
+                    changed = true;
+                }
+            }
+        }
+
+        if (obj.TryGetPropertyValue("behaviorRules", out var rulesNode) && rulesNode is JsonArray rulesArr)
+        {
+            foreach (var item in rulesArr)
+            {
+                if (item is JsonObject ruleObj && RewriteJsonObject(ruleObj, fieldIdToKeyMap, keyRenameMap, depth + 1))
+                {
+                    changed = true;
+                }
+            }
+        }
+
+        foreach (var nestedProp in new[] { "condition", "visibilityCondition", "sectionVisibilityCondition" })
+        {
+            if (!obj.TryGetPropertyValue(nestedProp, out var nestedNode) || nestedNode == null) continue;
+
+            if (nestedNode is JsonObject nestedObj)
+            {
+                if (RewriteJsonObject(nestedObj, fieldIdToKeyMap, keyRenameMap, depth + 1))
+                {
+                    changed = true;
+                }
+            }
+            else if (nestedNode is JsonValue val && val.TryGetValue<string>(out var nestedStr) &&
+                     !string.IsNullOrWhiteSpace(nestedStr) &&
+                     nestedStr.TrimStart().StartsWith("{", StringComparison.Ordinal))
+            {
+                var rewrittenInner = RewriteRuleReferencesToFieldKeys(nestedStr, fieldIdToKeyMap, keyRenameMap);
+                if (!string.Equals(rewrittenInner, nestedStr, StringComparison.Ordinal))
+                {
+                    obj[nestedProp] = rewrittenInner;
+                    changed = true;
+                }
+            }
+        }
+
+        // Update repeaterColumns[].sourceFieldKey if present or derivable from sourceFieldId
+        if (obj.TryGetPropertyValue("repeaterColumns", out var colsNode) && colsNode is JsonArray colsArr)
+        {
+            foreach (var colItem in colsArr)
+            {
+                if (colItem is not JsonObject colObj) continue;
+
+                string? existingSourceKey = null;
+                if (colObj.TryGetPropertyValue("sourceFieldKey", out var sfkNode) &&
+                    sfkNode is JsonValue sfkVal &&
+                    sfkVal.TryGetValue<string>(out var sfkStr) &&
+                    !string.IsNullOrWhiteSpace(sfkStr))
+                {
+                    existingSourceKey = sfkStr.Trim();
+                }
+
+                if (existingSourceKey != null &&
+                    keyRenameMap != null &&
+                    keyRenameMap.TryGetValue(existingSourceKey, out var renamedSourceKey) &&
+                    !string.Equals(existingSourceKey, renamedSourceKey, StringComparison.Ordinal))
+                {
+                    colObj["sourceFieldKey"] = renamedSourceKey;
+                    changed = true;
+                }
+                else if (existingSourceKey == null &&
+                         colObj.TryGetPropertyValue("sourceFieldId", out var sfidNode) &&
+                         sfidNode is JsonValue sfidVal &&
+                         sfidVal.TryGetValue<string>(out var sfidStr) &&
+                         Guid.TryParse(sfidStr, out var sfidGuid) &&
+                         fieldIdToKeyMap.TryGetValue(sfidGuid, out var mappedSourceKey))
+                {
+                    colObj["sourceFieldKey"] = mappedSourceKey;
+                    changed = true;
+                }
+            }
+        }
+
+        return changed;
+    }
+
+    private static bool RewriteSingleDependency(
+        JsonObject depObj,
+        IReadOnlyDictionary<Guid, string> fieldIdToKeyMap,
+        IReadOnlyDictionary<string, string>? keyRenameMap)
+    {
+        bool changed = false;
+
+        string? currentKey = null;
+        if (depObj.TryGetPropertyValue("fieldKey", out var fkNode) &&
+            fkNode is JsonValue fkVal &&
+            fkVal.TryGetValue<string>(out var fkStr) &&
+            !string.IsNullOrWhiteSpace(fkStr))
+        {
+            currentKey = fkStr.Trim();
+        }
+
+        string? currentId = null;
+        if (depObj.TryGetPropertyValue("fieldId", out var fidNode) &&
+            fidNode is JsonValue fidVal &&
+            fidVal.TryGetValue<string>(out var fidStr) &&
+            !string.IsNullOrWhiteSpace(fidStr))
+        {
+            currentId = fidStr.Trim();
+        }
+
+        string? currentFieldAlias = null;
+        if (depObj.TryGetPropertyValue("field", out var fNode) &&
+            fNode is JsonValue fVal &&
+            fVal.TryGetValue<string>(out var fStr) &&
+            !string.IsNullOrWhiteSpace(fStr))
+        {
+            currentFieldAlias = fStr.Trim();
+        }
+
+        string? resolvedKey = null;
+        if (!string.IsNullOrEmpty(currentKey))
+        {
+            resolvedKey = (keyRenameMap != null && keyRenameMap.TryGetValue(currentKey, out var renamed))
+                ? renamed
+                : currentKey;
+        }
+        else if (!string.IsNullOrEmpty(currentId))
+        {
+            if (Guid.TryParse(currentId, out var parsedId) && fieldIdToKeyMap.TryGetValue(parsedId, out var mapped))
+            {
+                resolvedKey = mapped;
+            }
+            else if (keyRenameMap != null && keyRenameMap.TryGetValue(currentId, out var renamedFromId))
+            {
+                resolvedKey = renamedFromId;
+            }
+        }
+        else if (!string.IsNullOrEmpty(currentFieldAlias))
+        {
+            if (Guid.TryParse(currentFieldAlias, out var parsedAliasId) && fieldIdToKeyMap.TryGetValue(parsedAliasId, out var mappedAlias))
+            {
+                resolvedKey = mappedAlias;
+            }
+            else if (keyRenameMap != null && keyRenameMap.TryGetValue(currentFieldAlias, out var renamedAlias))
+            {
+                resolvedKey = renamedAlias;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(resolvedKey))
+        {
+            if (!string.Equals(currentKey, resolvedKey, StringComparison.Ordinal))
+            {
+                depObj["fieldKey"] = resolvedKey;
+                changed = true;
+            }
+            if (depObj.ContainsKey("fieldId"))
+            {
+                depObj.Remove("fieldId");
+                changed = true;
+            }
+            if (currentFieldAlias != null && Guid.TryParse(currentFieldAlias, out _) && depObj.ContainsKey("field"))
+            {
+                depObj.Remove("field");
+                changed = true;
+            }
+        }
+
+        return changed;
+    }
+}

@@ -257,7 +257,7 @@ describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
     const backendSections = convertSchemaToBackendSections(s4.fields);
     const reloaded = convertBackendFormToSchema({ formId: "f-multi-opt", sections: backendSections });
 
-    const reloadedSec = reloaded.fields.find((f) => f.type === "section-header" && f.sectionKey === "common-equipment");
+    const reloadedSec = reloaded.fields.find((f) => f.type === "section-header" && f.sectionKey === "common_equipment");
     const reloadedRep = reloaded.fields.find((f) => f.id === repeaterId);
     expect(reloadedSec?.condition?.combinator).toBe("OR");
     expect(reloadedSec?.condition?.fieldDependencies).toHaveLength(2);
@@ -268,13 +268,14 @@ describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
     expect(getOptionBranchItems(reloaded.fields, dropdownId, "Option 2").sections).toHaveLength(1);
   });
 
-  it("remaps fieldDependencies when a parent dropdown has a non-UUID id reminted during save", () => {
+  it("remaps fieldDependencies to deterministic fieldKey when a parent dropdown has a non-UUID id reminted during save", () => {
     const legacyParentId = "legacy-parent-dropdown";
     const repeaterId = "44444444-4444-4444-4444-444444444444";
     const fields: FormField[] = [
       { id: "sec-main", type: "section-header", label: "Main", sectionTitle: "Main", required: false },
       {
         id: legacyParentId,
+        fieldKey: "parent_mode",
         type: "select",
         label: "Parent Mode",
         required: true,
@@ -282,11 +283,12 @@ describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
       },
       {
         id: repeaterId,
+        fieldKey: "alpha_equipment",
         type: "repeater",
         label: "Alpha Equipment",
         required: false,
         condition: {
-          fieldDependencies: [{ fieldId: legacyParentId, operator: "equals", value: "Alpha" }],
+          fieldDependencies: [{ fieldKey: legacyParentId, fieldId: legacyParentId, operator: "equals", value: "Alpha" }],
         },
         visibilityCondition: JSON.stringify({
           fieldDependencies: [{ fieldId: legacyParentId, operator: "equals", value: "Alpha" }],
@@ -301,6 +303,8 @@ describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
 
     expect(persistedParent).toBeDefined();
     expect(persistedParent?.id).not.toBe(legacyParentId);
-    expect(persistedRepeater?.condition?.fieldDependencies?.[0]?.fieldId).toBe(persistedParent?.id);
+    expect(persistedParent?.fieldKey).toBe("parent_mode");
+    expect(persistedRepeater?.condition?.fieldDependencies?.[0]?.fieldKey).toBe("parent_mode");
+    expect(persistedRepeater?.condition?.fieldDependencies?.[0]?.fieldId).toBeUndefined();
   });
 });

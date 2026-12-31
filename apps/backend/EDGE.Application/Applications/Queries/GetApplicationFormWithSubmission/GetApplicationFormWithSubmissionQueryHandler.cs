@@ -158,6 +158,7 @@ public class GetApplicationFormWithSubmissionQueryHandler : IRequestHandler<GetA
                         .Select(sf => new ApplicationFormFieldValueDto
                         {
                             FieldId = sf.FieldId,
+                            FieldKey = sf.Field?.FieldKey ?? string.Empty,
                             Label = sf.Field?.Label ?? string.Empty,
                             Type = sf.Field?.FieldType ?? string.Empty,
                             IsRequired = sf.IsRequired,

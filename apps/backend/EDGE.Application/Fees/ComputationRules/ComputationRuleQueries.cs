@@ -162,7 +162,8 @@ public class GetVariantComputationRulesQueryHandler
                                 SectionTitle: sectionTitle,
                                 Options: opts,
                                 OptionItems: optionItems,
-                                RepeaterColumns: repeaterCols
+                                RepeaterColumns: repeaterCols,
+                                FieldKey: !string.IsNullOrWhiteSpace(fieldDto.FieldKey) ? fieldDto.FieldKey : null
                             ));
                         }
                     }
@@ -305,6 +306,9 @@ public class GetFormFieldFeeRuleLinksQueryHandler
                     var key = pred.TryGetProperty("key", out var kEl) && kEl.ValueKind == JsonValueKind.String
                         ? kEl.GetString()?.Trim()
                         : null;
+                    var predFieldKey = pred.TryGetProperty("fieldKey", out var fkEl) && fkEl.ValueKind == JsonValueKind.String
+                        ? fkEl.GetString()?.Trim()
+                        : null;
 
                     var refVals = new List<string>();
                     if (pred.TryGetProperty("value", out var vEl))
@@ -329,7 +333,7 @@ public class GetFormFieldFeeRuleLinksQueryHandler
                         }
                     }
 
-                    if (!string.IsNullOrWhiteSpace(fieldId) || !string.IsNullOrWhiteSpace(key))
+                    if (!string.IsNullOrWhiteSpace(fieldId) || !string.IsNullOrWhiteSpace(predFieldKey) || !string.IsNullOrWhiteSpace(key))
                     {
                         links.Add(new FormFieldFeeRuleLinkDto(
                             FieldId: source == "field" ? fieldId : null,
@@ -339,7 +343,8 @@ public class GetFormFieldFeeRuleLinksQueryHandler
                             ServiceVariantId: rule.ServiceVariantId,
                             VariantName: rule.ServiceVariant?.Description ?? rule.ServiceVariant?.Type.ToString(),
                             ReferencedValues: refVals.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-                            ColumnKey: source == "field" ? columnKey : null
+                            ColumnKey: source == "field" ? columnKey : null,
+                            FieldKey: source == "field" ? predFieldKey : null
                         ));
                     }
                 }

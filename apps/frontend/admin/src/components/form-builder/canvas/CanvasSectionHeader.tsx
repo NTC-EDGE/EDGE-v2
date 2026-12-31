@@ -146,8 +146,13 @@ export function CanvasSectionHeader({
           </span>
         )}
         {sectionDeps.map((dep, depIdx) => {
-          const parentField = allFields.find((f) => f.id === dep.fieldId);
-          const pLabel = parentField?.label || dep.fieldId;
+          const depRef = (dep.fieldKey || dep.fieldId || "").trim().toLowerCase();
+          const parentField = allFields.find(
+            (f) =>
+              (typeof f.fieldKey === "string" && f.fieldKey.trim().toLowerCase() === depRef) ||
+              f.id.trim().toLowerCase() === depRef
+          );
+          const pLabel = parentField?.label || dep.fieldKey;
           const valSuffix = dep.value ? ` = "${dep.value}"` : ` (${dep.operator})`;
           return (
             <span

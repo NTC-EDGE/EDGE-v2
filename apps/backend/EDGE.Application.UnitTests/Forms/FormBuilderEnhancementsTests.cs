@@ -514,8 +514,8 @@ public class FormBuilderEnhancementsTests
             CancellationToken.None);
 
         saved.Sections.Should().HaveCount(3, "distinct conditional branch sections sharing a title must not be merged");
-        var sec1 = saved.Sections.First(s => s.Key == "equipment-details");
-        var sec2 = saved.Sections.First(s => s.Key == "equipment-details-2");
+        var sec1 = saved.Sections.First(s => s.Key == "equipment_details");
+        var sec2 = saved.Sections.First(s => s.Key == "equipment_details_2");
         FormSectionDto.ExtractSectionVisibilityCondition(sec1).Should().Contain("Option A");
         FormSectionDto.ExtractSectionVisibilityCondition(sec2).Should().Contain("Option B");
 
@@ -527,7 +527,7 @@ public class FormBuilderEnhancementsTests
 
         dupRes.Succeeded.Should().BeTrue();
         dupRes.Data!.Sections.Should().HaveCount(3);
-        dupRes.Data.Sections.First(s => s.Key == "equipment-details").VisibilityCondition.Should().Contain("Option A");
-        dupRes.Data.Sections.First(s => s.Key == "equipment-details-2").VisibilityCondition.Should().Contain("Option B");
+        dupRes.Data.Sections.First(s => s.Key == "equipment_details").VisibilityCondition.Should().Contain("Option A");
+        dupRes.Data.Sections.First(s => s.Key == "equipment_details_2").VisibilityCondition.Should().Contain("Option B");
     }
 }

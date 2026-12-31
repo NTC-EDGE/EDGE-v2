@@ -129,13 +129,15 @@ export function CanvasFieldBadges({
     if (condition) {
       const deps = condition.fieldDependencies ?? [];
       for (const dep of deps) {
+        const depRef = (dep.fieldKey || dep.fieldId || "").trim().toLowerCase();
         const parentField = allFields?.find((f) => {
-          if (f.id === dep.fieldId) return true;
-          const normTarget = dep.fieldId.toLowerCase().replace(/[^a-z0-9]/g, "");
+          if (typeof f.fieldKey === "string" && f.fieldKey.trim().toLowerCase() === depRef) return true;
+          if (f.id.trim().toLowerCase() === depRef) return true;
+          const normTarget = depRef.replace(/[^a-z0-9]/g, "");
           const normLabel = f.label.toLowerCase().replace(/[^a-z0-9]/g, "");
           return normTarget.length > 0 && normLabel === normTarget;
         });
-        const pLabel = parentField ? parentField.label : dep.fieldId;
+        const pLabel = parentField ? parentField.label : dep.fieldKey;
         const op =
           dep.operator === "equals"
             ? "="
