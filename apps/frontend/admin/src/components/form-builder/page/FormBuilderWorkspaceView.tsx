@@ -31,6 +31,7 @@ export function FormBuilderWorkspaceView(props: {
   selectedField: FormField | null;
   selectedFieldId: string | null;
   selectedVariant: string;
+  selectedVariantId?: string | null;
   isVariantEditMode: boolean;
   isLeftPanelOpen: boolean;
   isRightPanelOpen: boolean;
@@ -94,10 +95,10 @@ export function FormBuilderWorkspaceView(props: {
   onSwitchVersion: (id: string) => Promise<void> | void;
   onSetActiveCurrent: () => Promise<void> | void;
   onDuplicateForm: (form: FormSchema) => Promise<void> | void;
-  onSelectVariant: (variant: string) => void;
-  onCustomizeVariant: (variant: string) => void;
+  onSelectVariant: (variant: string, variantId?: string) => void;
+  onCustomizeVariant: (variant: string, variantId?: string) => void;
   onResetFromBaseForm: () => void;
-  onRevertVariantToBase: (variant: string) => void;
+  onRevertVariantToBase: (variant: string, variantId?: string) => void;
   onResetChanges: () => void;
   onManualSave: () => void;
   onSaveAndExit: () => void;
@@ -112,6 +113,7 @@ export function FormBuilderWorkspaceView(props: {
     selectedField,
     selectedFieldId,
     selectedVariant,
+    selectedVariantId = null,
     isVariantEditMode,
     isLeftPanelOpen,
     isRightPanelOpen,
@@ -281,6 +283,7 @@ export function FormBuilderWorkspaceView(props: {
                 onAddField={props.onAddField}
                 onAddRepeatableSection={props.onAddRepeatableSection}
                 selectedVariant={selectedVariant}
+                selectedVariantId={selectedVariantId}
                 masterFields={masterBaseForm?.fields ?? []}
                 activeFields={activeForm.fields}
                 onAddMasterField={props.onAddMasterField}
@@ -328,6 +331,7 @@ export function FormBuilderWorkspaceView(props: {
             onCreateNewVersion={requestCreateNewVersion}
             onDeleteVersion={() => props.onSetDeleteTarget(activeForm)}
             selectedVariant={selectedVariant}
+            selectedVariantId={selectedVariantId}
             onSelectVariant={props.onSelectVariant}
             isVariantEditMode={isVariantEditMode}
             onSetVariantEditMode={props.onSetVariantEditMode}

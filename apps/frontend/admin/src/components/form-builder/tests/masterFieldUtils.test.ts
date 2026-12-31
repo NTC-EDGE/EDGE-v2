@@ -1,6 +1,7 @@
 // @ts-expect-error - bun test runtime module
 import { describe, expect, test } from "bun:test";
 import { FormField, FormSchema, ServiceVariantToolbarItem } from "../types";
+import { disambiguateToolbarVariants } from "../canonicalFormServices";
 import { convertBackendFormToSchema } from "../utils/schemaFromBackend";
 import { convertSchemaToBackendSections } from "../utils/schemaToBackend";
 import {
@@ -12,7 +13,9 @@ import {
 import {
   buildFormChangeSummary,
   detectVariantSaveImpact,
+  findMatchingVariant,
   isFieldApplicableForVariant,
+  variantNamesMatch,
 } from "../utils/variantConditionUtils";
 
 const MASTER_FIELDS: FormField[] = [
@@ -356,5 +359,80 @@ describe("Form Builder - Master Fields Repository & Service-Specific Picker", ()
     const summary = buildFormChangeSummary(v2Original, v2Changed, masterForm);
     expect(summary).toContain('Added new field "Renewal Remarks"');
     expect(summary).toContain('Removed field "Applicant Name"');
+  });
+
+  test("NTC 1-21 & multi-service disambiguation resolves identically named variants to their exact ServiceVariant IDs", () => {
+    const rawNtc121: ServiceVariantToolbarItem[] = [
+      { id: "60000000-0000-0000-0000-000000000021", name: "Certified True Copy", serviceName: "COPY OF CERTIFICATES", serviceCode: "NTC_1_21", source: "service" },
+      { id: "60000000-0000-0000-0000-000000000066", name: "Certified True Copy", serviceName: "COPY OF PERMITS", serviceCode: "NTC_COPY_PERMITS", source: "service" },
+      { id: "60000000-0000-0000-0000-000000000076", name: "Certified True Copy", serviceName: "COPY OF LICENSES", serviceCode: "NTC_COPY_LICENSES", source: "service" },
+    ];
+
+    const disambiguated = disambiguateToolbarVariants(rawNtc121);
+    expect(disambiguated.map((v) => v.name)).toEqual([
+      "Certified True Copy — CERTIFICATES",
+      "Certified True Copy — PERMITS",
+      "Certified True Copy — LICENSES",
+    ]);
+
+    // Even when looking up against RAW un-disambiguated list or disambiguated list,
+    // "Certified True Copy — LICENSES" MUST resolve to Licenses (NEVER Certificates)!
+    const fromDisambiguated = findMatchingVariant(disambiguated, "Certified True Copy — LICENSES");
+    expect(fromDisambiguated?.id).toBe("60000000-0000-0000-0000-000000000076");
+
+    const fromRaw = findMatchingVariant(rawNtc121, "Certified True Copy — LICENSES");
+    expect(fromRaw?.id).toBe("60000000-0000-0000-0000-000000000076");
+
+    expect(variantNamesMatch("Certified True Copy — CERTIFICATES", "Certified True Copy — LICENSES")).toBe(false);
+
+    // GUID-scoped excludedVariants only excludes Licenses, NOT Certificates or Permits!
+    const sharedField: FormField = {
+      id: "f-circumstances",
+      fieldKey: "circumstances",
+      type: "textarea",
+      label: "Circumstances",
+      required: true,
+      condition: { excludedVariants: ["60000000-0000-0000-0000-000000000076"] },
+      visibilityCondition: JSON.stringify({ excludedVariants: ["60000000-0000-0000-0000-000000000076"] }),
+    };
+
+    expect(
+      isFieldApplicableForVariant(
+        sharedField,
+        "Certified True Copy — LICENSES",
+        "60000000-0000-0000-0000-000000000076"
+      )
+    ).toBe(false);
+    expect(
+      isFieldApplicableForVariant(
+        sharedField,
+        "Certified True Copy — CERTIFICATES",
+        "60000000-0000-0000-0000-000000000021"
+      )
+    ).toBe(true);
+    expect(
+      isFieldApplicableForVariant(
+        sharedField,
+        "Certified True Copy — PERMITS",
+        "60000000-0000-0000-0000-000000000066"
+      )
+    ).toBe(true);
+  });
+
+  test("NTC 1-18, NTC 1-09, NTC 1-11, and NTC 1-22 overlapping/substring variant names never cross-match", () => {
+    const ntc118Variants = disambiguateToolbarVariants([
+      { id: "11111111-0000-0000-0000-000000000001", name: "Dealer Permit (New)", serviceName: "PERMITS FOR RADIO COMMUNICATIONS EQUIPMENT", serviceCode: "NTC_EQUIP_PERMITS", source: "service" },
+      { id: "11111111-0000-0000-0000-000000000002", name: "Dealer Permit (New)", serviceName: "PERMITS FOR MOBILE PHONE", serviceCode: "NTC_MP_PERMITS", source: "service" },
+      { id: "11111111-0000-0000-0000-000000000003", name: "MOBILE PHONES (New)", serviceName: "CPE SUPPLIER ACCREDITATION", serviceCode: "NTC_1_18", source: "service" },
+      { id: "11111111-0000-0000-0000-000000000004", name: "NON-MOBILE PHONES (New)", serviceName: "CPE SUPPLIER ACCREDITATION", serviceCode: "NTC_1_18", source: "service" },
+    ]);
+
+    expect(findMatchingVariant(ntc118Variants, "Dealer Permit (New) — MOBILE PHONE")?.id)
+      .toBe("11111111-0000-0000-0000-000000000002");
+    expect(findMatchingVariant(ntc118Variants, "NON-MOBILE PHONES (New)")?.id)
+      .toBe("11111111-0000-0000-0000-000000000004");
+    expect(variantNamesMatch("MOBILE PHONES (New)", "NON-MOBILE PHONES (New)")).toBe(false);
+    expect(variantNamesMatch("Radio Station License (Renewal)", "Radio Station License - Microwave (Renewal)")).toBe(false);
+    expect(variantNamesMatch("TVRO Registration Certificate (Commercial)", "TVRO Registration Certificate (Non-Commercial)")).toBe(false);
   });
 });

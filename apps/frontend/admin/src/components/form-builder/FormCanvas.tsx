@@ -44,11 +44,13 @@ interface FormCanvasProps {
   apiVariants?: ServiceVariantToolbarItem[];
   onRequestFilterOptions?: () => void;
   onLinkedServicesChanged?: (services: LinkedServiceItem[]) => void;
-  selectedVariant: string; onSelectVariant: (variantName: string) => void;
+  selectedVariant: string;
+  selectedVariantId?: string | null;
+  onSelectVariant: (variantName: string, variantId?: string) => void;
   isVariantEditMode: boolean; onSetVariantEditMode: (editMode: boolean) => void;
-  onCustomizeVariant?: (variantName: string) => void;
+  onCustomizeVariant?: (variantName: string, variantId?: string) => void;
   onResetFromBaseForm?: () => void;
-  onRevertVariantToBase?: (variantName: string) => void;
+  onRevertVariantToBase?: (variantName: string, variantId?: string) => void;
   customizedVariantNames?: string[];
   onOpenMasterFieldsPicker?: () => void;
 }
@@ -87,6 +89,7 @@ export function FormCanvas({
   onRequestFilterOptions,
   onLinkedServicesChanged,
   selectedVariant,
+  selectedVariantId = null,
   onSelectVariant,
   onResetFromBaseForm,
   onRevertVariantToBase,
@@ -139,10 +142,11 @@ export function FormCanvas({
     const groups = getAvailableMasterFieldsForVariant(
       baseForm.fields,
       form.fields,
-      selectedVariant
+      selectedVariant,
+      selectedVariantId
     );
     return groups.reduce((sum, g) => sum + g.items.length, 0);
-  }, [baseForm, form.fields, selectedVariant]);
+  }, [baseForm, form.fields, selectedVariant, selectedVariantId]);
 
   const handleCanvasDragOver = useCallback((e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -196,6 +200,7 @@ export function FormCanvas({
           <ServiceVariantToolbar
             variants={formVariants}
             selectedVariant={selectedVariant}
+            selectedVariantId={selectedVariantId}
             onSelectVariant={onSelectVariant}
             onOpenLinkServiceModal={() => {
               onRequestFilterOptions?.();
@@ -205,6 +210,7 @@ export function FormCanvas({
             applicableFieldsCount={applicableFieldsCount}
             linkedServicesCount={effectiveLinkedServices.length}
             customizedVariantNames={customizedVariantNames}
+            customizedVariantIds={baseForm?.customizedVariantIds ?? form.customizedVariantIds}
             onRevertVariantToBase={onRevertVariantToBase}
           />
           <CanvasSectionsControlBar

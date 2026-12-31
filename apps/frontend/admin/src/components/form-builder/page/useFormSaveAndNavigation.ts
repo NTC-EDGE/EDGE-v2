@@ -15,7 +15,7 @@ import { useFormBuilderService, UpdateFormRequest } from "@/services/formBuilder
 
 export type PendingNavState =
   | { type: "list" }
-  | { type: "variant"; variantName: string }
+  | { type: "variant"; variantName: string; variantId?: string }
   | { type: "version"; targetFormId: string }
   | { type: "activate" }
   | null;
@@ -43,10 +43,11 @@ export function useFormSaveAndNavigation(params: {
   originalFormRef: MutableRefObject<string | null>;
   formService: ReturnType<typeof useFormBuilderService>;
   mutate: () => Promise<unknown>;
-  executeSelectVariant: (variantName: string) => Promise<void> | void;
+  executeSelectVariant: (variantName: string, variantId?: string | null) => Promise<void> | void;
   executeSwitchVersion: (targetFormId: string) => Promise<void>;
   handleSetActive: (form: FormSchema) => Promise<void>;
   selectedVariant?: string;
+  selectedVariantId?: string | null;
   backendServiceVariants?: ServiceVariantToolbarItem[];
   currentFormVariants?: ServiceVariantToolbarItem[];
   customizedVariantNames?: string[];
@@ -73,6 +74,7 @@ export function useFormSaveAndNavigation(params: {
     executeSwitchVersion,
     handleSetActive,
     selectedVariant = "ALL",
+    selectedVariantId = null,
     backendServiceVariants,
     currentFormVariants = [],
     customizedVariantNames = [],
@@ -118,7 +120,11 @@ export function useFormSaveAndNavigation(params: {
       try {
         // 1. Dedicated Per-Service-Variant Save Flow (`PUT /api/v2/service-variants/{variantId}/form`)
         if (selectedVariant && selectedVariant !== "ALL") {
-          const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant);
+          const matchedVariant = findMatchingVariant(
+            backendServiceVariants,
+            selectedVariant,
+            selectedVariantId
+          );
           if (
             matchedVariant?.id &&
             !matchedVariant.id.startsWith("var-") &&
@@ -330,6 +336,7 @@ export function useFormSaveAndNavigation(params: {
       setIsSaving,
       setMasterBaseForm,
       selectedVariant,
+      selectedVariantId,
       backendServiceVariants,
       masterBaseForm,
       globalFieldKeyMap,
@@ -361,11 +368,13 @@ export function useFormSaveAndNavigation(params: {
       masterBaseForm,
       selectedVariant,
       currentFormVariants,
-      customizedVariantNames
+      customizedVariantNames,
+      selectedVariantId
     );
   }, [
     activeForm,
     selectedVariant,
+    selectedVariantId,
     parseOriginalForm,
     masterBaseForm,
     currentFormVariants,
@@ -377,7 +386,11 @@ export function useFormSaveAndNavigation(params: {
       await handleSetActive(targetForm);
       try {
         if (selectedVariant && selectedVariant !== "ALL") {
-          const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant);
+          const matchedVariant = findMatchingVariant(
+            backendServiceVariants,
+            selectedVariant,
+            selectedVariantId
+          );
           if (
             matchedVariant?.id &&
             !matchedVariant.id.startsWith("var-") &&
@@ -416,6 +429,7 @@ export function useFormSaveAndNavigation(params: {
     [
       handleSetActive,
       selectedVariant,
+      selectedVariantId,
       backendServiceVariants,
       getVariantForm,
       getFormById,
@@ -432,7 +446,7 @@ export function useFormSaveAndNavigation(params: {
       const nav = pendingNav;
       setPendingNav(null);
       if (nav?.type === "variant") {
-        await executeSelectVariant(nav.variantName);
+        await executeSelectVariant(nav.variantName, nav.variantId);
       } else if (nav?.type === "version") {
         await executeSwitchVersion(nav.targetFormId);
       } else if (nav?.type === "activate") {
@@ -577,7 +591,7 @@ export function useFormSaveAndNavigation(params: {
     setIsUnsavedDialogOpen(false);
     const nav = pendingNav;
     setPendingNav(null);
-    if (nav?.type === "variant") void executeSelectVariant(nav.variantName);
+    if (nav?.type === "variant") void executeSelectVariant(nav.variantName, nav.variantId);
     else if (nav?.type === "version") void executeSwitchVersion(nav.targetFormId);
     else if (nav?.type === "activate") {
       // Discard means don't save and don't activate dirty draft

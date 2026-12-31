@@ -71,7 +71,25 @@ public class FormFieldDto
                         }
                     }
 
-                    // 2. Otherwise fall back to the active variant override
+                    // 2. Prefer exact ServiceVariant.Id (GUID) override so identically named variants across
+                    //    sibling services (e.g. NTC 1-21 Certified True Copy: Certificates vs Permits vs Licenses)
+                    //    never collide.
+                    var variantIdStr = activeVariant.Id.ToString();
+                    if (!matchedOv.HasValue)
+                    {
+                        foreach (var prop in overridesEl.EnumerateObject())
+                        {
+                            if (prop.Name.Contains("::form::", StringComparison.OrdinalIgnoreCase)) continue;
+                            if (string.Equals(prop.Name.Trim(), variantIdStr, StringComparison.OrdinalIgnoreCase) &&
+                                prop.Value.ValueKind == JsonValueKind.Object)
+                            {
+                                matchedOv = prop.Value;
+                                break;
+                            }
+                        }
+                    }
+
+                    // 3. Otherwise fall back to legacy display-name override matching
                     if (!matchedOv.HasValue)
                     {
                         foreach (var prop in overridesEl.EnumerateObject())
@@ -230,17 +248,45 @@ public class FormFieldDto
         return list;
     }
 
-    internal static bool MatchesServiceVariant(string ruleToken, ServiceVariant variant)
+    public static bool MatchesServiceVariant(string ruleToken, ServiceVariant variant)
     {
         if (string.IsNullOrWhiteSpace(ruleToken)) return false;
         var trimmed = ruleToken.Trim();
         if (string.Equals(trimmed, "__NONE__", StringComparison.OrdinalIgnoreCase)) return false;
         if (string.Equals(trimmed, "ALL", StringComparison.OrdinalIgnoreCase)) return true;
-        if (Guid.TryParse(trimmed, out var g) && g == variant.Id) return true;
+
+        // Strict GUID matching: a GUID token ONLY matches the exact ServiceVariant.Id (never falls through)
+        if (Guid.TryParse(trimmed, out var g))
+        {
+            return g == variant.Id;
+        }
 
         static string Norm(string? s) => string.IsNullOrWhiteSpace(s)
             ? string.Empty
             : Regex.Replace(s.Trim().ToLowerInvariant(), "[^a-z0-9]", string.Empty);
+
+        // If the rule carries a disambiguated service suffix ("Variant Name — SERVICE"), verify the service matches
+        var effectiveToken = trimmed;
+        var dashIdx = trimmed.IndexOf(" — ", StringComparison.Ordinal);
+        if (dashIdx >= 0)
+        {
+            var basePart = trimmed.Substring(0, dashIdx).Trim();
+            var serviceSuffix = trimmed.Substring(dashIdx + 3).Trim();
+            var normSuffix = Norm(serviceSuffix);
+            if (!string.IsNullOrEmpty(normSuffix) && variant.Service != null)
+            {
+                var normSvcName = Norm(variant.Service.Name);
+                var normSvcCode = Norm(variant.Service.Code);
+                bool svcMatches =
+                    (!string.IsNullOrEmpty(normSvcName) && (normSvcName.Contains(normSuffix, StringComparison.Ordinal) || normSuffix.Contains(normSvcName, StringComparison.Ordinal))) ||
+                    (!string.IsNullOrEmpty(normSvcCode) && (normSvcCode == normSuffix || normSvcCode.Contains(normSuffix, StringComparison.Ordinal)));
+                if (!svcMatches)
+                {
+                    return false;
+                }
+            }
+            effectiveToken = basePart;
+        }
 
         var typeLabel = variant.Type switch
         {
@@ -259,7 +305,7 @@ public class FormFieldDto
                 ? desc
                 : $"{desc} ({typeLabel})");
 
-        var normRule = Norm(trimmed);
+        var normRule = Norm(effectiveToken);
         if (string.IsNullOrEmpty(normRule)) return false;
 
         var normDisplay = Norm(displayName);
@@ -271,17 +317,18 @@ public class FormFieldDto
         if (!string.IsNullOrEmpty(normType) && normRule == normType) return true;
         if (!string.IsNullOrEmpty(normDesc) && normRule == normDesc && variant.Type == ServiceVariantType.NA) return true;
 
-        if (trimmed.Contains('('))
+        if (effectiveToken.Contains('('))
         {
-            var parenMatch = Regex.Match(trimmed, @"\(([^()]+)\)\s*$");
+            var parenMatch = Regex.Match(effectiveToken, @"\(([^()]+)\)\s*$");
             var parenNorm = parenMatch.Success ? Norm(parenMatch.Groups[1].Value) : string.Empty;
-            var baseNorm = Norm(Regex.Replace(trimmed, @"\([^()]*\)\s*$", string.Empty));
+            var baseNorm = Norm(Regex.Replace(effectiveToken, @"\([^()]*\)\s*$", string.Empty));
 
-            bool baseMatches = baseNorm.Length >= 3 && !string.IsNullOrEmpty(normDesc) &&
-                (normDesc == baseNorm || normDesc.Contains(baseNorm, StringComparison.Ordinal) || baseNorm.Contains(normDesc, StringComparison.Ordinal));
+            // Strict exact base equality (never substring .Contains, which falsely matches
+            // "MOBILE PHONES" <-> "NON-MOBILE PHONES", "Commercial" <-> "Non-Commercial",
+            // and "Radio Station License" <-> "Radio Station License - Microwave").
+            bool baseMatches = baseNorm.Length >= 3 && !string.IsNullOrEmpty(normDesc) && normDesc == baseNorm;
             bool typeMatches = (string.IsNullOrEmpty(normType) && (parenNorm == "na" || string.IsNullOrEmpty(parenNorm))) ||
-                (!string.IsNullOrEmpty(normType) && parenNorm == normType) ||
-                (parenNorm.Length > 0 && normDisplay.Contains(parenNorm, StringComparison.Ordinal));
+                (!string.IsNullOrEmpty(normType) && parenNorm == normType);
 
             if (baseMatches && typeMatches) return true;
         }

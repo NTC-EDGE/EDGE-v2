@@ -47,6 +47,7 @@ function FormBuilderContent() {
   }, []);
   const [masterBaseForm, setMasterBaseForm] = useState<FormSchema | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<string>("ALL");
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [isVariantEditMode, setIsVariantEditMode] = useState<boolean>(false);
   const [pendingNav, setPendingNav] = useState<PendingNavState>(null);
   const [blockedDeletion, setBlockedDeletion] = useState<BlockedDeletionNotice | null>(null);
@@ -93,6 +94,8 @@ function FormBuilderContent() {
     setSelectedFieldId,
     selectedVariant,
     setSelectedVariant,
+    selectedVariantId,
+    setSelectedVariantId,
     setIsVariantEditMode,
     setIsDirty,
     setView,
@@ -119,6 +122,8 @@ function FormBuilderContent() {
     setSelectedFieldId,
     selectedVariant,
     setSelectedVariant,
+    selectedVariantId,
+    setSelectedVariantId,
     setIsVariantEditMode,
     setIsDirty,
     setToast,
@@ -156,6 +161,7 @@ function FormBuilderContent() {
     executeSwitchVersion: lifecycle.executeSwitchVersion,
     handleSetActive: lifecycle.handleSetActive,
     selectedVariant,
+    selectedVariantId,
     backendServiceVariants: catalog.backendServiceVariants,
     currentFormVariants: catalog.currentFormVariants,
     customizedVariantNames: catalog.customizedVariantNames,
@@ -184,13 +190,17 @@ function FormBuilderContent() {
   const selectedField = rawSelectedField
     ? activeForm?.serviceVariantId
       ? rawSelectedField
-      : resolveFieldForVariant(rawSelectedField, selectedVariant)
+      : resolveFieldForVariant(rawSelectedField, selectedVariant, selectedVariantId)
     : null;
 
   const handleOpenWorkspaceExport = () => {
     setShouldLoadFilterOptions(true);
     if (selectedVariant && selectedVariant !== "ALL") {
-      const matched = findMatchingVariant(catalog.backendServiceVariants, selectedVariant);
+      const matched = findMatchingVariant(
+        catalog.backendServiceVariants,
+        selectedVariant,
+        selectedVariantId
+      );
       if (matched && !matched.id.startsWith("var-") && !matched.id.startsWith("default-")) {
         setExportDialogState({
           open: true,
@@ -221,6 +231,7 @@ function FormBuilderContent() {
           selectedField={selectedField}
           selectedFieldId={selectedFieldId}
           selectedVariant={selectedVariant}
+          selectedVariantId={selectedVariantId}
           isVariantEditMode={isVariantEditMode}
           isLeftPanelOpen={isLeftPanelOpen}
           isRightPanelOpen={isRightPanelOpen}

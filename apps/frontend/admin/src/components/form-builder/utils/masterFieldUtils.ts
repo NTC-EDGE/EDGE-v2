@@ -106,17 +106,18 @@ function getSourceHint(field: FormField, status: MasterFieldAvailabilityStatus):
 
 function classifyFieldAvailability(
   field: FormField,
-  selectedVariant: string
+  selectedVariant: string,
+  selectedVariantId?: string | null
 ): MasterFieldAvailabilityStatus {
   const cond =
     field.condition ??
     (field.visibilityCondition ? parseFieldCondition(field.visibilityCondition) : undefined);
 
-  if (cond?.excludedVariants?.some((v) => variantNamesMatch(v, selectedVariant))) {
+  if (cond?.excludedVariants?.some((v) => variantNamesMatch(v, selectedVariant, selectedVariantId))) {
     return "removed";
   }
 
-  if (isFieldApplicableForVariant(field, selectedVariant)) {
+  if (isFieldApplicableForVariant(field, selectedVariant, selectedVariantId)) {
     return "removed";
   }
 
@@ -130,7 +131,8 @@ function classifyFieldAvailability(
 export function getAvailableMasterFieldsForVariant(
   masterFields: readonly FormField[],
   activeVariantFields: readonly FormField[],
-  selectedVariant: string
+  selectedVariant: string,
+  selectedVariantId?: string | null
 ): AvailableMasterSectionGroup[] {
   if (!selectedVariant || selectedVariant === "ALL") return [];
 
@@ -194,7 +196,7 @@ export function getAvailableMasterFieldsForVariant(
 
     if (alreadyPresent) continue;
 
-    const status = classifyFieldAvailability(mf, selectedVariant);
+    const status = classifyFieldAvailability(mf, selectedVariant, selectedVariantId);
     currentItems.push({
       field: mf,
       sectionKey: currentSecKey,

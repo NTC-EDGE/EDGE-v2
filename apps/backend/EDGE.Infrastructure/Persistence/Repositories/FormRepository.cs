@@ -152,12 +152,36 @@ public class FormRepository : IFormRepository
         if (string.Equals(trimmed, "__NONE__", StringComparison.OrdinalIgnoreCase)) return false;
         if (string.Equals(trimmed, "ALL", StringComparison.OrdinalIgnoreCase)) return true;
 
-        if (Guid.TryParse(trimmed, out var parsedGuid) && parsedGuid == variant.Id)
+        // Strict GUID matching: a GUID token ONLY matches the exact ServiceVariant.Id (never falls through)
+        if (Guid.TryParse(trimmed, out var parsedGuid))
         {
-            return true;
+            return parsedGuid == variant.Id;
         }
 
-        var normRule = NormalizeAlphaNum(trimmed);
+        // If the rule carries a disambiguated service suffix ("Variant Name — SERVICE"), verify the service matches
+        var effectiveToken = trimmed;
+        var dashIdx = trimmed.IndexOf(" — ", StringComparison.Ordinal);
+        if (dashIdx >= 0)
+        {
+            var basePart = trimmed.Substring(0, dashIdx).Trim();
+            var serviceSuffix = trimmed.Substring(dashIdx + 3).Trim();
+            var normSuffix = NormalizeAlphaNum(serviceSuffix);
+            if (!string.IsNullOrEmpty(normSuffix) && variant.Service != null)
+            {
+                var normSvcName = NormalizeAlphaNum(variant.Service.Name);
+                var normSvcCode = NormalizeAlphaNum(variant.Service.Code);
+                bool svcMatches =
+                    (!string.IsNullOrEmpty(normSvcName) && (normSvcName.Contains(normSuffix, StringComparison.Ordinal) || normSuffix.Contains(normSvcName, StringComparison.Ordinal))) ||
+                    (!string.IsNullOrEmpty(normSvcCode) && (normSvcCode == normSuffix || normSvcCode.Contains(normSuffix, StringComparison.Ordinal)));
+                if (!svcMatches)
+                {
+                    return false;
+                }
+            }
+            effectiveToken = basePart;
+        }
+
+        var normRule = NormalizeAlphaNum(effectiveToken);
         if (string.IsNullOrEmpty(normRule)) return false;
 
         var displayName = FormatVariantDisplayName(variant);
@@ -174,14 +198,16 @@ public class FormRepository : IFormRepository
         if (!string.IsNullOrEmpty(normType) && normRule == normType) return true;
         if (!string.IsNullOrEmpty(normDesc) && normRule == normDesc && variant.Type == ServiceVariantType.NA) return true;
 
-        if (trimmed.Contains('('))
+        if (effectiveToken.Contains('('))
         {
-            var parenMatch = Regex.Match(trimmed, @"\(([^()]+)\)\s*$");
+            var parenMatch = Regex.Match(effectiveToken, @"\(([^()]+)\)\s*$");
             var parenNorm = parenMatch.Success ? NormalizeAlphaNum(parenMatch.Groups[1].Value) : string.Empty;
-            var baseNorm = NormalizeAlphaNum(Regex.Replace(trimmed, @"\([^()]*\)\s*$", string.Empty));
+            var baseNorm = NormalizeAlphaNum(Regex.Replace(effectiveToken, @"\([^()]*\)\s*$", string.Empty));
 
-            bool baseMatches = baseNorm.Length >= 3 && !string.IsNullOrEmpty(normDesc) &&
-                (normDesc == baseNorm || normDesc.Contains(baseNorm, StringComparison.Ordinal) || baseNorm.Contains(normDesc, StringComparison.Ordinal));
+            // Strict exact base equality (never substring .Contains, which falsely matches
+            // "MOBILE PHONES" <-> "NON-MOBILE PHONES", "Commercial" <-> "Non-Commercial",
+            // and "Radio Station License" <-> "Radio Station License - Microwave").
+            bool baseMatches = baseNorm.Length >= 3 && !string.IsNullOrEmpty(normDesc) && normDesc == baseNorm;
             bool typeMatches = (string.IsNullOrEmpty(normType) && (parenNorm == "na" || string.IsNullOrEmpty(parenNorm))) ||
                 (!string.IsNullOrEmpty(normType) && parenNorm == normType);
 
@@ -750,14 +776,38 @@ public class FormRepository : IFormRepository
                 return;
             }
 
+            JsonElement? matchedOv = null;
+            var variantIdStr = variant.Id.ToString();
+
+            // 1. Prefer exact ServiceVariant.Id (GUID) key first
             foreach (var prop in overridesEl.EnumerateObject())
             {
-                if (!VariantRuleMatchesVariant(prop.Name, variant) || prop.Value.ValueKind != JsonValueKind.Object)
+                if (prop.Name.Contains("::form::", StringComparison.OrdinalIgnoreCase)) continue;
+                if (string.Equals(prop.Name.Trim(), variantIdStr, StringComparison.OrdinalIgnoreCase) &&
+                    prop.Value.ValueKind == JsonValueKind.Object)
                 {
-                    continue;
+                    matchedOv = prop.Value;
+                    break;
                 }
+            }
 
-                var ov = prop.Value;
+            // 2. Fallback to legacy display-name matching
+            if (!matchedOv.HasValue)
+            {
+                foreach (var prop in overridesEl.EnumerateObject())
+                {
+                    if (prop.Name.Contains("::form::", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (VariantRuleMatchesVariant(prop.Name, variant) && prop.Value.ValueKind == JsonValueKind.Object)
+                    {
+                        matchedOv = prop.Value;
+                        break;
+                    }
+                }
+            }
+
+            if (matchedOv.HasValue)
+            {
+                var ov = matchedOv.Value;
                 if (ov.TryGetProperty("required", out var reqEl) &&
                     (reqEl.ValueKind == JsonValueKind.True || reqEl.ValueKind == JsonValueKind.False))
                 {
@@ -814,13 +864,13 @@ public class FormRepository : IFormRepository
                 sf.Field = new Field
                 {
                     Id = sf.Field.Id,
+                    FieldKey = sf.Field.FieldKey,
                     Label = projectedLabel,
                     FieldType = projectedType,
                     ValidationRules = updatedNode != null ? updatedNode.ToJsonString() : sf.Field.ValidationRules,
                     IsOtherEnabled = sf.Field.IsOtherEnabled,
                     SyncBackOnSubmit = sf.Field.SyncBackOnSubmit
                 };
-                break;
             }
         }
         catch { /* ignore */ }
@@ -920,7 +970,7 @@ public class FormRepository : IFormRepository
                     }
 
                     existingFieldIds.Add(vsf.FieldId);
-                    var scopedCond = UpsertVariantInclusionInCondition(vsf.VisibilityCondition, variantLabel, variantIdStr);
+                    var scopedCond = UpsertVariantInclusionInCondition(vsf.VisibilityCondition, variantIdStr);
                     targetSec.SectionFields.Add(new SectionField
                     {
                         FormSectionId = targetSec.Id,
@@ -1896,15 +1946,17 @@ public class FormRepository : IFormRepository
 
         // Determine Base Form Field IDs so saving a Variant Form never mutates shared Base Field labels globally
         var protectedBaseFieldIds = new HashSet<Guid>();
-        string? activeVariantDisplayName = null;
+        string? activeVariantOverrideKey = null;
         if (form.ServiceVariantId.HasValue && form.ServiceVariantId.Value != Guid.Empty)
         {
             var variantEntity = await _context.ServiceVariants
                 .IgnoreQueryFilters()
+                .Include(v => v.Service)
                 .FirstOrDefaultAsync(v => v.Id == form.ServiceVariantId.Value, cancellationToken);
-            activeVariantDisplayName = variantEntity != null
-                ? FormatVariantDisplayName(variantEntity)
-                : $"var_{form.ServiceVariantId.Value}";
+            // Key overrides strictly by ServiceVariant.Id (GUID) so identically named variants across
+            // sibling services (e.g. NTC 1-21 Certificates/Permits/Licenses or NTC 1-18 Equipment/Mobile Phone)
+            // remain 100% isolated.
+            activeVariantOverrideKey = (variantEntity?.Id ?? form.ServiceVariantId.Value).ToString();
 
             var baseFieldList = await _context.FormSections
                 .IgnoreQueryFilters()
@@ -2038,11 +2090,11 @@ public class FormRepository : IFormRepository
                     existingField.FieldType = fDto.Type ?? "text";
                     existingField.ValidationRules = fDto.ValidationRules;
                 }
-                else if (!string.IsNullOrWhiteSpace(activeVariantDisplayName))
+                else if (!string.IsNullOrWhiteSpace(activeVariantOverrideKey))
                 {
                     var overrideKey = form.IsActive
-                        ? activeVariantDisplayName!
-                        : $"{activeVariantDisplayName}::form::{form.Id}";
+                        ? activeVariantOverrideKey!
+                        : $"{activeVariantOverrideKey}::form::{form.Id}";
                     existingField.ValidationRules = MergeVariantFieldDtoDiffIntoValidationRules(
                         existingField,
                         fDto,
@@ -2348,7 +2400,7 @@ public class FormRepository : IFormRepository
                     .ThenInclude(sf => sf.Field)
             .FirstOrDefaultAsync(f => f.Id == variantForm.Id, cancellationToken) ?? variantForm;
 
-        var variantDisplayName = FormatVariantDisplayName(variant);
+        var variantIdKey = variant.Id.ToString();
         var draftSuffix = $"::form::{loadedForm.Id}";
         bool anyUpdated = false;
 
@@ -2378,7 +2430,7 @@ public class FormRepository : IFormRepository
 
                 if (draftNode != null)
                 {
-                    ovObj[variantDisplayName] = draftNode;
+                    ovObj[variantIdKey] = draftNode;
                 }
                 obj["variantOverrides"] = ovObj;
                 sf.Field.ValidationRules = obj.ToJsonString();
@@ -2537,8 +2589,8 @@ public class FormRepository : IFormRepository
                     }
 
                     // Brand-new field added inside customized Service Variant -> reflect in Master Base Form ("All Sections & Fields")!
-                    // Scoped only to this variant so it is available in Master for other services without auto-appearing in them.
-                    var scopedCond = UpsertVariantInclusionInCondition(vsf.VisibilityCondition, variantDisplayName, variantIdStr);
+                    // Scoped strictly by ServiceVariant.Id (GUID) so it never leaks to identically named variants in sibling services.
+                    var scopedCond = UpsertVariantInclusionInCondition(vsf.VisibilityCondition, variantIdStr);
                     if (vsf.Field != null)
                     {
                         vsf.Field.ValidationRules = MergeConditionIntoValidationRules(vsf.Field.ValidationRules, scopedCond);
@@ -2572,7 +2624,7 @@ public class FormRepository : IFormRepository
                 else
                 {
                     // Ensure not excluded for this variant if re-included (e.g. added/restored from Master Fields picker)
-                    var cleanedCond = RemoveVariantExclusionFromCondition(existingBaseSf.VisibilityCondition, variant, variantDisplayName);
+                    var cleanedCond = RemoveVariantExclusionFromCondition(existingBaseSf.VisibilityCondition, variant, variantIdStr);
                     if (cleanedCond != existingBaseSf.VisibilityCondition)
                     {
                         existingBaseSf.VisibilityCondition = cleanedCond;
@@ -2583,12 +2635,12 @@ public class FormRepository : IFormRepository
                         anyChanges = true;
                     }
 
-                    // Record required override if different from Base Form
+                    // Record required override under ServiceVariant.Id (GUID) if different from Base Form
                     if (existingBaseSf.IsRequired != vsf.IsRequired && existingBaseSf.Field != null)
                     {
                         existingBaseSf.Field.ValidationRules = UpsertVariantOverrideInValidationRules(
                             existingBaseSf.Field.ValidationRules,
-                            variantDisplayName,
+                            variantIdStr,
                             labelOverride: null,
                             requiredOverride: vsf.IsRequired);
                         anyChanges = true;
@@ -2599,7 +2651,7 @@ public class FormRepository : IFormRepository
             }
         }
 
-        // 2. Mark Base Form fields omitted from variantForm as excluded for this variant (without deleting from Master)
+        // 2. Mark Base Form fields omitted from variantForm as excluded strictly for this ServiceVariant.Id (without deleting from Master)
         foreach (var bsf in baseSfByFieldId.Values)
         {
             if (variantFieldIds.Contains(bsf.FieldId)) continue;
@@ -2607,7 +2659,7 @@ public class FormRepository : IFormRepository
 
             if (IsConditionApplicableToVariant(bsf.VisibilityCondition, variant))
             {
-                var updatedCond = AddVariantExclusionToCondition(bsf.VisibilityCondition, variant, variantDisplayName);
+                var updatedCond = AddVariantExclusionToCondition(bsf.VisibilityCondition, variant, variantIdStr);
                 if (updatedCond != bsf.VisibilityCondition)
                 {
                     // Store per-variant exclusion strictly on SectionField.VisibilityCondition;
@@ -3068,7 +3120,7 @@ public class FormRepository : IFormRepository
         }
     }
 
-    private static string UpsertVariantInclusionInCondition(string? rawCond, string variantDisplayName, string variantIdStr)
+    private static string UpsertVariantInclusionInCondition(string? rawCond, string variantIdStr)
     {
         JsonObject obj;
         try
@@ -3087,10 +3139,6 @@ public class FormRepository : IFormRepository
             .Where(s => !string.IsNullOrWhiteSpace(s) && !string.Equals(s, "__NONE__", StringComparison.OrdinalIgnoreCase))
             .ToList();
 
-        if (!existing.Any(s => string.Equals(s, variantDisplayName, StringComparison.OrdinalIgnoreCase)))
-        {
-            existing.Add(variantDisplayName);
-        }
         if (!existing.Any(s => string.Equals(s, variantIdStr, StringComparison.OrdinalIgnoreCase)))
         {
             existing.Add(variantIdStr);
@@ -3102,7 +3150,7 @@ public class FormRepository : IFormRepository
         return obj.ToJsonString();
     }
 
-    private static string? RemoveVariantExclusionFromCondition(string? rawCond, ServiceVariant variant, string variantDisplayName)
+    private static string? RemoveVariantExclusionFromCondition(string? rawCond, ServiceVariant variant, string variantToken)
     {
         if (string.IsNullOrWhiteSpace(rawCond) || !rawCond.Trim().StartsWith("{", StringComparison.Ordinal))
         {
@@ -3145,7 +3193,7 @@ public class FormRepository : IFormRepository
                 if (currentVars.Count > 0 && !currentVars.Any(s => VariantRuleMatchesVariant(s, variant)))
                 {
                     var cleaned = currentVars.Where(s => !string.Equals(s, "__NONE__", StringComparison.OrdinalIgnoreCase)).ToList();
-                    cleaned.Add(variantDisplayName);
+                    cleaned.Add(variantToken);
                     var nextVarArr = new JsonArray();
                     foreach (var c in cleaned) nextVarArr.Add(c);
                     obj["variants"] = nextVarArr;
@@ -3162,7 +3210,7 @@ public class FormRepository : IFormRepository
         }
     }
 
-    private static string AddVariantExclusionToCondition(string? rawCond, ServiceVariant variant, string variantDisplayName)
+    private static string AddVariantExclusionToCondition(string? rawCond, ServiceVariant variant, string variantToken)
     {
         JsonObject obj;
         try
@@ -3203,9 +3251,9 @@ public class FormRepository : IFormRepository
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .ToList();
 
-        if (!existingExcl.Any(s => VariantRuleMatchesVariant(s, variant)))
+        if (!existingExcl.Any(s => string.Equals(s, variantToken, StringComparison.OrdinalIgnoreCase) || VariantRuleMatchesVariant(s, variant)))
         {
-            existingExcl.Add(variantDisplayName);
+            existingExcl.Add(variantToken);
         }
 
         var nextExclArr = new JsonArray();
@@ -3462,6 +3510,7 @@ public class FormRepository : IFormRepository
     {
         var variant = await _context.ServiceVariants
             .IgnoreQueryFilters()
+            .Include(v => v.Service)
             .FirstOrDefaultAsync(v => v.Id == variantId, cancellationToken);
 
         var variantForms = await _context.Forms
@@ -3481,6 +3530,16 @@ public class FormRepository : IFormRepository
         if (variant != null)
         {
             var groupIds = GetCanonicalServiceGroupIds(variant.ServiceId);
+            var variantDisplayName = FormatVariantDisplayName(variant);
+            var siblingVariants = await _context.ServiceVariants
+                .IgnoreQueryFilters()
+                .AsNoTracking()
+                .Where(v => groupIds.Contains(v.ServiceId) && v.Id != variant.Id && !v.IsDeleted)
+                .ToListAsync(cancellationToken);
+            bool hasSiblingWithSameDisplayName = siblingVariants.Any(sv =>
+                string.Equals(FormatVariantDisplayName(sv), variantDisplayName, StringComparison.OrdinalIgnoreCase));
+            var variantIdStr = variant.Id.ToString();
+
             var activeBaseForms = await _context.Forms
                 .IgnoreQueryFilters()
                 .Include(f => f.Sections.Where(s => !s.IsDeleted))
@@ -3501,7 +3560,7 @@ public class FormRepository : IFormRepository
                         // If this field was added exclusively inside the customized variant and is not a canonical Base Form field,
                         // strip the reverted variant from its `variants` list (marking __NONE__ if no other variants remain).
                         // Otherwise (for Base Form fields), restore its canonical Base Form applicability for the reverted variant!
-                        var revertedCond = StripRevertedVariantFromCondition(sf.VisibilityCondition, variant, isCanonicalSeededField, defaultSeededCond);
+                        var revertedCond = StripRevertedVariantFromCondition(sf.VisibilityCondition, variant, isCanonicalSeededField, defaultSeededCond, hasSiblingWithSameDisplayName);
                         if (revertedCond != sf.VisibilityCondition)
                         {
                             sf.VisibilityCondition = revertedCond;
@@ -3523,8 +3582,9 @@ public class FormRepository : IFormRepository
                                         var keysToRemove = ovObj
                                             .Select(kvp => kvp.Key)
                                             .Where(k =>
-                                                VariantRuleMatchesVariant(k, variant) ||
-                                                revertedFormIds.Any(fid => k.EndsWith($"::form::{fid}", StringComparison.OrdinalIgnoreCase)))
+                                                string.Equals(k.Trim(), variantIdStr, StringComparison.OrdinalIgnoreCase) ||
+                                                revertedFormIds.Any(fid => k.EndsWith($"::form::{fid}", StringComparison.OrdinalIgnoreCase)) ||
+                                                (!hasSiblingWithSameDisplayName && VariantRuleMatchesVariant(k, variant)))
                                             .ToList();
                                         if (keysToRemove.Count > 0)
                                         {
@@ -3538,7 +3598,9 @@ public class FormRepository : IFormRepository
                                     {
                                         var titleKeysToRemove = titlesObj
                                             .Select(kvp => kvp.Key)
-                                            .Where(k => VariantRuleMatchesVariant(k, variant))
+                                            .Where(k =>
+                                                string.Equals(k.Trim(), variantIdStr, StringComparison.OrdinalIgnoreCase) ||
+                                                (!hasSiblingWithSameDisplayName && VariantRuleMatchesVariant(k, variant)))
                                             .ToList();
                                         if (titleKeysToRemove.Count > 0)
                                         {
@@ -3550,7 +3612,7 @@ public class FormRepository : IFormRepository
 
                                     if (obj["condition"] is JsonObject condObj)
                                     {
-                                        var cleanedInnerCond = StripRevertedVariantFromCondition(condObj.ToJsonString(), variant, isCanonicalSeededField, defaultSeededCond);
+                                        var cleanedInnerCond = StripRevertedVariantFromCondition(condObj.ToJsonString(), variant, isCanonicalSeededField, defaultSeededCond, hasSiblingWithSameDisplayName);
                                         if (string.IsNullOrWhiteSpace(cleanedInnerCond))
                                         {
                                             obj.Remove("condition");
@@ -3567,7 +3629,7 @@ public class FormRepository : IFormRepository
                                         secVisVal.TryGetValue<string>(out var rawSecVis) &&
                                         !string.IsNullOrWhiteSpace(rawSecVis))
                                     {
-                                        var cleanedSecVis = StripRevertedVariantFromCondition(rawSecVis, variant, isCanonicalSeededField: true);
+                                        var cleanedSecVis = StripRevertedVariantFromCondition(rawSecVis, variant, isCanonicalSeededField: true, defaultSeededCond: null, strictGuidOnly: hasSiblingWithSameDisplayName);
                                         if (string.IsNullOrWhiteSpace(cleanedSecVis))
                                         {
                                             obj.Remove("sectionVisibilityCondition");
@@ -3602,8 +3664,14 @@ public class FormRepository : IFormRepository
         string? rawCond,
         ServiceVariant variant,
         bool isCanonicalSeededField = false,
-        string? defaultSeededCond = null)
+        string? defaultSeededCond = null,
+        bool strictGuidOnly = false)
     {
+        var variantIdStr = variant.Id.ToString();
+        bool MatchesTarget(string tok) =>
+            string.Equals(tok.Trim(), variantIdStr, StringComparison.OrdinalIgnoreCase) ||
+            (!strictGuidOnly && VariantRuleMatchesVariant(tok, variant));
+
         bool hasDefaultSeededCond = !string.IsNullOrWhiteSpace(defaultSeededCond);
         bool canonicallyApplicable = !hasDefaultSeededCond || IsConditionApplicableToVariant(defaultSeededCond, variant);
 
@@ -3631,7 +3699,7 @@ public class FormRepository : IFormRepository
                 {
                     var remaining = defVarArr
                         .Select(x => x?.GetValue<string>() ?? string.Empty)
-                        .Where(s => !string.IsNullOrWhiteSpace(s) && !VariantRuleMatchesVariant(s, variant))
+                        .Where(s => !string.IsNullOrWhiteSpace(s) && !MatchesTarget(s))
                         .ToList();
                     if (remaining.Count != defVarArr.Count)
                     {
@@ -3649,9 +3717,9 @@ public class FormRepository : IFormRepository
                         .Select(x => x?.GetValue<string>() ?? string.Empty)
                         .Where(s => !string.IsNullOrWhiteSpace(s))
                         .ToList();
-                    if (!currentExcl.Any(s => VariantRuleMatchesVariant(s, variant)))
+                    if (!currentExcl.Any(MatchesTarget))
                     {
-                        currentExcl.Add(FormatVariantDisplayName(variant));
+                        currentExcl.Add(variantIdStr);
                         var next = new JsonArray();
                         foreach (var r in currentExcl) next.Add(r);
                         obj["excludedVariants"] = next;
@@ -3668,7 +3736,7 @@ public class FormRepository : IFormRepository
             {
                 var remaining = exclArr2
                     .Select(x => x?.GetValue<string>() ?? string.Empty)
-                    .Where(s => !string.IsNullOrWhiteSpace(s) && !VariantRuleMatchesVariant(s, variant))
+                    .Where(s => !string.IsNullOrWhiteSpace(s) && !MatchesTarget(s))
                     .ToList();
                 if (remaining.Count != exclArr2.Count)
                 {
@@ -3703,12 +3771,12 @@ public class FormRepository : IFormRepository
                 }
                 else if (isCanonicalSeededField && hasDefaultSeededCond && canonicallyApplicable)
                 {
-                    if (!currentTokens.Any(s => VariantRuleMatchesVariant(s, variant)))
+                    if (!currentTokens.Any(MatchesTarget))
                     {
                         var cleaned = currentTokens
                             .Where(t => !string.Equals(t, "__NONE__", StringComparison.OrdinalIgnoreCase))
                             .ToList();
-                        cleaned.Add(FormatVariantDisplayName(variant));
+                        cleaned.Add(variantIdStr);
                         var next = new JsonArray();
                         foreach (var r in cleaned) next.Add(r);
                         obj["variants"] = next;
@@ -3718,7 +3786,7 @@ public class FormRepository : IFormRepository
                 else if (!isCanonicalSeededField)
                 {
                     var remaining = currentTokens
-                        .Where(s => !VariantRuleMatchesVariant(s, variant))
+                        .Where(s => !MatchesTarget(s))
                         .ToList();
                     if (remaining.Count != currentTokens.Count)
                     {

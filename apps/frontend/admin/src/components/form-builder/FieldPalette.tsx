@@ -114,6 +114,7 @@ interface FieldPaletteProps {
   disabled?: boolean;
   disabledReason?: string;
   selectedVariant?: string;
+  selectedVariantId?: string | null;
   masterFields?: readonly FormField[];
   activeFields?: readonly FormField[];
   onAddMasterField?: (masterFieldId: string) => void;
@@ -136,6 +137,7 @@ export function FieldPalette({
   disabled = false,
   disabledReason,
   selectedVariant = "ALL",
+  selectedVariantId = null,
   masterFields = [],
   activeFields = [],
   onAddMasterField,
@@ -161,8 +163,8 @@ export function FieldPalette({
 
   const availableMasterGroups = useMemo(() => {
     if (!isVariantScope) return [];
-    return getAvailableMasterFieldsForVariant(masterFields, activeFields, selectedVariant);
-  }, [isVariantScope, masterFields, activeFields, selectedVariant]);
+    return getAvailableMasterFieldsForVariant(masterFields, activeFields, selectedVariant, selectedVariantId);
+  }, [isVariantScope, masterFields, activeFields, selectedVariant, selectedVariantId]);
 
   const totalAvailableMasterCount = useMemo(
     () => availableMasterGroups.reduce((sum, g) => sum + g.items.length, 0),

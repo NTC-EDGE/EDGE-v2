@@ -68,6 +68,8 @@ export function useBuilderFieldActions(params: {
   setSelectedFieldId: React.Dispatch<React.SetStateAction<string | null>>;
   selectedVariant: string;
   setSelectedVariant: React.Dispatch<React.SetStateAction<string>>;
+  selectedVariantId?: string | null;
+  setSelectedVariantId?: React.Dispatch<React.SetStateAction<string | null>>;
   setIsVariantEditMode: React.Dispatch<React.SetStateAction<boolean>>;
   setIsDirty: React.Dispatch<React.SetStateAction<boolean>>;
   setToast: React.Dispatch<React.SetStateAction<ToastMessage | null>>;
@@ -93,6 +95,8 @@ export function useBuilderFieldActions(params: {
     setSelectedFieldId,
     selectedVariant,
     setSelectedVariant,
+    selectedVariantId,
+    setSelectedVariantId,
     setIsVariantEditMode,
     setIsDirty,
     setToast,
@@ -128,12 +132,13 @@ export function useBuilderFieldActions(params: {
   }, [activeForm?.id, selectedVariant]);
 
   const executeSelectVariant = useCallback(
-    async (variantName: string) => {
+    async (variantName: string, variantId?: string | null) => {
       setSelectedFieldId(null);
 
       // 1. Switching back to "All Sections & Fields" ("ALL"): load fresh Master Base Form superset
       if (!variantName || variantName === "ALL") {
         setSelectedVariant("ALL");
+        setSelectedVariantId?.(null);
         setIsVariantEditMode(false);
 
         const baseId = masterBaseForm?.id || activeForm?.baseFormId || activeForm?.id;
@@ -169,20 +174,24 @@ export function useBuilderFieldActions(params: {
         return;
       }
 
-      // 2. Clicking a specific Service Variant: make a dedicated API call to load ONLY its needed sections & fields!
-      setSelectedVariant(variantName);
+      // 2. Clicking a specific Service Variant: resolve by exact ServiceVariant.Id (GUID) first,
+      //    then make a dedicated API call to load ONLY its needed sections & fields!
+      const matchedVariant = findMatchingVariant(backendServiceVariants, variantName, variantId);
+      const resolvedName = matchedVariant?.name ?? variantName;
+      const resolvedId = matchedVariant?.id ?? variantId ?? null;
+      setSelectedVariant(resolvedName);
+      setSelectedVariantId?.(resolvedId);
       setIsVariantEditMode(true);
 
-      const matchedVariant = findMatchingVariant(backendServiceVariants, variantName);
       if (
-        matchedVariant?.id &&
-        !matchedVariant.id.startsWith("var-") &&
-        !matchedVariant.id.startsWith("default-") &&
+        resolvedId &&
+        !resolvedId.startsWith("var-") &&
+        !resolvedId.startsWith("default-") &&
         formService?.getVariantForm
       ) {
         setIsLoadingWorkspace?.(true);
         try {
-          const varRes = await formService.getVariantForm(matchedVariant.id).catch(() => null);
+          const varRes = await formService.getVariantForm(resolvedId).catch(() => null);
           if (varRes && varRes.succeeded && varRes.data) {
             const variantSchema = convertBackendFormToSchema(varRes.data);
             const enrichedVariantSchema: FormSchema = {
@@ -211,6 +220,7 @@ export function useBuilderFieldActions(params: {
       setMasterBaseForm,
       setIsLoadingWorkspace,
       setSelectedVariant,
+      setSelectedVariantId,
       setIsVariantEditMode,
       setSelectedFieldId,
       setIsDirty,
@@ -218,29 +228,35 @@ export function useBuilderFieldActions(params: {
   );
 
   const handleSelectVariant = useCallback(
-    (v: string) => {
-      if (v === selectedVariant) return;
+    (v: string, variantId?: string) => {
+      const sameVariant =
+        v === "ALL"
+          ? selectedVariant === "ALL"
+          : Boolean(variantId && selectedVariantId)
+          ? variantId?.toLowerCase() === selectedVariantId?.toLowerCase()
+          : v === selectedVariant;
+      if (sameVariant) return;
       if (isDirty && setPendingNav && setIsUnsavedDialogOpen) {
-        setPendingNav({ type: "variant", variantName: v });
+        setPendingNav({ type: "variant", variantName: v, variantId });
         setIsUnsavedDialogOpen(true);
         return;
       }
-      void executeSelectVariant(v);
+      void executeSelectVariant(v, variantId);
     },
-    [selectedVariant, isDirty, setPendingNav, setIsUnsavedDialogOpen, executeSelectVariant]
+    [selectedVariant, selectedVariantId, isDirty, setPendingNav, setIsUnsavedDialogOpen, executeSelectVariant]
   );
 
   const handleCustomizeVariant = useCallback(
-    (v: string) => {
+    (v: string, variantId?: string) => {
       if (!activeForm || v === "ALL") return;
-      void executeSelectVariant(v);
+      void executeSelectVariant(v, variantId);
     },
     [activeForm, executeSelectVariant]
   );
 
   const handleResetFromBaseForm = useCallback(async () => {
     if (!activeForm || selectedVariant === "ALL") return;
-    const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant);
+    const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant, selectedVariantId);
     if (
       matchedVariant?.id &&
       !matchedVariant.id.startsWith("var-") &&
@@ -275,7 +291,7 @@ export function useBuilderFieldActions(params: {
         );
       }
       await mutate?.();
-      await executeSelectVariant(selectedVariant);
+      await executeSelectVariant(selectedVariant, matchedVariant.id);
       setToast({
         message: `Reset "${selectedVariant}" back to the Base Form blueprint.`,
         type: "info",
@@ -297,6 +313,7 @@ export function useBuilderFieldActions(params: {
     activeForm,
     masterBaseForm,
     selectedVariant,
+    selectedVariantId,
     allVariantNames,
     backendServiceVariants,
     formService,
@@ -310,10 +327,14 @@ export function useBuilderFieldActions(params: {
   ]);
 
   const handleRevertVariantToBase = useCallback(
-    async (v: string) => {
+    async (v: string, variantId?: string) => {
       if (!activeForm || v === "ALL") return;
 
-      const matchedVariant = findMatchingVariant(backendServiceVariants, v);
+      const matchedVariant = findMatchingVariant(
+        backendServiceVariants,
+        v,
+        variantId ?? selectedVariantId
+      );
       if (
         matchedVariant?.id &&
         !matchedVariant.id.startsWith("var-") &&
@@ -345,12 +366,14 @@ export function useBuilderFieldActions(params: {
       setMasterBaseForm?.(updated);
       setIsDirty(true);
       setSelectedVariant("ALL");
+      setSelectedVariantId?.(null);
       setIsVariantEditMode(false);
     },
     [
       activeForm,
       allVariantNames,
       backendServiceVariants,
+      selectedVariantId,
       formService,
       executeSelectVariant,
       setToast,
@@ -358,6 +381,7 @@ export function useBuilderFieldActions(params: {
       setActiveForm,
       setMasterBaseForm,
       setSelectedVariant,
+      setSelectedVariantId,
       setIsVariantEditMode,
       setIsDirty,
     ]

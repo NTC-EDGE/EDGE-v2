@@ -436,6 +436,75 @@ export function getEffectiveLinkedServices(
   return getDefaultLinkedServicesForForm(form, catalogServices);
 }
 
+function shortenServiceLabelForDisambiguation(serviceName: string): string {
+  return serviceName
+    .replace(/^PERMITS\s+(IN\s+THE|FOR|TO)\s+/i, "")
+    .replace(/^COPY\s+OF\s+/i, "")
+    .replace(/\s+SERVICE$/i, "")
+    .trim();
+}
+
+/**
+ * Ensures every ServiceVariantToolbarItem in a multi-service form has a unique display name
+ * (e.g. "Certified True Copy — CERTIFICATES" / "— PERMITS" / "— LICENSES",
+ * "Dealer Permit (New) — RADIO COMMUNICATIONS EQUIPMENT" / "— MOBILE PHONE",
+ * "Permit to Possess for Storage — AERONAUTICAL" / "— ...").
+ * Falls back to `serviceCode` if two services still produce the same short label.
+ */
+export function disambiguateToolbarVariants(
+  variants: ServiceVariantToolbarItem[]
+): ServiceVariantToolbarItem[] {
+  const nameCounts = new Map<string, number>();
+  for (const v of variants) {
+    const k = (v.name ?? "").trim().toLowerCase();
+    if (k) {
+      nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1);
+    }
+  }
+
+  const firstPass = variants.map((v) => {
+    const rawName = (v.name ?? "").trim();
+    const k = rawName.toLowerCase();
+    if ((nameCounts.get(k) ?? 0) <= 1 || rawName.includes(" — ")) {
+      return v;
+    }
+
+    if (v.serviceName) {
+      const shortSvc = shortenServiceLabelForDisambiguation(v.serviceName);
+      if (shortSvc && !rawName.toLowerCase().includes(shortSvc.toLowerCase())) {
+        return { ...v, name: `${rawName} — ${shortSvc}` };
+      }
+    }
+    if (v.serviceCode) {
+      const cleanCode = v.serviceCode.replace(/^NTC_/i, "").trim();
+      if (cleanCode && !rawName.toLowerCase().includes(cleanCode.toLowerCase())) {
+        return { ...v, name: `${rawName} — ${cleanCode}` };
+      }
+    }
+    return v;
+  });
+
+  // Second pass: if two services still collided after shortening, append serviceCode
+  const secondCounts = new Map<string, number>();
+  for (const v of firstPass) {
+    const k = (v.name ?? "").trim().toLowerCase();
+    if (k) {
+      secondCounts.set(k, (secondCounts.get(k) ?? 0) + 1);
+    }
+  }
+
+  return firstPass.map((v) => {
+    const k = (v.name ?? "").trim().toLowerCase();
+    if ((secondCounts.get(k) ?? 0) > 1 && v.serviceCode) {
+      const cleanCode = v.serviceCode.replace(/^NTC_/i, "").trim();
+      if (cleanCode && !v.name.toLowerCase().includes(cleanCode.toLowerCase())) {
+        return { ...v, name: `${v.name} (${cleanCode})` };
+      }
+    }
+    return v;
+  });
+}
+
 export function collectAllFormVariants(
   form: FormSchema,
   catalogServices: ServiceItem[] = [],
@@ -478,30 +547,9 @@ export function collectAllFormVariants(
     apiServiceCodes.add(form.serviceCode.toUpperCase().trim());
   }
 
-  // Count how many distinct services in apiVariants share the same lowercase variant name
-  const nameCounts = new Map<string, number>();
-  for (const v of apiVariants) {
-    const k = (v.name ?? "").trim().toLowerCase();
-    if (k) {
-      nameCounts.set(k, (nameCounts.get(k) ?? 0) + 1);
-    }
-  }
-
-  for (const v of apiVariants) {
-    const rawName = (v.name ?? "").trim();
-    const k = rawName.toLowerCase();
-    let displayName = rawName;
-    if ((nameCounts.get(k) ?? 0) > 1 && v.serviceName) {
-      const shortSvc = v.serviceName
-        .replace(/^PERMITS\s+(IN\s+THE|FOR|TO)\s+/i, "")
-        .replace(/^COPY\s+OF\s+/i, "")
-        .replace(/\s+SERVICE$/i, "")
-        .trim();
-      if (shortSvc && !rawName.toLowerCase().includes(shortSvc.toLowerCase())) {
-        displayName = `${rawName} — ${shortSvc}`;
-      }
-    }
-    addVariant(displayName, v.serviceId, v.serviceName, v.serviceCode, "service", v.id, v.applicationType);
+  const disambiguatedApiVariants = disambiguateToolbarVariants(apiVariants);
+  for (const v of disambiguatedApiVariants) {
+    addVariant(v.name, v.serviceId, v.serviceName, v.serviceCode, "service", v.id, v.applicationType);
   }
 
   // 2. Canonical default variants for linked services not already covered by apiVariants

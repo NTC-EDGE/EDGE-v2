@@ -121,7 +121,7 @@ public class BaseAndVariantFormSupersetSyncTests
 
         var syncedVariantField = baseFields.First(f => f.FieldId == renewalExtraFieldId);
         syncedVariantField.Label.Should().Be("Renewal Logbook Reference No.");
-        syncedVariantField.VisibilityCondition.Should().Contain("Commercial ROC (Renewal)");
+        syncedVariantField.VisibilityCondition.Should().Contain(varRenewal.Id.ToString());
         FormRepository.IsConditionApplicableToVariant(syncedVariantField.VisibilityCondition, varRenewal).Should().BeTrue();
         FormRepository.IsConditionApplicableToVariant(syncedVariantField.VisibilityCondition, varNew).Should().BeFalse();
 
@@ -1102,5 +1102,175 @@ public class BaseAndVariantFormSupersetSyncTests
         var v2PermitRestored = v2Restored.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId);
         v2PermitRestored.FieldKey.Should().Be("permit_number");
         v2PermitRestored.Label.Should().Be("Official Permit Number");
+    }
+
+    [Fact]
+    public async Task Ntc121_IdenticallyNamedVariantsAcrossServices_AreCompletelyIsolated_OnEditDeleteAndRestore()
+    {
+        using var context = CreateDbContext();
+        var formRepo = new FormRepository(context);
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var contractValidator = new ContractFormValidator();
+
+        var catCert = new ServiceCategory { Id = Guid.NewGuid(), Name = "Certificates", Code = "CERT", Type = ServiceCategoryType.Certificate };
+        var catPerm = new ServiceCategory { Id = Guid.NewGuid(), Name = "Permits", Code = "PRM", Type = ServiceCategoryType.Permit };
+        var catLic = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licenses", Code = "LIC", Type = ServiceCategoryType.License };
+
+        // Use the actual canonical NTC 1-21 service IDs from FormRepository.ServiceToCanonicalServiceMap
+        var svcCertCopyId = Guid.Parse("50000000-0000-0000-0000-000000000021");
+        var svcPermCopyId = Guid.Parse("50000000-0000-0000-0000-000000000066");
+        var svcLicCopyId = Guid.Parse("50000000-0000-0000-0000-000000000076");
+
+        var svcCert = new Service { Id = svcCertCopyId, ServiceCategoryId = catCert.Id, ServiceCategory = catCert, Name = "COPY OF CERTIFICATES", Code = "NTC_1_21", Contract = "{}" };
+        var svcPerm = new Service { Id = svcPermCopyId, ServiceCategoryId = catPerm.Id, ServiceCategory = catPerm, Name = "COPY OF PERMITS", Code = "NTC_COPY_PERMITS", Contract = "{}" };
+        var svcLic = new Service { Id = svcLicCopyId, ServiceCategoryId = catLic.Id, ServiceCategory = catLic, Name = "COPY OF LICENSES", Code = "NTC_COPY_LICENSES", Contract = "{}" };
+
+        // All 3 services have IDENTICAL Description="Certified True Copy" and Type=NA!
+        var varCertTrueCopy = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcCertCopyId, Service = svcCert, Type = ServiceVariantType.NA, Description = "Certified True Copy" };
+        var varPermTrueCopy = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcPermCopyId, Service = svcPerm, Type = ServiceVariantType.NA, Description = "Certified True Copy" };
+        var varLicTrueCopy = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcLicCopyId, Service = svcLic, Type = ServiceVariantType.NA, Description = "Certified True Copy" };
+
+        context.ServiceCategories.AddRange(catCert, catPerm, catLic);
+        context.Services.AddRange(svcCert, svcPerm, svcLic);
+        context.ServiceVariants.AddRange(varCertTrueCopy, varPermTrueCopy, varLicTrueCopy);
+        await context.SaveChangesAsync();
+
+        var docNoFieldId = Guid.NewGuid();
+        var circumstancesFieldId = Guid.NewGuid();
+        var baseFormId = Guid.NewGuid();
+
+        await formRepo.SaveFormStructureAsync(
+            baseFormId, svcCertCopyId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "Document Details",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = docNoFieldId, FieldKey = "document_no", Label = "Permit / License / Certificate No.", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = circumstancesFieldId, FieldKey = "circumstances", Label = "Circumstances", Type = "textarea", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "NTC 1-21: Certified True Copy / Duplicate Copy", true, "NTC_1_21");
+
+        var saveVariantHandler = new SaveVariantFormCommandHandler(variantRepo, formRepo);
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, contractValidator);
+
+        // 1. Edit License (VarLicTrueCopy): rename docNo -> "License Number", remove circumstances, add License-only field
+        var licenseOnlyFieldId = Guid.NewGuid();
+        var licSaveRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            varLicTrueCopy.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "Document Details",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = docNoFieldId, FieldKey = "document_no", Label = "License Number", Type = "text", IsRequired = false, OrderIndex = 0 },
+                        new() { FieldId = licenseOnlyFieldId, FieldKey = "license_call_sign", Label = "License Call Sign", Type = "text", IsRequired = false, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Certified True Copy (Licenses) Form", "1.0", true, null, false, PropagateToAllVariants: false), CancellationToken.None);
+        licSaveRes.Succeeded.Should().BeTrue();
+
+        // 2. Certificates (VarCertTrueCopy) MUST remain 100% untouched!
+        var certLoaded = await getVarHandler.Handle(new GetFormByVariantIdQuery(varCertTrueCopy.Id), CancellationToken.None);
+        certLoaded.Succeeded.Should().BeTrue();
+        var certFields = certLoaded.Data!.Sections.SelectMany(s => s.Fields).ToList();
+        certFields.Single(f => f.FieldId == docNoFieldId).Label.Should().Be("Permit / License / Certificate No.");
+        certFields.Single(f => f.FieldId == docNoFieldId).IsRequired.Should().BeTrue();
+        certFields.Should().Contain(f => f.FieldId == circumstancesFieldId, "removing Circumstances in Licenses must NOT exclude it in Certificates");
+        certFields.Should().NotContain(f => f.FieldId == licenseOnlyFieldId, "adding a field in Licenses must NOT appear in Certificates");
+
+        // 3. Permits (VarPermitTrueCopy) MUST also remain 100% untouched!
+        var permLoaded = await getVarHandler.Handle(new GetFormByVariantIdQuery(varPermTrueCopy.Id), CancellationToken.None);
+        permLoaded.Succeeded.Should().BeTrue();
+        var permFields = permLoaded.Data!.Sections.SelectMany(s => s.Fields).ToList();
+        permFields.Single(f => f.FieldId == docNoFieldId).Label.Should().Be("Permit / License / Certificate No.");
+        permFields.Should().Contain(f => f.FieldId == circumstancesFieldId);
+        permFields.Should().NotContain(f => f.FieldId == licenseOnlyFieldId);
+
+        // 4. Customize Certificates independently -> "Certificate Number", then revert Licenses -> Certificates keeps its custom label!
+        var certSaveRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            varCertTrueCopy.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "Document Details",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = docNoFieldId, FieldKey = "document_no", Label = "Certificate Number", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = circumstancesFieldId, FieldKey = "circumstances", Label = "Circumstances", Type = "textarea", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Certified True Copy (Certificates) Form", "1.0", true, null, false, PropagateToAllVariants: false), CancellationToken.None);
+        certSaveRes.Succeeded.Should().BeTrue();
+
+        var reverted = await formRepo.RevertVariantFormAsync(varLicTrueCopy.Id, CancellationToken.None);
+        reverted.Should().BeTrue();
+
+        var certAfterLicRevert = await getVarHandler.Handle(new GetFormByVariantIdQuery(varCertTrueCopy.Id), CancellationToken.None);
+        certAfterLicRevert.Data!.Sections[0].Fields.Single(f => f.FieldId == docNoFieldId).Label
+            .Should().Be("Certificate Number", "reverting Licenses must not wipe Certificates' custom override");
+
+        var licAfterRevert = await getVarHandler.Handle(new GetFormByVariantIdQuery(varLicTrueCopy.Id), CancellationToken.None);
+        var licFieldsAfterRevert = licAfterRevert.Data!.Sections.SelectMany(s => s.Fields).ToList();
+        licFieldsAfterRevert.Single(f => f.FieldId == docNoFieldId).Label.Should().Be("Permit / License / Certificate No.");
+        licFieldsAfterRevert.Should().Contain(f => f.FieldId == circumstancesFieldId);
+    }
+
+    [Fact]
+    public void AllMultiServiceAndSubstringVariantPairs_NeverCrossMatchOrLeakOverrides()
+    {
+        // NTC 1-18: MOBILE PHONES vs NON-MOBILE PHONES
+        var cpeMobileNew = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.New, Description = "MOBILE PHONES" };
+        var cpeNonMobileNew = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.New, Description = "NON-MOBILE PHONES" };
+        FormFieldDto.MatchesServiceVariant("MOBILE PHONES (New)", cpeNonMobileNew).Should().BeFalse();
+        FormRepository.VariantRuleMatchesVariant("MOBILE PHONES (New)", cpeNonMobileNew).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("MOBILE PHONES (New)", cpeMobileNew).Should().BeTrue();
+
+        // NTC 1-18: Dealer Permit across Equipment vs Mobile Phone services
+        var svcEquip = new Service { Id = Guid.NewGuid(), Name = "PERMITS FOR RADIO COMMUNICATIONS EQUIPMENT", Code = "NTC_EQUIP_PERMITS" };
+        var svcMp = new Service { Id = Guid.NewGuid(), Name = "PERMITS FOR MOBILE PHONE", Code = "NTC_MP_PERMITS" };
+        var varEquipDealerNew = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcEquip.Id, Service = svcEquip, Type = ServiceVariantType.New, Description = "Dealer Permit" };
+        var varMpDealerNew = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcMp.Id, Service = svcMp, Type = ServiceVariantType.New, Description = "Dealer Permit" };
+        FormFieldDto.MatchesServiceVariant(varEquipDealerNew.Id.ToString(), varMpDealerNew).Should().BeFalse();
+        FormRepository.VariantRuleMatchesVariant(varEquipDealerNew.Id.ToString(), varMpDealerNew).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("Dealer Permit (New) — RADIO COMMUNICATIONS EQUIPMENT", varMpDealerNew).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("Dealer Permit (New) — MOBILE PHONE", varMpDealerNew).Should().BeTrue();
+
+        // NTC 1-11: Radio Station License (FLM) vs Radio Station License - Microwave
+        var rslFlmRen = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.Renewal, Description = "Radio Station License" };
+        var rslMicroRen = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.Renewal, Description = "Radio Station License - Microwave" };
+        FormFieldDto.MatchesServiceVariant("Radio Station License (Renewal)", rslMicroRen).Should().BeFalse();
+        FormRepository.VariantRuleMatchesVariant("Radio Station License (Renewal)", rslMicroRen).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("Radio Station License (Renewal)", rslFlmRen).Should().BeTrue();
+
+        // NTC 1-22: TVRO Commercial vs Non-Commercial
+        var tvroComm = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.NA, Description = "TVRO Registration Certificate (Commercial)" };
+        var tvroNonComm = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.NA, Description = "TVRO Registration Certificate (Non-Commercial)" };
+        FormFieldDto.MatchesServiceVariant("TVRO Registration Certificate (Commercial)", tvroNonComm).Should().BeFalse();
+        FormRepository.VariantRuleMatchesVariant("TVRO Registration Certificate (Commercial)", tvroNonComm).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("TVRO Registration Certificate (Commercial)", tvroComm).Should().BeTrue();
+
+        // NTC 1-03: Amateur Radio Station License vs Lifetime Amateur Radio Station License for Class A
+        var amaRslNew = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.New, Description = "Amateur Radio Station License" };
+        var amaLifeNew = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.New, Description = "Lifetime Amateur Radio Station License for Class A" };
+        FormFieldDto.MatchesServiceVariant("Amateur Radio Station License (New)", amaLifeNew).Should().BeFalse();
+        FormRepository.VariantRuleMatchesVariant("Amateur Radio Station License (New)", amaLifeNew).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("Amateur Radio Station License (New)", amaRslNew).Should().BeTrue();
     }
 }
