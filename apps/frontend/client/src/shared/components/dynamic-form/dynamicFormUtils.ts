@@ -1519,12 +1519,14 @@ export function collectHiddenDependentFields(
   sections: FormSectionDto[],
   changedFieldId: string,
   nextValues: Record<string, string>,
-  baseContext: FormEvaluationContext
+  baseContext: FormEvaluationContext,
+  changedFieldKey?: string
 ): Array<{ fieldId: string; label: string }> {
   const workingValues: Record<string, string> = { ...nextValues };
   const hiddenToClear: Array<{ fieldId: string; label: string }> = [];
   const clearedIds = new Set<string>();
   const changedLower = changedFieldId.trim().toLowerCase();
+  const changedKeyLower = (changedFieldKey || "").trim().toLowerCase();
 
   for (let pass = 0; pass < 3; pass++) {
     let clearedThisPass = false;
@@ -1536,16 +1538,31 @@ export function collectHiddenDependentFields(
         if (!rawField) continue;
         const resolved = resolveFieldForContext(rawField, evalCtx);
         const fid = (resolved.fieldId || resolved.id || "").trim();
-        if (!fid || fid.toLowerCase() === changedLower || clearedIds.has(fid.toLowerCase())) {
+        const fKey = typeof resolved.fieldKey === "string" ? resolved.fieldKey.trim() : "";
+        const fKeyLower = fKey.toLowerCase();
+        if (
+          !fid ||
+          fid.toLowerCase() === changedLower ||
+          (changedKeyLower.length > 0 && fKeyLower === changedKeyLower) ||
+          clearedIds.has(fid.toLowerCase())
+        ) {
           continue;
         }
-        const existingVal = workingValues[fid] ?? workingValues[fid.toLowerCase()] ?? "";
+        const existingVal =
+          workingValues[fid] ??
+          workingValues[fid.toLowerCase()] ??
+          (fKey.length > 0 ? workingValues[fKey] ?? workingValues[fKeyLower] : undefined) ??
+          "";
         if (existingVal.trim().length === 0) continue;
 
         const policy = resolveEffectiveFieldPolicy(resolved, sec, evalCtx, "client");
         if (!policy.visible) {
           delete workingValues[fid];
           delete workingValues[fid.toLowerCase()];
+          if (fKey.length > 0) {
+            delete workingValues[fKey];
+            delete workingValues[fKeyLower];
+          }
           clearedIds.add(fid.toLowerCase());
           hiddenToClear.push({ fieldId: fid, label: resolved.label || fid });
           clearedThisPass = true;

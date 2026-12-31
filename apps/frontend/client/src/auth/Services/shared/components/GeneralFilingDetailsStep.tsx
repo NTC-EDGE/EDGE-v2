@@ -41,6 +41,8 @@ interface GeneralFilingDetailsStepProps {
   variantElements?: Array<{ id: string; code?: string; description?: string; [key: string]: unknown }>;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function GeneralFilingDetailsStep({
   service,
   activeApplicant,
@@ -169,8 +171,15 @@ export function GeneralFilingDetailsStep({
           record[fv.fieldId.toLowerCase().trim()] = fv.value;
         }
         if (fv.fieldLabel && fv.value !== undefined && fv.value !== null) {
-          record[fv.fieldLabel] = fv.value;
-          record[fv.fieldLabel.toLowerCase().trim()] = fv.value;
+          const lblKey = fv.fieldLabel;
+          const lblLower = fv.fieldLabel.toLowerCase().trim();
+          // Never let a cleared/empty hidden branch field wipe out another field's non-empty value under the same label
+          if (fv.value.trim().length > 0 || !record[lblKey]) {
+            record[lblKey] = fv.value;
+          }
+          if (fv.value.trim().length > 0 || !record[lblLower]) {
+            record[lblLower] = fv.value;
+          }
         }
       });
     }
@@ -192,10 +201,15 @@ export function GeneralFilingDetailsStep({
     for (const sf of schemaFields) {
       if (typeof sf.fieldKey !== "string" || sf.fieldKey.trim().length === 0) continue;
       const fKey = sf.fieldKey.trim();
-      const fid = sf.fieldId || sf.id || "";
+      const fid = (sf.fieldId || sf.id || "").trim();
+      const isUuidField = UUID_REGEX.test(fid);
+      const valById = fid ? record[fid] ?? record[fid.toLowerCase()] : undefined;
       const val =
-        (fid ? record[fid] ?? record[fid.toLowerCase().trim()] : undefined) ??
-        (sf.label ? record[sf.label] ?? record[sf.label.toLowerCase().trim()] : undefined);
+        valById !== undefined
+          ? valById
+          : !isUuidField && sf.label
+          ? record[sf.label] ?? record[sf.label.toLowerCase().trim()]
+          : undefined;
       if (val !== undefined) {
         record[fKey] = val;
         record[fKey.toLowerCase()] = val;
@@ -357,11 +371,13 @@ export function GeneralFilingDetailsStep({
         if (rawTargetId && field.label) {
           const idLower = rawTargetId.toLowerCase().trim();
           const lblLower = field.label.toLowerCase().trim();
+          const isUuidField = UUID_REGEX.test(idLower);
+          const fKey = typeof field.fieldKey === "string" ? field.fieldKey.trim() : "";
           const existingVal =
             dynamicValuesRecord[rawTargetId] ||
             dynamicValuesRecord[idLower] ||
-            dynamicValuesRecord[field.label] ||
-            dynamicValuesRecord[lblLower];
+            (fKey.length > 0 ? dynamicValuesRecord[fKey] || dynamicValuesRecord[fKey.toLowerCase()] : undefined) ||
+            (!isUuidField ? dynamicValuesRecord[field.label] || dynamicValuesRecord[lblLower] : undefined);
 
           if (existingVal && existingVal.trim().length > 0 && isSectionVisibleToClient && effectivePolicy.visible && !effectivePolicy.disabled) {
             autoSyncedEntries.push({
@@ -410,12 +426,17 @@ export function GeneralFilingDetailsStep({
           const prevArr = prevApp.formFieldValues || [];
           const nextArr = [...prevArr];
           for (const entry of autoSyncedEntries) {
-            const idx = nextArr.findIndex(
-              (item) =>
-                (item.fieldId || "").toLowerCase().trim() === entry.fieldId.toLowerCase().trim() ||
-                ((item.fieldLabel || "").toLowerCase().trim() === entry.fieldLabel.toLowerCase().trim() &&
-                  entry.fieldLabel.trim().length > 0)
-            );
+            const entryIdLower = entry.fieldId.toLowerCase().trim();
+            const entryIsUuid = UUID_REGEX.test(entryIdLower);
+            const idx = nextArr.findIndex((item) => {
+              const itemIdLower = (item.fieldId || "").toLowerCase().trim();
+              if (itemIdLower === entryIdLower) return true;
+              if (entryIsUuid && UUID_REGEX.test(itemIdLower)) return false;
+              return (
+                (item.fieldLabel || "").toLowerCase().trim() === entry.fieldLabel.toLowerCase().trim() &&
+                entry.fieldLabel.trim().length > 0
+              );
+            });
             if (idx === -1) {
               nextArr.push(entry);
             } else if (!nextArr[idx].value || nextArr[idx].value.trim() === "") {
@@ -454,7 +475,11 @@ export function GeneralFilingDetailsStep({
         const itemFId = (item.fieldId || '').toLowerCase().trim();
         const itemLbl = (item.fieldLabel || '').toLowerCase().trim();
         if (itemFId === fIdLower) return true;
-        if (lblLower.length > 0 && itemLbl === lblLower) return true;
+
+        // Distinct Form Builder fields (both having UUID fieldIds) must NEVER overwrite each other
+        // solely because they share the same label (e.g. a parent dropdown and a conditional branch field).
+        const bothAreDistinctUuids = UUID_REGEX.test(itemFId) && UUID_REGEX.test(fIdLower);
+        if (!bothAreDistinctUuids && lblLower.length > 0 && itemLbl === lblLower) return true;
 
         const isPermitServiceAlias =
           (fIdLower.includes('detailsservice') || fIdLower.includes('details_service') || fIdLower === 'fd000000-0000-0000-0000-000000000244') &&

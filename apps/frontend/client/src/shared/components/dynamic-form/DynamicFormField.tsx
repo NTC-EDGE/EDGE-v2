@@ -78,8 +78,25 @@ function normalizeRepeaterColumn(value: unknown, index: number): FormRepeaterCol
     const parsedOptions: Array<{ label: string; value: string }> = [];
     value.options.forEach((opt) => {
       if (isRecord(opt)) {
-        const l = typeof opt.label === "string" ? opt.label : typeof opt.value === "string" ? opt.value : "";
-        const v = typeof opt.value === "string" ? opt.value : typeof opt.label === "string" ? opt.label : "";
+        let l =
+          typeof opt.label === "string"
+            ? opt.label.trim()
+            : typeof opt.value === "string"
+            ? opt.value.trim()
+            : "";
+        let v =
+          typeof opt.value === "string"
+            ? opt.value.trim()
+            : typeof opt.label === "string"
+            ? opt.label.trim()
+            : "";
+        const isDefaultLabel = /^option\s*\d+$/i.test(l);
+        const isDefaultVal = /^option[_\s]*\d+$/i.test(v);
+        if (isDefaultLabel && v.length > 0 && !isDefaultVal) {
+          l = v;
+        } else if (isDefaultVal && l.length > 0 && !isDefaultLabel) {
+          v = l;
+        }
         if (l.length > 0 || v.length > 0) {
           parsedOptions.push({ label: l || v, value: v || l });
         }

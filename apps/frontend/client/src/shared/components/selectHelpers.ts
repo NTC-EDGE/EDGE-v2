@@ -62,7 +62,9 @@ export function findSelectedOption(
   return options.find(
     (opt) =>
       opt.value === value ||
-      (normalizedValue.length > 0 && opt.label.trim().toLowerCase() === normalizedValue)
+      (normalizedValue.length > 0 &&
+        (opt.value.trim().toLowerCase() === normalizedValue ||
+          opt.label.trim().toLowerCase() === normalizedValue))
   );
 }
 

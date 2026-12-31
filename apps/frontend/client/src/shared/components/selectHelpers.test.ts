@@ -62,8 +62,9 @@ describe('selectHelpers', () => {
   });
 
   describe('findSelectedOption', () => {
-    it('finds option by exact value or case-insensitive label', () => {
+    it('finds option by exact value, case-insensitive value, or case-insensitive label', () => {
       expect(findSelectedOption(SAMPLE_REGIONS, 'r7')?.label).toBe('Region VII - Central Visayas');
+      expect(findSelectedOption(SAMPLE_REGIONS, 'R7')?.label).toBe('Region VII - Central Visayas');
       expect(findSelectedOption(SAMPLE_REGIONS, 'region i - ilocos region')?.value).toBe('r1');
     });
 
