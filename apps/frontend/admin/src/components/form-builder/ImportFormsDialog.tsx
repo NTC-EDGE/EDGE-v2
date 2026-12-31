@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Upload,
   Loader2,
@@ -51,6 +51,10 @@ export function ImportFormsDialog({
 }: ImportFormsDialogProps) {
   const { previewImportForms, importForms } = useFormBuilderService();
   const { getServiceVariantsByServiceId } = useCatalogService();
+  const previewImportFormsRef = useRef(previewImportForms);
+  previewImportFormsRef.current = previewImportForms;
+  const getVariantsRef = useRef(getServiceVariantsByServiceId);
+  getVariantsRef.current = getServiceVariantsByServiceId;
 
   const [fileName, setFileName] = useState<string>("");
   const [parsedPackage, setParsedPackage] = useState<FormExportPackageApiDto | null>(null);
@@ -87,7 +91,8 @@ export function ImportFormsDialog({
       return;
     }
     let cancelled = false;
-    void getServiceVariantsByServiceId(targetServiceOverride)
+    void getVariantsRef
+      .current(targetServiceOverride)
       .then((res) => {
         if (cancelled) return;
         setOverrideVariants(Array.isArray(res?.data) ? res.data : []);
@@ -98,7 +103,7 @@ export function ImportFormsDialog({
     return () => {
       cancelled = true;
     };
-  }, [targetServiceOverride, getServiceVariantsByServiceId]);
+  }, [targetServiceOverride]);
 
   useEffect(() => {
     if (!open || parsedPackage === null) return;
@@ -106,15 +111,16 @@ export function ImportFormsDialog({
     setPreviewing(true);
     setErrorMsg(null);
 
-    void previewImportForms({
-      package: parsedPackage,
-      options: {
-        publishMode,
-        targetServiceIdOverride: targetServiceOverride || null,
-        targetVariantIdOverride: targetVariantOverride || null,
-        skipUnmatched: true,
-      },
-    })
+    void previewImportFormsRef
+      .current({
+        package: parsedPackage,
+        options: {
+          publishMode,
+          targetServiceIdOverride: targetServiceOverride || null,
+          targetVariantIdOverride: targetVariantOverride || null,
+          skipUnmatched: true,
+        },
+      })
       .then((res) => {
         if (cancelled) return;
         if (res && res.succeeded && res.data) {
@@ -137,7 +143,7 @@ export function ImportFormsDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, parsedPackage, publishMode, targetServiceOverride, targetVariantOverride, previewImportForms]);
+  }, [open, parsedPackage, publishMode, targetServiceOverride, targetVariantOverride]);
 
   if (!open) return null;
 

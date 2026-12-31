@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Download, Loader2, X, Layers, Building2, FileText, GitBranch } from "lucide-react";
 import { FormSchema, ServiceVariantToolbarItem } from "./types";
 import { ServiceItem, ServiceVariantItem, useCatalogService } from "@/services/catalogService";
@@ -72,6 +72,8 @@ export function ExportFormsDialog({
 }: ExportFormsDialogProps) {
   const { exportForms } = useFormBuilderService();
   const { getServiceVariantsByServiceId } = useCatalogService();
+  const getVariantsRef = useRef(getServiceVariantsByServiceId);
+  getVariantsRef.current = getServiceVariantsByServiceId;
 
   const [scope, setScope] = useState<FormExportScope>(initialScope);
   const [selectedFormId, setSelectedFormId] = useState<string>(initialFormId);
@@ -84,22 +86,28 @@ export function ExportFormsDialog({
   const [exporting, setExporting] = useState<boolean>(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const formsRef = useRef(forms);
+  formsRef.current = forms;
+  const servicesRef = useRef(services);
+  servicesRef.current = services;
+
   useEffect(() => {
     if (!open) return;
     setScope(initialScope);
-    setSelectedFormId(initialFormId || forms[0]?.id || "");
-    setSelectedServiceId(initialServiceId || services[0]?.id || "");
+    setSelectedFormId(initialFormId || formsRef.current[0]?.id || "");
+    setSelectedServiceId(initialServiceId || servicesRef.current[0]?.id || "");
     setSelectedVariantId(initialVariantId || "");
     setIncludeCustomizedVariants(true);
     setShowConfirm(false);
     setErrorMsg(null);
-  }, [open, initialScope, initialFormId, initialServiceId, initialVariantId, forms, services]);
+  }, [open, initialScope, initialFormId, initialServiceId, initialVariantId]);
 
   useEffect(() => {
     if (!open || scope !== "variant" || !selectedServiceId) return;
     let cancelled = false;
     setLoadingVariants(true);
-    void getServiceVariantsByServiceId(selectedServiceId)
+    void getVariantsRef
+      .current(selectedServiceId)
       .then((res) => {
         if (cancelled) return;
         const list = Array.isArray(res?.data) ? res.data : [];
@@ -119,7 +127,7 @@ export function ExportFormsDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, scope, selectedServiceId, getServiceVariantsByServiceId]);
+  }, [open, scope, selectedServiceId]);
 
   const variantPickerOptions = useMemo(() => {
     if (loadedServiceVariants.length > 0) {
