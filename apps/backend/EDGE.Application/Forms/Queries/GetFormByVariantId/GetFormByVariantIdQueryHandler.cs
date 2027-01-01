@@ -11,6 +11,7 @@ using EDGE.Domain.Entities;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Forms.Dtos;
+using EDGE.Application.Forms.Helpers;
 using EDGE.Application.Forms.Services;
 
 namespace EDGE.Application.Forms.Queries.GetFormByVariantId;
@@ -128,12 +129,27 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
             }).ToList()
             : new List<FormVersionSummaryDto>();
 
-        // Filter sections & fields server-side when inheriting from Base Form so ONLY this variant's needed sections/fields are returned!
+        // Filter sections & fields server-side when inheriting from Base Form so ONLY this variant's
+        // needed sections/fields are returned, while auto-healing already-saved conditional branch
+        // sections/fields accidentally tagged with Master-Pool-only `variants: ["__NONE__"]`.
+        HashSet<Guid>? applicableSectionIds = null;
+        HashSet<Guid>? applicableFieldIds = null;
+        if (!isCustomized)
+        {
+            var resolved = BranchConditionHelper.ResolveApplicableItemsForVariant(
+                form.Sections,
+                variant,
+                ExtractEffectiveFieldCondition,
+                IsVariantConditionApplicable);
+            applicableSectionIds = resolved.ApplicableSectionIds;
+            applicableFieldIds = resolved.ApplicableFieldIds;
+        }
+
         var projectedSections = new List<FormSectionDto>();
         foreach (var fs in form.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
         {
             var secVis = FormSectionDto.ExtractSectionVisibilityCondition(fs);
-            if (!isCustomized && !IsVariantConditionApplicable(secVis, variant))
+            if (!isCustomized && (applicableSectionIds == null || !applicableSectionIds.Contains(fs.Id)))
             {
                 continue;
             }
@@ -144,7 +160,7 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
 
             var filteredSfs = isCustomized
                 ? rawSfs
-                : rawSfs.Where(sf => IsVariantConditionApplicable(ExtractEffectiveFieldCondition(sf), variant)).ToList();
+                : rawSfs.Where(sf => applicableFieldIds != null && applicableFieldIds.Contains(sf.FieldId)).ToList();
 
             if (!isCustomized && rawSfs.Count > 0 && filteredSfs.Count == 0)
             {
@@ -166,6 +182,9 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
                     {
                         var dtoField = FormFieldDto.FromSectionField(sf, variant, isCustomized ? form.Id : null);
                         dtoField.OrderIndex = idx;
+                        dtoField.VisibilityCondition = PreserveRuntimeFieldCondition(
+                            ExtractEffectiveFieldCondition(sf),
+                            isCustomized);
                         return dtoField;
                     })
                     .ToList()
@@ -200,64 +219,36 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
     }
 
     /// <summary>
-    /// On non-customized variants projected from the Master Base Form, static variant filters
-    /// have already been evaluated server-side, but runtime client-side rules (fieldDependencies,
-    /// behaviorRules, applicantTypes, elements) must be preserved so dropdown-triggered conditional
-    /// sections work seamlessly!
+    /// Strips static variant filters that have already been resolved server-side (on both
+    /// projected Base Form variants and dedicated customized variant forms), while preserving
+    /// runtime client-side rules (fieldDependencies, behaviorRules, applicantTypes, elements).
     /// </summary>
     public static string? PreserveRuntimeSectionCondition(string? secVis, bool isCustomized)
     {
-        if (isCustomized || string.IsNullOrWhiteSpace(secVis))
-        {
-            return secVis;
-        }
+        return BranchConditionHelper.PreserveRuntimeCondition(secVis);
+    }
 
-        var trimmed = secVis.Trim();
-        if (!trimmed.StartsWith("{", StringComparison.Ordinal))
-        {
-            return null;
-        }
-
-        try
-        {
-            var obj = JsonNode.Parse(trimmed) as JsonObject;
-            if (obj == null) return null;
-
-            bool hasRuntimeRule =
-                obj.ContainsKey("fieldDependencies") ||
-                obj.ContainsKey("dependsOn") ||
-                obj.ContainsKey("field") ||
-                obj.ContainsKey("behaviorRules") ||
-                obj.ContainsKey("applicantTypes") ||
-                obj.ContainsKey("elements");
-
-            if (!hasRuntimeRule) return null;
-
-            obj.Remove("variants");
-            obj.Remove("variantType");
-            obj.Remove("excludedVariants");
-            obj.Remove("applicationTypes");
-            obj.Remove("variantDescription");
-
-            return obj.Count > 0 ? obj.ToJsonString() : null;
-        }
-        catch
-        {
-            return null;
-        }
+    /// <summary>
+    /// Strips static variant filters from a field's visibility condition once resolved for a
+    /// specific Service Variant, preserving runtime rules (fieldDependencies, combinator,
+    /// behaviorRules, applicantTypes, elements) so Client never re-rejects server-approved branches.
+    /// </summary>
+    public static string? PreserveRuntimeFieldCondition(string? fieldVis, bool isCustomized)
+    {
+        return BranchConditionHelper.PreserveRuntimeCondition(fieldVis);
     }
 
     /// <summary>
     /// Keeps `metadataJson.visibilityCondition` synchronized with the sanitized runtime
-    /// `resolvedVisibilityCondition` on projected (non-customized) variants so raw static
-    /// variant filters inside metadataJson never conflict with runtime dropdown/choice conditions.
+    /// `resolvedVisibilityCondition` so raw static variant filters inside metadataJson
+    /// never conflict with runtime dropdown/choice conditions on Client.
     /// </summary>
     public static string? SanitizeSectionMetadataJson(
         string? rawMetadataJson,
         string? resolvedVisibilityCondition,
         bool isCustomized)
     {
-        if (isCustomized || string.IsNullOrWhiteSpace(rawMetadataJson))
+        if (string.IsNullOrWhiteSpace(rawMetadataJson))
         {
             return rawMetadataJson;
         }

@@ -335,9 +335,55 @@ export function addFieldInsideBranchSection(
   return { fields: nextFields, newFieldId: newField.id };
 }
 
+function isMasterPoolOnlyVariants(variants: string[] | undefined): boolean {
+  if (!Array.isArray(variants) || variants.length === 0) return false;
+  return variants.every((v) => v.trim().toUpperCase() === "__NONE__");
+}
+
+function stripMasterPoolFromCondition(
+  cond: FieldCondition | undefined,
+  fallbackVariants?: string[]
+): FieldCondition | undefined {
+  if (!cond) return undefined;
+  const rawVariants = cond.variants;
+  if (!Array.isArray(rawVariants) || rawVariants.length === 0) return cond;
+
+  const cleanedVariants = rawVariants.filter((v) => v.trim().toUpperCase() !== "__NONE__");
+  if (cleanedVariants.length === rawVariants.length) return cond;
+
+  const nextVariants =
+    cleanedVariants.length > 0
+      ? cleanedVariants
+      : fallbackVariants && fallbackVariants.length > 0
+      ? fallbackVariants
+      : undefined;
+
+  const nextCond: FieldCondition = {
+    ...cond,
+    variants: nextVariants,
+  };
+  if (!nextCond.variants || nextCond.variants.length === 0) {
+    delete nextCond.variants;
+  }
+
+  const hasAny = Boolean(
+    (nextCond.services && nextCond.services.length > 0) ||
+      (nextCond.variants && nextCond.variants.length > 0) ||
+      (nextCond.excludedVariants && nextCond.excludedVariants.length > 0) ||
+      (nextCond.applicationTypes && nextCond.applicationTypes.length > 0) ||
+      (nextCond.elements && nextCond.elements.length > 0) ||
+      (nextCond.applicantTypes && nextCond.applicantTypes.length > 0) ||
+      (nextCond.fieldDependencies && nextCond.fieldDependencies.length > 0) ||
+      (nextCond.behaviorRules && nextCond.behaviorRules.length > 0)
+  );
+  return hasAny ? nextCond : undefined;
+}
+
 /**
  * Links an already-existing field or section header to `(parentFieldKey === optionValue)`.
- * Rejects circular dependencies safely.
+ * Automatically removes Master-Pool-only `variants: ["__NONE__"]` markers from the linked
+ * field/section (and its direct child fields when linking a section) so the branch renders
+ * cleanly on Service Variants. Rejects circular dependencies safely.
  */
 export function linkExistingItemToOption(
   fields: FormField[],
@@ -348,12 +394,21 @@ export function linkExistingItemToOption(
   if (targetId === parentFieldId) {
     return { fields, error: "A field cannot depend on itself." };
   }
-  const target = fields.find((f) => f.id === targetId);
+  const targetIdx = fields.findIndex((f) => f.id === targetId);
+  const target = targetIdx >= 0 ? fields[targetIdx] : undefined;
   if (!target) return { fields };
 
+  const parentField = fields.find((f) => f.id === parentFieldId);
   const parentRefKey = getParentRefKey(fields, parentFieldId);
-  const parentFieldKey = fields.find((f) => f.id === parentFieldId)?.fieldKey;
-  const existingCond = getEffectiveCondition(target) ?? {};
+  const parentFieldKey = parentField?.fieldKey;
+  const parentCond = parentField ? getEffectiveCondition(parentField) : undefined;
+  const parentStaticVariants =
+    parentCond?.variants && !isMasterPoolOnlyVariants(parentCond.variants)
+      ? parentCond.variants.filter((v) => v.trim().toUpperCase() !== "__NONE__")
+      : undefined;
+
+  const rawExistingCond = getEffectiveCondition(target);
+  const existingCond = stripMasterPoolFromCondition(rawExistingCond, parentStaticVariants) ?? {};
   const existingDeps = existingCond.fieldDependencies ?? [];
   const alreadyLinked = existingDeps.some(
     (d) =>
@@ -361,23 +416,23 @@ export function linkExistingItemToOption(
       d.operator === "equals" &&
       normOptionToken(d.value) === normOptionToken(optionValue)
   );
-  if (alreadyLinked) return { fields };
+  if (alreadyLinked && !isMasterPoolOnlyVariants(rawExistingCond?.variants)) return { fields };
 
   const hasSameParentEquals = existingDeps.some(
     (d) => depMatchesParent(d, parentFieldId, parentFieldKey) && d.operator === "equals"
   );
 
+  const newDep: FieldDependencyRule = {
+    fieldKey: parentRefKey,
+    operator: "equals",
+    value: optionValue,
+  };
+  const nextDeps: FieldDependencyRule[] = alreadyLinked ? existingDeps : [...existingDeps, newDep];
+
   const nextCondition: FieldCondition = {
     ...existingCond,
-    ...(hasSameParentEquals ? { combinator: "OR" } : {}),
-    fieldDependencies: [
-      ...existingDeps,
-      {
-        fieldKey: parentRefKey,
-        operator: "equals",
-        value: optionValue,
-      },
-    ],
+    ...(hasSameParentEquals && !alreadyLinked ? { combinator: "OR" } : {}),
+    fieldDependencies: nextDeps,
   };
 
   const cycleCheck = detectCircularDependency(fields, targetId, nextCondition);
@@ -388,15 +443,39 @@ export function linkExistingItemToOption(
     };
   }
 
-  const nextFields = fields.map((f) =>
-    f.id === targetId
-      ? {
-          ...f,
-          condition: nextCondition,
-          visibilityCondition: JSON.stringify(nextCondition),
-        }
-      : f
-  );
+  // If linking a section-header from the Master Pool, also release any direct child fields
+  // inside that section block from `variants: ["__NONE__"]` so the section isn't dropped empty.
+  const childIdsToRelease = new Set<string>();
+  if (target.type === "section-header") {
+    const endIdx = getSectionBlockEnd(fields, targetIdx);
+    for (let i = targetIdx + 1; i < endIdx; i++) {
+      const child = fields[i];
+      if (!child || child.type === "divider") continue;
+      const childCond = getEffectiveCondition(child);
+      if (isMasterPoolOnlyVariants(childCond?.variants)) {
+        childIdsToRelease.add(child.id);
+      }
+    }
+  }
+
+  const nextFields = fields.map((f) => {
+    if (f.id === targetId) {
+      return {
+        ...f,
+        condition: nextCondition,
+        visibilityCondition: JSON.stringify(nextCondition),
+      };
+    }
+    if (childIdsToRelease.has(f.id)) {
+      const cleanedChildCond = stripMasterPoolFromCondition(getEffectiveCondition(f), parentStaticVariants);
+      return {
+        ...f,
+        condition: cleanedChildCond,
+        visibilityCondition: cleanedChildCond ? JSON.stringify(cleanedChildCond) : undefined,
+      };
+    }
+    return f;
+  });
   return { fields: nextFields };
 }
 

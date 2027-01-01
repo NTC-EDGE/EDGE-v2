@@ -1273,4 +1273,214 @@ public class BaseAndVariantFormSupersetSyncTests
         FormRepository.VariantRuleMatchesVariant("Amateur Radio Station License (New)", amaLifeNew).Should().BeFalse();
         FormFieldDto.MatchesServiceVariant("Amateur Radio Station License (New)", amaRslNew).Should().BeTrue();
     }
+
+    [Fact]
+    public async Task RadioStationLicense_StationClassBranches_AutoHealLegacyNoneMarkersAndStripStaleEmbeddedConditionsOnClient()
+    {
+        using var context = CreateDbContext();
+        var formRepo = new FormRepository(context);
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var contractValidator = new ContractFormValidator();
+
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licensing", Code = "LIC", Type = ServiceCategoryType.License };
+        var serviceId = Guid.NewGuid();
+        var service = new Service { Id = serviceId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "Radio Station License", Code = "NTC_1_11", Contract = "{}" };
+        var varNew = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Service = service, Type = ServiceVariantType.New, Description = "Radio Station License" };
+        var varRenewal = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Service = service, Type = ServiceVariantType.Renewal, Description = "Radio Station License" };
+
+        context.ServiceCategories.Add(category);
+        context.Services.Add(service);
+        context.ServiceVariants.AddRange(varNew, varRenewal);
+        await context.SaveChangesAsync();
+
+        var baseFormId = Guid.NewGuid();
+        var stationClassId = Guid.NewGuid();
+        var branch1StarterId = Guid.NewGuid();
+        var branch1ExtraChildId = Guid.NewGuid();
+        var branch2LinkedFieldId = Guid.NewGuid();
+        var branch3LinkedSecFieldId = Guid.NewGuid();
+        var standaloneMasterPoolId = Guid.NewGuid();
+
+        // Seed an ALREADY-BROKEN legacy Base Form directly into the DB (bypassing SaveFormStructureAsync)
+        // to simulate existing Radio Station License forms saved before this fix!
+        var baseForm = new Form
+        {
+            Id = baseFormId,
+            Key = "NTC_1_11",
+            ServiceId = serviceId,
+            Name = "Radio Station License",
+            Version = "1.0",
+            IsActive = true,
+            IsDeleted = false,
+            CreatedAt = DateTime.UtcNow,
+            LastModifiedAt = DateTime.UtcNow
+        };
+        var fStationClass = new Field
+        {
+            Id = stationClassId,
+            FieldKey = "station_class",
+            Label = "Station Class",
+            FieldType = "select",
+            ValidationRules = "{\"options\":[{\"id\":\"o1\",\"label\":\"Fixed\",\"value\":\"Fixed\"},{\"id\":\"o2\",\"label\":\"Land Mobile\",\"value\":\"Land Mobile\"},{\"id\":\"o3\",\"label\":\"Base\",\"value\":\"Base\"}]}"
+        };
+        var fBranch1Starter = new Field
+        {
+            Id = branch1StarterId,
+            FieldKey = "fixed_coordinates",
+            Label = "Fixed Coordinates",
+            FieldType = "text",
+            // Stale embedded validationRules.condition from an earlier variant or __NONE__
+            ValidationRules = "{\"condition\":{\"variants\":[\"__NONE__\"]},\"sectionVisibilityCondition\":\"{\\\"variants\\\":[\\\"__NONE__\\\"]}\"}"
+        };
+        var fBranch1ExtraChild = new Field
+        {
+            Id = branch1ExtraChildId,
+            FieldKey = "fixed_antenna_height",
+            Label = "Antenna Height",
+            FieldType = "number",
+            ValidationRules = "{\"condition\":{\"variants\":[\"__NONE__\"]}}"
+        };
+        var fBranch2Linked = new Field
+        {
+            Id = branch2LinkedFieldId,
+            FieldKey = "mobile_unit_count",
+            Label = "Mobile Unit Count",
+            FieldType = "number",
+            ValidationRules = "{\"condition\":{\"variants\":[\"__NONE__\"],\"fieldDependencies\":[{\"fieldKey\":\"station_class\",\"operator\":\"equals\",\"value\":\"Land Mobile\"}]}}"
+        };
+        var fBranch3SecField = new Field
+        {
+            Id = branch3LinkedSecFieldId,
+            FieldKey = "base_call_sign",
+            Label = "Base Call Sign",
+            FieldType = "text",
+            ValidationRules = "{\"condition\":{\"variants\":[\"__NONE__\"]}}"
+        };
+        var fStandalonePool = new Field
+        {
+            Id = standaloneMasterPoolId,
+            FieldKey = "unused_master_pool_field",
+            Label = "Unused Master Pool Field",
+            FieldType = "text",
+            ValidationRules = "{\"condition\":{\"variants\":[\"__NONE__\"]}}"
+        };
+
+        var secMain = new FormSection
+        {
+            Id = Guid.NewGuid(),
+            FormId = baseFormId,
+            Key = "station_details",
+            Title = "Station Details",
+            OrderIndex = 0
+        };
+        var secBranch1 = new FormSection
+        {
+            Id = Guid.NewGuid(),
+            FormId = baseFormId,
+            Key = "fixed_branch_details",
+            Title = "Fixed Station Details",
+            OrderIndex = 1,
+            MetadataJson = "{\"visibilityCondition\":\"{\\\"fieldDependencies\\\":[{\\\"fieldKey\\\":\\\"station_class\\\",\\\"operator\\\":\\\"equals\\\",\\\"value\\\":\\\"Fixed\\\"}]}\"}"
+        };
+        var secBranch3 = new FormSection
+        {
+            Id = Guid.NewGuid(),
+            FormId = baseFormId,
+            Key = "base_branch_details",
+            Title = "Base Station Details",
+            OrderIndex = 2,
+            // Linked Master Pool section retaining variants: ["__NONE__"] alongside fieldDependencies!
+            MetadataJson = "{\"visibilityCondition\":\"{\\\"variants\\\":[\\\"__NONE__\\\"],\\\"fieldDependencies\\\":[{\\\"fieldKey\\\":\\\"station_class\\\",\\\"operator\\\":\\\"equals\\\",\\\"value\\\":\\\"Base\\\"}]}\"}"
+        };
+
+        context.Forms.Add(baseForm);
+        context.Fields.AddRange(fStationClass, fBranch1Starter, fBranch1ExtraChild, fBranch2Linked, fBranch3SecField, fStandalonePool);
+        context.FormSections.AddRange(secMain, secBranch1, secBranch3);
+        context.SectionFields.AddRange(
+            new SectionField { FormSectionId = secMain.Id, FieldId = stationClassId, OrderIndex = 0, IsRequired = true },
+            // Linked Existing Master Pool field with variants:["__NONE__"] + fieldDependencies
+            new SectionField { FormSectionId = secMain.Id, FieldId = branch2LinkedFieldId, OrderIndex = 1, VisibilityCondition = "{\"variants\":[\"__NONE__\"],\"fieldDependencies\":[{\"fieldKey\":\"station_class\",\"operator\":\"equals\",\"value\":\"Land Mobile\"}]}" },
+            // Standalone Master Pool field with NO fieldDependencies -> MUST stay excluded!
+            new SectionField { FormSectionId = secMain.Id, FieldId = standaloneMasterPoolId, OrderIndex = 2, VisibilityCondition = "{\"variants\":[\"__NONE__\"]}" },
+            // Branch 1 section: starter field + palette-added child accidentally tagged __NONE__
+            new SectionField { FormSectionId = secBranch1.Id, FieldId = branch1StarterId, OrderIndex = 0 },
+            new SectionField { FormSectionId = secBranch1.Id, FieldId = branch1ExtraChildId, OrderIndex = 1, VisibilityCondition = "{\"variants\":[\"__NONE__\"]}" },
+            // Branch 3 section: child field also accidentally tagged __NONE__
+            new SectionField { FormSectionId = secBranch3.Id, FieldId = branch3LinkedSecFieldId, OrderIndex = 0, VisibilityCondition = "{\"variants\":[\"__NONE__\"]}" }
+        );
+        await context.SaveChangesAsync();
+
+        // 1. Client loads Variant (New) WITHOUT even re-saving the broken Base Form!
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, contractValidator);
+        var clientRes = await getVarHandler.Handle(new GetFormByVariantIdQuery(varNew.Id), CancellationToken.None);
+
+        clientRes.Succeeded.Should().BeTrue();
+        var clientSections = clientRes.Data!.Sections;
+        var clientFields = clientSections.SelectMany(s => s.Fields).ToList();
+
+        // All 3 branches MUST be present and healed!
+        clientSections.Select(s => s.Key).Should().Contain(new[] { "station_details", "fixed_branch_details", "base_branch_details" });
+        clientFields.Select(f => f.FieldId).Should().Contain(new[]
+        {
+            stationClassId,
+            branch1StarterId,
+            branch1ExtraChildId,
+            branch2LinkedFieldId,
+            branch3LinkedSecFieldId
+        });
+
+        // Standalone Master Pool field (no fieldDependencies) MUST remain excluded!
+        clientFields.Select(f => f.FieldId).Should().NotContain(standaloneMasterPoolId);
+
+        // Static `__NONE__` markers MUST be stripped from runtime VisibilityConditions AND stale embedded validationRules.condition stripped!
+        var dtoBranch2 = clientFields.Single(f => f.FieldId == branch2LinkedFieldId);
+        dtoBranch2.VisibilityCondition.Should().Contain("station_class");
+        dtoBranch2.VisibilityCondition.Should().NotContain("__NONE__");
+        dtoBranch2.ValidationRules.Should().NotContain("\"condition\"");
+
+        var dtoBranch1Child = clientFields.Single(f => f.FieldId == branch1ExtraChildId);
+        dtoBranch1Child.VisibilityCondition.Should().BeNull("child field inside branch section inherits visibility from section, with no leftover __NONE__");
+        dtoBranch1Child.ValidationRules.Should().NotContain("\"condition\"");
+
+        var dtoSec3 = clientSections.Single(s => s.Key == "base_branch_details");
+        dtoSec3.VisibilityCondition.Should().Contain("station_class");
+        dtoSec3.VisibilityCondition.Should().NotContain("__NONE__");
+        dtoSec3.MetadataJson.Should().NotContain("__NONE__");
+
+        // 2. Variant A creates a brand-new branch field -> SyncVariantFormToBaseFormAsync must NOT pollute shared Field.ValidationRules["condition"]!
+        var variantNewBranchFieldId = Guid.NewGuid();
+        var saveVarHandler = new SaveVariantFormCommandHandler(variantRepo, formRepo);
+        var saveVarRes = await saveVarHandler.Handle(new SaveVariantFormCommand(
+            varNew.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "station_details",
+                    Title = "Station Details",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = stationClassId, FieldKey = "station_class", Label = "Station Class", Type = "select", IsRequired = true, OrderIndex = 0 },
+                        new()
+                        {
+                            FieldId = variantNewBranchFieldId,
+                            FieldKey = "new_branch_extra",
+                            Label = "New Branch Extra",
+                            Type = "text",
+                            OrderIndex = 1,
+                            VisibilityCondition = "{\"fieldDependencies\":[{\"fieldKey\":\"station_class\",\"operator\":\"equals\",\"value\":\"Fixed\"}]}",
+                            ValidationRules = "{\"placeholder\":\"Enter extra\"}"
+                        }
+                    }
+                }
+            },
+            "Radio Station License (New)", "1.0", true), CancellationToken.None);
+        saveVarRes.Succeeded.Should().BeTrue();
+
+        var persistedNewField = await context.Fields.FindAsync(variantNewBranchFieldId);
+        persistedNewField.Should().NotBeNull();
+        persistedNewField!.ValidationRules.Should().NotContain(varNew.Id.ToString(), "variant scoping must live strictly on SectionField.VisibilityCondition, never shared Field.ValidationRules");
+    }
 }

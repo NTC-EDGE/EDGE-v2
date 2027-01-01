@@ -31,6 +31,7 @@ interface EffectivePreviewFieldState {
   disabled: boolean;
   required: boolean;
   isEvaluatorManaged: boolean;
+  isMasterPoolOnly?: boolean;
   disabledNotice?: string;
 }
 
@@ -140,6 +141,14 @@ function evaluatePreviewFieldState(
     return { visible: false, disabled: false, required: false, isEvaluatorManaged: false };
   }
 
+  const ownCond: FieldCondition | undefined =
+    field.condition ?? (field.visibilityCondition ? parseFieldCondition(field.visibilityCondition) : undefined);
+  const isMasterPoolOnly =
+    selectedVariant === "ALL" &&
+    Array.isArray(ownCond?.variants) &&
+    ownCond.variants.length > 0 &&
+    ownCond.variants.every((v) => v.trim().toUpperCase() === "__NONE__");
+
   // Merge section accessPolicy and field accessPolicy (field overrides section, except evaluator_only on section hides on client)
   const effectivePolicy: FieldAccessPolicy | undefined =
     field.accessPolicy ?? sectionHeader?.accessPolicy;
@@ -215,7 +224,7 @@ function evaluatePreviewFieldState(
     }
   }
 
-  return { visible, disabled, required, isEvaluatorManaged, disabledNotice };
+  return { visible, disabled, required, isEvaluatorManaged, isMasterPoolOnly, disabledNotice };
 }
 
 interface PreviewFieldProps {
@@ -227,7 +236,7 @@ interface PreviewFieldProps {
 }
 
 function PreviewField({ field, value = "", onChange, effectiveState, role }: PreviewFieldProps) {
-  const { disabled, required, isEvaluatorManaged, disabledNotice } = effectiveState;
+  const { disabled, required, isEvaluatorManaged, isMasterPoolOnly, disabledNotice } = effectiveState;
 
   const labelEl = (
     <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
@@ -235,18 +244,28 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
         {field.label}
         {required && <span className="text-rose-500 ml-1 font-bold">*</span>}
       </label>
-      {isEvaluatorManaged && role === "client" && (
-        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
-          <Lock className="w-2.5 h-2.5" />
-          For NTC Evaluator
-        </span>
-      )}
-      {isEvaluatorManaged && role === "evaluator" && (
-        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border border-violet-300 dark:border-violet-700">
-          <ShieldCheck className="w-2.5 h-2.5" />
-          Evaluator Editable
-        </span>
-      )}
+      <div className="flex flex-wrap items-center gap-1">
+        {isMasterPoolOnly && (
+          <span
+            title="Stored in Master Pool only — not yet assigned to any Service Variant"
+            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-600"
+          >
+            Master Pool
+          </span>
+        )}
+        {isEvaluatorManaged && role === "client" && (
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+            <Lock className="w-2.5 h-2.5" />
+            For NTC Evaluator
+          </span>
+        )}
+        {isEvaluatorManaged && role === "evaluator" && (
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border border-violet-300 dark:border-violet-700">
+            <ShieldCheck className="w-2.5 h-2.5" />
+            Evaluator Editable
+          </span>
+        )}
+      </div>
     </div>
   );
 
@@ -276,27 +295,37 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
         <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
           {field.sectionTitle || field.label}
         </h3>
-        {isEvaluatorManaged && (
-          <span
-            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-              role === "client"
-                ? "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700"
-                : "bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border-violet-300 dark:border-violet-700"
-            }`}
-          >
-            {role === "client" ? (
-              <>
-                <Lock className="w-2.5 h-2.5" />
-                Official Use Section (Locked)
-              </>
-            ) : (
-              <>
-                <ShieldCheck className="w-2.5 h-2.5" />
-                Evaluator Section
-              </>
-            )}
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-1">
+          {isMasterPoolOnly && (
+            <span
+              title="Stored in Master Pool only — not yet assigned to any Service Variant"
+              className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-600"
+            >
+              Master Pool
+            </span>
+          )}
+          {isEvaluatorManaged && (
+            <span
+              className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                role === "client"
+                  ? "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700"
+                  : "bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border-violet-300 dark:border-violet-700"
+              }`}
+            >
+              {role === "client" ? (
+                <>
+                  <Lock className="w-2.5 h-2.5" />
+                  Official Use Section (Locked)
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="w-2.5 h-2.5" />
+                  Evaluator Section
+                </>
+              )}
+            </span>
+          )}
+        </div>
       </div>
     );
   }

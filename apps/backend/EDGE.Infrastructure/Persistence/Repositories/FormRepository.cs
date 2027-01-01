@@ -683,12 +683,17 @@ public class FormRepository : IFormRepository
     private static void ApplyVariantProjectionInMemory(Form form, ServiceVariant variant)
     {
         if (form.Sections == null) return;
+        var (applicableSectionIds, applicableFieldIds) = BranchConditionHelper.ResolveApplicableItemsForVariant(
+            form.Sections,
+            variant,
+            sf => sf.VisibilityCondition,
+            IsConditionApplicableToVariant);
+
         var projectedSections = new List<FormSection>();
 
         foreach (var sec in form.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
         {
-            var secVis = FormSectionDto.ExtractSectionVisibilityCondition(sec);
-            if (!IsConditionApplicableToVariant(secVis, variant))
+            if (!applicableSectionIds.Contains(sec.Id))
             {
                 continue;
             }
@@ -701,11 +706,10 @@ public class FormRepository : IFormRepository
 
             if (sec.SectionFields != null)
             {
-
                 var rawCount = sec.SectionFields.Count;
                 var applicableSfs = sec.SectionFields
                     .OrderBy(sf => sf.OrderIndex)
-                    .Where(sf => IsConditionApplicableToVariant(sf.VisibilityCondition, variant))
+                    .Where(sf => applicableFieldIds.Contains(sf.FieldId))
                     .ToList();
 
                 if (rawCount > 0 && applicableSfs.Count == 0)
@@ -1969,6 +1973,10 @@ public class FormRepository : IFormRepository
             protectedBaseFieldIds = baseFieldList.ToHashSet();
         }
 
+        // Heal conditional branch items accidentally tagged with Master-Pool-only `variants: ["__NONE__"]`
+        // when their parent dropdown is active or they reside inside an active conditional branch section.
+        BranchConditionHelper.HealIncomingBranchConditionsOnSave(incomingSections);
+
         // 2. Upsert Fields with deterministic, globally unique FieldKey enforcement
         var sectionKeyByFieldId = new Dictionary<Guid, string>();
         foreach (var sec in incomingSections ?? new List<FormSectionDto>())
@@ -2146,6 +2154,9 @@ public class FormRepository : IFormRepository
                 existingFields[newField.Id] = newField;
             }
         }
+
+        // Run a second pass after server-side FieldKey assignment so brand-new branch parents are also healed.
+        BranchConditionHelper.HealIncomingBranchConditionsOnSave(incomingSections, fieldIdToKeyMap);
 
         // Canonicalize all rule references (ValidationRules, VisibilityCondition, MetadataJson) from fieldId -> fieldKey
         var renameLookup = fieldKeyRenames.Count > 0 ? fieldKeyRenames : null;
@@ -2589,12 +2600,9 @@ public class FormRepository : IFormRepository
                     }
 
                     // Brand-new field added inside customized Service Variant -> reflect in Master Base Form ("All Sections & Fields")!
-                    // Scoped strictly by ServiceVariant.Id (GUID) so it never leaks to identically named variants in sibling services.
+                    // Scoped strictly by ServiceVariant.Id (GUID) on SectionField.VisibilityCondition (never mutating shared Field.ValidationRules)
+                    // so sibling variants reusing this field from Master never inherit stale variant-only conditions.
                     var scopedCond = UpsertVariantInclusionInCondition(vsf.VisibilityCondition, variantIdStr);
-                    if (vsf.Field != null)
-                    {
-                        vsf.Field.ValidationRules = MergeConditionIntoValidationRules(vsf.Field.ValidationRules, scopedCond);
-                    }
 
                     int insertSfIdx = orderedBaseSfs.Count;
                     if (predecessorFieldId.HasValue)
@@ -2628,10 +2636,6 @@ public class FormRepository : IFormRepository
                     if (cleanedCond != existingBaseSf.VisibilityCondition)
                     {
                         existingBaseSf.VisibilityCondition = cleanedCond;
-                        if (existingBaseSf.Field != null)
-                        {
-                            existingBaseSf.Field.ValidationRules = MergeConditionIntoValidationRules(existingBaseSf.Field.ValidationRules, cleanedCond);
-                        }
                         anyChanges = true;
                     }
 
@@ -3057,22 +3061,31 @@ public class FormRepository : IFormRepository
                     .GroupBy(s => s.Key.Trim(), StringComparer.OrdinalIgnoreCase)
                     .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
 
+                var (applicableBaseSectionIds, applicableBaseFieldIds) = BranchConditionHelper.ResolveApplicableItemsForVariant(
+                    loadedBase.Sections,
+                    variant,
+                    sf => sf.VisibilityCondition,
+                    IsConditionApplicableToVariant);
+
                 foreach (var bSec in loadedBase.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
                 {
-                    var bSecVis = FormSectionDto.ExtractSectionVisibilityCondition(bSec);
-                    if (!IsConditionApplicableToVariant(bSecVis, variant)) continue;
+                    if (!applicableBaseSectionIds.Contains(bSec.Id)) continue;
+                    var bSecVis = BranchConditionHelper.StripMasterPoolMarker(
+                        FormSectionDto.ExtractSectionVisibilityCondition(bSec));
 
                     var missingApplicable = bSec.SectionFields
                         .OrderBy(x => x.OrderIndex)
                         .Where(bsf =>
                             !existingVarFieldIds.Contains(bsf.FieldId) &&
-                            IsConditionApplicableToVariant(bsf.VisibilityCondition, variant))
+                            applicableBaseFieldIds.Contains(bsf.FieldId))
                         .ToList();
 
                     if (missingApplicable.Count == 0) continue;
 
                     if (!existingVarSecByKey.TryGetValue(bSec.Key.Trim(), out var targetVarSec))
                     {
+                        var healedMeta = BranchConditionHelper.StripMasterPoolMarkerInMetadataJson(
+                            FormSectionDto.ExtractEffectiveMetadataJson(bSec));
                         targetVarSec = new FormSection
                         {
                             Id = Guid.NewGuid(),
@@ -3080,9 +3093,7 @@ public class FormRepository : IFormRepository
                             Key = bSec.Key,
                             Title = bSec.Title,
                             OrderIndex = vf.Sections.Count(s => !s.IsDeleted),
-                            MetadataJson = FormSectionDto.BuildNormalizedMetadataJson(
-                                FormSectionDto.ExtractEffectiveMetadataJson(bSec),
-                                bSecVis),
+                            MetadataJson = FormSectionDto.BuildNormalizedMetadataJson(healedMeta, bSecVis),
                             IsDeleted = false,
                             CreatedAt = DateTime.UtcNow,
                             LastModifiedAt = DateTime.UtcNow,
@@ -3102,7 +3113,7 @@ public class FormRepository : IFormRepository
                             FieldId = bsf.FieldId,
                             IsRequired = bsf.IsRequired,
                             OrderIndex = nextOrder++,
-                            VisibilityCondition = bsf.VisibilityCondition
+                            VisibilityCondition = BranchConditionHelper.StripMasterPoolMarker(bsf.VisibilityCondition)
                         };
                         await _context.SectionFields.AddAsync(addedSf, cancellationToken);
                         targetVarSec.SectionFields.Add(addedSf);

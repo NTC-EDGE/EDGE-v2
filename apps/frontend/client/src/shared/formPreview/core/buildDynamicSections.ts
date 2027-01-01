@@ -383,21 +383,29 @@ function extractComparableValues(rawVal: string): string[] {
 
 export function extractEffectiveSectionConditions(section: PreviewRawSection): string[] {
   const result: string[] = [];
-  const pushCond = (raw: unknown) => {
+  const pushCond = (raw: unknown): boolean => {
     if (typeof raw === 'string' && raw.trim().length > 0) {
       const trimmed = raw.trim();
       if (!result.includes(trimmed)) result.push(trimmed);
-    } else if (isRecord(raw) && Object.keys(raw).length > 0) {
+      return true;
+    }
+    if (isRecord(raw) && Object.keys(raw).length > 0) {
       const serialized = JSON.stringify(raw);
       if (!result.includes(serialized)) result.push(serialized);
+      return true;
     }
+    return false;
   };
 
-  pushCond(section.visibilityCondition);
+  // Authoritative precedence: section.visibilityCondition -> section.metadataJson -> legacy fields[0].validationRules
+  if (pushCond(section.visibilityCondition)) {
+    return result;
+  }
   const metaObj = parseJsonObjectSafe(section.metadataJson);
   if (metaObj) {
-    pushCond(metaObj['visibilityCondition']);
-    pushCond(metaObj['sectionVisibilityCondition']);
+    if (pushCond(metaObj['visibilityCondition']) || pushCond(metaObj['sectionVisibilityCondition'])) {
+      return result;
+    }
   }
   const firstRules = parseJsonObjectSafe(section.fields?.[0]?.validationRules);
   if (firstRules) {
@@ -408,21 +416,29 @@ export function extractEffectiveSectionConditions(section: PreviewRawSection): s
 
 export function extractEffectiveFieldConditions(field: PreviewRawField): string[] {
   const result: string[] = [];
-  const pushCond = (raw: unknown) => {
+  const pushCond = (raw: unknown): boolean => {
     if (typeof raw === 'string' && raw.trim().length > 0) {
       const trimmed = raw.trim();
       if (!result.includes(trimmed)) result.push(trimmed);
-    } else if (isRecord(raw) && Object.keys(raw).length > 0) {
+      return true;
+    }
+    if (isRecord(raw) && Object.keys(raw).length > 0) {
       const serialized = JSON.stringify(raw);
       if (!result.includes(serialized)) result.push(serialized);
+      return true;
     }
+    return false;
   };
 
-  pushCond(field.visibilityCondition);
+  // Authoritative precedence: field.visibilityCondition -> legacy field.validationRules.condition / visibilityCondition
+  if (pushCond(field.visibilityCondition)) {
+    return result;
+  }
   const rulesObj = parseJsonObjectSafe(field.validationRules);
   if (rulesObj) {
-    pushCond(rulesObj['condition']);
-    pushCond(rulesObj['visibilityCondition']);
+    if (!pushCond(rulesObj['condition'])) {
+      pushCond(rulesObj['visibilityCondition']);
+    }
   }
   return result;
 }

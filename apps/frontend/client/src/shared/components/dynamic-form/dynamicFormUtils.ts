@@ -1032,32 +1032,26 @@ export function evaluateVisibilityCondition(
 
 export function extractFieldConditions(field: FieldDto, section?: FormSectionDto): string[] {
   const conditions: string[] = [];
-  const addCond = (c: unknown) => {
+  const normalizeCond = (c: unknown): string | null => {
     if (typeof c === "string" && c.trim().length > 0) {
-      const trimmed = c.trim();
-      if (!conditions.includes(trimmed)) {
-        conditions.push(trimmed);
-      }
-    } else if (isRecord(c) && Object.keys(c).length > 0) {
-      const str = JSON.stringify(c);
-      if (!conditions.includes(str)) {
-        conditions.push(str);
-      }
+      return c.trim();
     }
+    if (isRecord(c) && Object.keys(c).length > 0) {
+      return JSON.stringify(c);
+    }
+    return null;
+  };
+  const addCond = (c: unknown): boolean => {
+    const norm = normalizeCond(c);
+    if (!norm) return false;
+    if (!conditions.includes(norm)) {
+      conditions.push(norm);
+    }
+    return true;
   };
 
-  if (section?.visibilityCondition) {
-    addCond(section.visibilityCondition);
-  }
-
-  if (section?.metadataJson) {
-    const metaObj = parseJsonObjectSafe(section.metadataJson);
-    if (metaObj) {
-      addCond(metaObj["visibilityCondition"]);
-      addCond(metaObj["sectionVisibilityCondition"]);
-    }
-  }
-
+  // Parse field.validationRules once for legacy fallbacks only when authoritative DTO conditions are absent
+  let parsedFieldRules: Record<string, unknown> | null = null;
   if (typeof field.validationRules === "string" && field.validationRules.trim().length > 0) {
     try {
       let parsed: unknown = JSON.parse(field.validationRules.trim());
@@ -1065,17 +1059,44 @@ export function extractFieldConditions(field: FieldDto, section?: FormSectionDto
         parsed = JSON.parse(parsed.trim());
       }
       if (isRecord(parsed)) {
-        addCond(parsed["sectionVisibilityCondition"]);
-        addCond(parsed["condition"]);
-        addCond(parsed["visibilityCondition"]);
+        parsedFieldRules = parsed;
       }
     } catch {
       // ignore non-JSON validationRules
     }
   }
 
-  if (field.visibilityCondition) {
-    addCond(field.visibilityCondition);
+  // 1. Authoritative section condition precedence:
+  //    section.visibilityCondition -> section.metadataJson.visibilityCondition -> legacy field.validationRules.sectionVisibilityCondition
+  let hasAuthoritativeSectionCond = false;
+  if (section?.visibilityCondition && addCond(section.visibilityCondition)) {
+    hasAuthoritativeSectionCond = true;
+  } else if (section?.metadataJson) {
+    const metaObj = parseJsonObjectSafe(section.metadataJson);
+    if (metaObj) {
+      if (addCond(metaObj["visibilityCondition"]) || addCond(metaObj["sectionVisibilityCondition"])) {
+        hasAuthoritativeSectionCond = true;
+      }
+    }
+  }
+
+  // 2. Authoritative field condition precedence:
+  //    field.visibilityCondition -> legacy field.validationRules.condition / visibilityCondition
+  //    Never AND stale embedded validationRules copies on top of an authoritative field.visibilityCondition.
+  const hasAuthoritativeFieldCond = Boolean(field.visibilityCondition && addCond(field.visibilityCondition));
+
+  // Only fall back to legacy field.validationRules.sectionVisibilityCondition when neither the section
+  // nor the field carries an authoritative DTO visibilityCondition (and section wasn't explicitly cleared to null).
+  const sectionExplicitlyHasNoCond =
+    section !== undefined && (section.visibilityCondition === null || section.metadataJson !== undefined);
+  if (!hasAuthoritativeSectionCond && !hasAuthoritativeFieldCond && !sectionExplicitlyHasNoCond && parsedFieldRules) {
+    addCond(parsedFieldRules["sectionVisibilityCondition"]);
+  }
+
+  if (!hasAuthoritativeFieldCond && parsedFieldRules) {
+    if (!addCond(parsedFieldRules["condition"])) {
+      addCond(parsedFieldRules["visibilityCondition"]);
+    }
   }
 
   return conditions;

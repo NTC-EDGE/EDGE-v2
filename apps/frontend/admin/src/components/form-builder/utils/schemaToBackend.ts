@@ -5,6 +5,162 @@ import { parseFieldCondition } from "./fieldParsers";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+function isMasterPoolOnlyConditionObj(cond: FieldCondition | undefined): boolean {
+  if (!cond?.variants || cond.variants.length === 0) return false;
+  if (!cond.variants.every((v) => v.trim().toUpperCase() === "__NONE__")) return false;
+  if (cond.applicationTypes && cond.applicationTypes.length > 0) return false;
+  return true;
+}
+
+function stripMasterPoolMarkerFromConditionObj(cond: FieldCondition | undefined): FieldCondition | undefined {
+  if (!cond?.variants || cond.variants.length === 0) return cond;
+  const remaining = cond.variants.filter((v) => v.trim().toUpperCase() !== "__NONE__");
+  if (remaining.length === cond.variants.length) return cond;
+
+  const next: FieldCondition = { ...cond };
+  if (remaining.length > 0) {
+    next.variants = remaining;
+  } else {
+    delete next.variants;
+  }
+
+  const hasAny = Boolean(
+    (next.services && next.services.length > 0) ||
+      (next.variants && next.variants.length > 0) ||
+      (next.excludedVariants && next.excludedVariants.length > 0) ||
+      (next.applicationTypes && next.applicationTypes.length > 0) ||
+      (next.elements && next.elements.length > 0) ||
+      (next.applicantTypes && next.applicantTypes.length > 0) ||
+      (next.fieldDependencies && next.fieldDependencies.length > 0) ||
+      (next.behaviorRules && next.behaviorRules.length > 0)
+  );
+  return hasAny ? next : undefined;
+}
+
+function computeHealedMasterPoolIndices(
+  fields: FormField[],
+  resolvedFieldIdsByIndex: ReadonlyMap<number, string>,
+  resolvedFieldKeysByIndex: ReadonlyMap<number, string>
+): Set<number> {
+  const healedIndices = new Set<number>();
+  const activeTokens = new Set<string>();
+
+  const getCond = (f: FormField): FieldCondition | undefined =>
+    f.condition ?? (f.visibilityCondition ? parseFieldCondition(f.visibilityCondition) : undefined);
+
+  const registerActiveField = (f: FormField, idx: number) => {
+    if (f.id) activeTokens.add(f.id.trim().toLowerCase());
+    if (f.fieldKey) activeTokens.add(f.fieldKey.trim().toLowerCase());
+    const rId = resolvedFieldIdsByIndex.get(idx);
+    if (rId) activeTokens.add(rId.trim().toLowerCase());
+    const rKey = resolvedFieldKeysByIndex.get(idx);
+    if (rKey) activeTokens.add(rKey.trim().toLowerCase());
+  };
+
+  // Group into section blocks: { headerIdx (-1 if implicit), fieldIndices[] }
+  type SectionBlock = { headerIdx: number; fieldIndices: number[] };
+  const blocks: SectionBlock[] = [];
+  let curBlock: SectionBlock = { headerIdx: -1, fieldIndices: [] };
+  fields.forEach((f, idx) => {
+    if (f.type === "section-header") {
+      if (curBlock.headerIdx >= 0 || curBlock.fieldIndices.length > 0) {
+        blocks.push(curBlock);
+      }
+      curBlock = { headerIdx: idx, fieldIndices: [] };
+    } else {
+      curBlock.fieldIndices.push(idx);
+    }
+  });
+  if (curBlock.headerIdx >= 0 || curBlock.fieldIndices.length > 0) {
+    blocks.push(curBlock);
+  }
+
+  const activeBlockIndices = new Set<number>();
+
+  // Pass 0: Naturally active (non-__NONE__) blocks and fields
+  blocks.forEach((blk, bIdx) => {
+    const headerField = blk.headerIdx >= 0 ? fields[blk.headerIdx] : undefined;
+    const hCond = headerField ? getCond(headerField) : undefined;
+    if (isMasterPoolOnlyConditionObj(hCond)) return;
+
+    activeBlockIndices.add(bIdx);
+    for (const fIdx of blk.fieldIndices) {
+      const f = fields[fIdx];
+      if (!f || isMasterPoolOnlyConditionObj(getCond(f))) continue;
+      registerActiveField(f, fIdx);
+    }
+  });
+
+  // Fixed-point passes: heal __NONE__ branch headers & branch child fields
+  for (let pass = 0; pass < 6; pass++) {
+    let changed = false;
+
+    blocks.forEach((blk, bIdx) => {
+      const headerField = blk.headerIdx >= 0 ? fields[blk.headerIdx] : undefined;
+      const hCond = headerField ? getCond(headerField) : undefined;
+      let isActiveBlk = activeBlockIndices.has(bIdx);
+
+      if (
+        !isActiveBlk &&
+        headerField &&
+        isMasterPoolOnlyConditionObj(hCond) &&
+        hCond?.fieldDependencies &&
+        hCond.fieldDependencies.length > 0
+      ) {
+        const targetsActive = hCond.fieldDependencies.some((dep) => {
+          const ref = (dep.fieldKey || dep.fieldId || "").trim().toLowerCase();
+          return ref.length > 0 && activeTokens.has(ref);
+        });
+        if (targetsActive) {
+          healedIndices.add(blk.headerIdx);
+          activeBlockIndices.add(bIdx);
+          isActiveBlk = true;
+          changed = true;
+        }
+      }
+
+      if (!isActiveBlk) return;
+
+      const isBranchSection = Boolean(hCond?.fieldDependencies && hCond.fieldDependencies.length > 0);
+      for (const fIdx of blk.fieldIndices) {
+        if (healedIndices.has(fIdx)) continue;
+        const f = fields[fIdx];
+        if (!f) continue;
+        const fCond = getCond(f);
+        if (!isMasterPoolOnlyConditionObj(fCond)) {
+          const rKey = resolvedFieldKeysByIndex.get(fIdx);
+          if (rKey && !activeTokens.has(rKey.trim().toLowerCase())) {
+            registerActiveField(f, fIdx);
+            changed = true;
+          }
+          continue;
+        }
+
+        const hasDeps = Boolean(fCond?.fieldDependencies && fCond.fieldDependencies.length > 0);
+        const targetsActive =
+          hasDeps &&
+          Boolean(
+            fCond?.fieldDependencies?.some((dep) => {
+              const ref = (dep.fieldKey || dep.fieldId || "").trim().toLowerCase();
+              return ref.length > 0 && activeTokens.has(ref);
+            })
+          );
+        const childOfActiveBranch = !hasDeps && isBranchSection;
+
+        if (targetsActive || childOfActiveBranch) {
+          healedIndices.add(fIdx);
+          registerActiveField(f, fIdx);
+          changed = true;
+        }
+      }
+    });
+
+    if (!changed) break;
+  }
+
+  return healedIndices;
+}
+
 function extractStaticVariantConditionOnly(visJson: string | undefined): string | undefined {
   if (!visJson || !visJson.trim().startsWith("{")) return undefined;
   try {
@@ -216,6 +372,12 @@ export function convertSchemaToBackendSections(
     }
   });
 
+  const healedMasterPoolIndices = computeHealedMasterPoolIndices(
+    fields,
+    resolvedFieldIdsByIndex,
+    resolvedFieldKeysByIndex
+  );
+
   // Pre-scan choice fields for legacy option value normalization (e.g. "option_1" -> "Option 1")
   // so any dependent fields or sections referencing the old token are auto-remapped on save!
   const optionRenamesByFieldKey = new Map<string, Map<string, string>>();
@@ -306,13 +468,18 @@ export function convertSchemaToBackendSections(
         `section_${sectionIndex + 1}`
       );
       const key = getUniqueSectionKey(baseKey);
-      const parsedSecCond = remapConditionReferences(
+      const rawParsedSecCond = remapConditionReferences(
         field.condition ?? (field.visibilityCondition ? parseFieldCondition(field.visibilityCondition) : undefined),
         optionRenamesByFieldKey,
         refToFieldKey
       );
+      const parsedSecCond = healedMasterPoolIndices.has(i)
+        ? stripMasterPoolMarkerFromConditionObj(rawParsedSecCond)
+        : rawParsedSecCond;
       const sectionVis = parsedSecCond
         ? JSON.stringify(parsedSecCond)
+        : healedMasterPoolIndices.has(i)
+        ? undefined
         : field.visibilityCondition;
 
       currentSection = {
@@ -366,6 +533,9 @@ export function convertSchemaToBackendSections(
       optionRenamesByFieldKey,
       refToFieldKey
     );
+    if (healedMasterPoolIndices.has(i)) {
+      resolvedCondition = stripMasterPoolMarkerFromConditionObj(resolvedCondition);
+    }
     if (scopedVariantId && resolvedCondition?.variants && resolvedCondition.variants.length > 0) {
       if (!resolvedCondition.variants.includes(scopedVariantId)) {
         resolvedCondition = {
@@ -381,6 +551,8 @@ export function convertSchemaToBackendSections(
     const inheritedStaticSectionVis = extractStaticVariantConditionOnly(currentSection.visibilityCondition);
     const resolvedFieldVisibility = resolvedCondition
       ? JSON.stringify(resolvedCondition)
+      : healedMasterPoolIndices.has(i)
+      ? inheritedStaticSectionVis
       : field.visibilityCondition || inheritedStaticSectionVis;
 
     const attachMeta =

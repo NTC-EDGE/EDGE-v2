@@ -35,7 +35,11 @@ public class FormFieldDto
     public string? VisibilityCondition { get; set; }
     public List<FormFieldOptionDto>? Options { get; set; }
 
-    public static FormFieldDto FromSectionField(SectionField sf, ServiceVariant? activeVariant = null, Guid? formId = null)
+    public static FormFieldDto FromSectionField(
+        SectionField sf,
+        ServiceVariant? activeVariant = null,
+        Guid? formId = null,
+        bool stripEmbeddedConditions = false)
     {
         var label = sf.Field?.Label ?? string.Empty;
         var type = sf.Field?.FieldType ?? string.Empty;
@@ -166,6 +170,32 @@ public class FormFieldDto
             catch
             {
                 // Ignore JSON parse errors
+            }
+        }
+
+        // When projecting for a specific Service Variant, strip stale embedded visibility conditions
+        // from shared Field.ValidationRules so SectionField.VisibilityCondition and FormSection.VisibilityCondition
+        // remain the unambiguous single source of truth on Client and Evaluator renderers.
+        if ((activeVariant != null || stripEmbeddedConditions) && !string.IsNullOrWhiteSpace(validationRules) &&
+            validationRules.Trim().StartsWith("{", StringComparison.Ordinal))
+        {
+            try
+            {
+                if (JsonNode.Parse(validationRules.Trim()) is JsonObject rulesNode)
+                {
+                    bool removedAny =
+                        rulesNode.Remove("condition") |
+                        rulesNode.Remove("visibilityCondition") |
+                        rulesNode.Remove("sectionVisibilityCondition");
+                    if (removedAny)
+                    {
+                        validationRules = rulesNode.ToJsonString();
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed JSON
             }
         }
 

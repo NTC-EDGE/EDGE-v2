@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, MutableRefObject } from "react";
 import { FormSchema, FormField, FieldType, ServiceVariantToolbarItem } from "../types";
 import { createDefaultField, isFormSchema } from "../utils/fieldDefaults";
+import { parseFieldCondition } from "../utils/fieldParsers";
 import {
   buildUsedFieldKeySet,
   cascadeFieldKeyRename,
@@ -424,9 +425,11 @@ export function useBuilderFieldActions(params: {
       }
 
       let enclosingSectionKey: string | undefined;
+      let enclosingSectionHeader: FormField | undefined;
       for (let i = insertIndex - 1; i >= 0; i--) {
         const candidate = fields[i];
         if (candidate?.type === "section-header") {
+          enclosingSectionHeader = candidate;
           enclosingSectionKey = candidate.sectionKey || candidate.sectionTitle || candidate.label;
           break;
         }
@@ -439,11 +442,34 @@ export function useBuilderFieldActions(params: {
           : deriveUniqueFieldKey(baseField.fieldKey || baseField.label, enclosingSectionKey, usedKeys);
 
       const isMasterView = !selectedVariant || selectedVariant === "ALL";
+      const enclosingCond =
+        enclosingSectionHeader?.condition ??
+        (enclosingSectionHeader?.visibilityCondition
+          ? parseFieldCondition(enclosingSectionHeader.visibilityCondition)
+          : undefined);
+      const enclosingVariants = enclosingCond?.variants ?? [];
+      const enclosingIsMasterPoolOnly =
+        enclosingVariants.length > 0 &&
+        enclosingVariants.every((v) => v.trim().toUpperCase() === "__NONE__");
+      const enclosingIsActiveBranchSection =
+        type !== "section-header" &&
+        Boolean(enclosingCond?.fieldDependencies && enclosingCond.fieldDependencies.length > 0) &&
+        !enclosingIsMasterPoolOnly;
+
+      const inheritedBranchVariants = enclosingIsActiveBranchSection
+        ? enclosingVariants.filter((v) => v.trim().toUpperCase() !== "__NONE__")
+        : [];
+
       const masterPoolOnlyCondition =
-        isMasterView && type !== "divider"
+        isMasterView && type !== "divider" && !enclosingIsActiveBranchSection
           ? {
               condition: { variants: ["__NONE__"] },
               visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
+            }
+          : enclosingIsActiveBranchSection && inheritedBranchVariants.length > 0
+          ? {
+              condition: { variants: inheritedBranchVariants },
+              visibilityCondition: JSON.stringify({ variants: inheritedBranchVariants }),
             }
           : {};
 
@@ -620,17 +646,49 @@ export function useBuilderFieldActions(params: {
       const existingIds = new Set(activeForm.fields.map((f) => f.id));
       let nextFields = duplicateFieldWithSection(activeForm.fields, id, effectiveScope, globalFieldKeyMap);
       if (isMasterView) {
-        // Newly duplicated fields created in Master stay in the Master Pool (opt-in for services)
-        nextFields = nextFields.map((f) =>
-          !existingIds.has(f.id) && f.type !== "divider"
-            ? {
-                ...f,
-                isPersisted: false,
-                condition: { variants: ["__NONE__"] },
-                visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
-              }
-            : f
-        );
+        // Newly duplicated standalone fields created in Master stay in the Master Pool (opt-in for services),
+        // EXCEPT conditional branch fields/sections and child fields inside an active conditional branch
+        // section — those preserve their active branch visibility so duplicated branches render on Client.
+        const activeBranchChildIndices = new Set<number>();
+        let insideActiveBranchSec = false;
+        nextFields.forEach((item, idx) => {
+          if (item.type === "section-header") {
+            const hCond =
+              item.condition ??
+              (item.visibilityCondition ? parseFieldCondition(item.visibilityCondition) : undefined);
+            const hVars = hCond?.variants ?? [];
+            const hIsPoolOnly =
+              hVars.length > 0 && hVars.every((v) => v.trim().toUpperCase() === "__NONE__");
+            insideActiveBranchSec =
+              Boolean(hCond?.fieldDependencies && hCond.fieldDependencies.length > 0) && !hIsPoolOnly;
+            return;
+          }
+          if (insideActiveBranchSec) {
+            activeBranchChildIndices.add(idx);
+          }
+        });
+
+        nextFields = nextFields.map((f, idx) => {
+          if (existingIds.has(f.id) || f.type === "divider") return f;
+          const dupCond =
+            f.condition ?? (f.visibilityCondition ? parseFieldCondition(f.visibilityCondition) : undefined);
+          const hasBranchDeps = Boolean(dupCond?.fieldDependencies && dupCond.fieldDependencies.length > 0);
+          const isInsideActiveBranch = activeBranchChildIndices.has(idx);
+
+          if (hasBranchDeps || isInsideActiveBranch) {
+            return {
+              ...f,
+              isPersisted: false,
+            };
+          }
+
+          return {
+            ...f,
+            isPersisted: false,
+            condition: { variants: ["__NONE__"] },
+            visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
+          };
+        });
       }
       const nextForm: FormSchema = {
         ...activeForm,

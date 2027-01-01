@@ -6,6 +6,8 @@ using Microsoft.Extensions.Logging;
 using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Forms.Dtos;
+using EDGE.Application.Forms.Helpers;
+using EDGE.Application.Forms.Queries.GetFormByVariantId;
 using EDGE.Application.Forms.Services;
 
 namespace EDGE.Application.Forms.Queries.GetFormByServiceId;
@@ -118,17 +120,41 @@ public class GetFormByServiceIdQueryHandler : IRequestHandler<GetFormByServiceId
             Sections = form.Sections
                 .Where(s => !s.IsDeleted)
                 .OrderBy(s => s.OrderIndex)
-                .Select(fs => new FormSectionDto
+                .Select(fs =>
                 {
-                    Key = fs.Key,
-                    Title = FormSectionDto.ResolveTitle(fs, form.ServiceVariant),
-                    Required = requiredSectionKeys.Contains(fs.Key),
-                    OrderIndex = fs.OrderIndex,
-                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(fs),
-                    MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(fs),
-                    Fields = fs.SectionFields
-                        .OrderBy(sf => sf.OrderIndex)
-                        .Select(sf => FormFieldDto.FromSectionField(sf, form.ServiceVariant)).ToList()
+                    var isVariantScoped = request.ServiceVariantId.HasValue && request.ServiceVariantId.Value != System.Guid.Empty;
+                    var rawSecVis = FormSectionDto.ExtractSectionVisibilityCondition(fs);
+                    var resolvedSecVis = isVariantScoped
+                        ? BranchConditionHelper.PreserveRuntimeCondition(rawSecVis)
+                        : rawSecVis;
+                    var rawMeta = FormSectionDto.ExtractEffectiveMetadataJson(fs);
+                    var resolvedMeta = isVariantScoped
+                        ? GetFormByVariantIdQueryHandler.SanitizeSectionMetadataJson(rawMeta, resolvedSecVis, isCustomized: false)
+                        : rawMeta;
+
+                    return new FormSectionDto
+                    {
+                        Key = fs.Key,
+                        Title = FormSectionDto.ResolveTitle(fs, form.ServiceVariant),
+                        Required = requiredSectionKeys.Contains(fs.Key),
+                        OrderIndex = fs.OrderIndex,
+                        VisibilityCondition = resolvedSecVis,
+                        MetadataJson = resolvedMeta,
+                        Fields = fs.SectionFields
+                            .OrderBy(sf => sf.OrderIndex)
+                            .Select(sf =>
+                            {
+                                var dtoField = FormFieldDto.FromSectionField(
+                                    sf,
+                                    form.ServiceVariant,
+                                    stripEmbeddedConditions: isVariantScoped);
+                                if (isVariantScoped)
+                                {
+                                    dtoField.VisibilityCondition = BranchConditionHelper.PreserveRuntimeCondition(dtoField.VisibilityCondition);
+                                }
+                                return dtoField;
+                            }).ToList()
+                    };
                 }).ToList()
         };
 
