@@ -521,6 +521,18 @@ export function FeeComputationSimulatorPanel({
       applicantType
     );
 
+    const visibleValuesByKey: Record<string, string> = {};
+    if (connectedFormSchema) {
+      for (const sec of connectedFormSchema.sections) {
+        for (const f of sec.fields) {
+          const val = visibleValues[f.fieldId];
+          if (val !== undefined && typeof f.fieldKey === "string" && f.fieldKey.trim().length > 0) {
+            visibleValuesByKey[f.fieldKey.trim()] = val;
+          }
+        }
+      }
+    }
+
     const parseOptionalInt = (raw: string, minVal: number): number | null => {
       if (raw.trim() === "") return null;
       const n = Number.parseInt(raw, 10);
@@ -540,6 +552,7 @@ export function FeeComputationSimulatorPanel({
       overrideAnnualSufRate:
         parsedSuf !== null && Number.isFinite(parsedSuf) && parsedSuf > 0 ? parsedSuf : null,
       fieldValuesById: visibleValues,
+      fieldValuesByKey: visibleValuesByKey,
       applicantType,
       includeModification,
       includeDuplicate,

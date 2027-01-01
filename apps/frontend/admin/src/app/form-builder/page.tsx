@@ -6,8 +6,12 @@ import { FormSchema, ServiceVariantToolbarItem } from "@/components/form-builder
 import { ServiceItem } from "@/services/catalogService";
 import {
   extractSavedFieldIds,
+  findMatchingVariant,
   resolveFieldForVariant,
 } from "@/components/form-builder/utils/variantConditionUtils";
+import { FormExportScope } from "@/services/formBuilderService";
+import { ExportFormsDialog } from "@/components/form-builder/ExportFormsDialog";
+import { ImportFormsDialog } from "@/components/form-builder/ImportFormsDialog";
 import { ToastMessage } from "@/components/ui/toast-notification";
 import { useFormBuilderCatalogAndList } from "@/components/form-builder/page/useFormBuilderCatalogAndList";
 import { useFormPersistenceAndLifecycle } from "@/components/form-builder/page/useFormPersistenceAndLifecycle";
@@ -43,9 +47,18 @@ function FormBuilderContent() {
   }, []);
   const [masterBaseForm, setMasterBaseForm] = useState<FormSchema | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<string>("ALL");
+  const [selectedVariantId, setSelectedVariantId] = useState<string | null>(null);
   const [isVariantEditMode, setIsVariantEditMode] = useState<boolean>(false);
   const [pendingNav, setPendingNav] = useState<PendingNavState>(null);
   const [blockedDeletion, setBlockedDeletion] = useState<BlockedDeletionNotice | null>(null);
+  const [isImportDialogOpen, setIsImportDialogOpen] = useState(false);
+  const [exportDialogState, setExportDialogState] = useState<{
+    open: boolean;
+    scope: FormExportScope;
+    formId?: string;
+    serviceId?: string;
+    variantId?: string;
+  }>({ open: false, scope: "all" });
   const originalFormRef = useRef<string | null>(null);
 
   const catalog = useFormBuilderCatalogAndList({
@@ -55,6 +68,20 @@ function FormBuilderContent() {
     workspaceServices,
     shouldLoadFilterOptions,
   });
+
+  const { data: globalFieldKeysRes } = catalog.formService.useGlobalFieldKeys(view === "builder");
+  const globalFieldKeyMap = useMemo(() => {
+    const map = new Map<string, string>();
+    const entries = globalFieldKeysRes?.data;
+    if (Array.isArray(entries)) {
+      for (const entry of entries) {
+        if (typeof entry.fieldKey === "string" && entry.fieldKey.trim().length > 0) {
+          map.set(entry.fieldKey.trim().toLowerCase(), entry.fieldId);
+        }
+      }
+    }
+    return map;
+  }, [globalFieldKeysRes]);
 
   const lifecycle = useFormPersistenceAndLifecycle({
     activeForm,
@@ -67,6 +94,8 @@ function FormBuilderContent() {
     setSelectedFieldId,
     selectedVariant,
     setSelectedVariant,
+    selectedVariantId,
+    setSelectedVariantId,
     setIsVariantEditMode,
     setIsDirty,
     setView,
@@ -93,6 +122,8 @@ function FormBuilderContent() {
     setSelectedFieldId,
     selectedVariant,
     setSelectedVariant,
+    selectedVariantId,
+    setSelectedVariantId,
     setIsVariantEditMode,
     setIsDirty,
     setToast,
@@ -107,6 +138,7 @@ function FormBuilderContent() {
     setIsUnsavedDialogOpen,
     setBlockedDeletion,
     isDirty,
+    globalFieldKeyMap,
   });
 
   const saveNav = useFormSaveAndNavigation({
@@ -129,10 +161,12 @@ function FormBuilderContent() {
     executeSwitchVersion: lifecycle.executeSwitchVersion,
     handleSetActive: lifecycle.handleSetActive,
     selectedVariant,
+    selectedVariantId,
     backendServiceVariants: catalog.backendServiceVariants,
     currentFormVariants: catalog.currentFormVariants,
     customizedVariantNames: catalog.customizedVariantNames,
     masterBaseForm,
+    globalFieldKeyMap,
   });
 
   useEffect(() => {
@@ -156,144 +190,235 @@ function FormBuilderContent() {
   const selectedField = rawSelectedField
     ? activeForm?.serviceVariantId
       ? rawSelectedField
-      : resolveFieldForVariant(rawSelectedField, selectedVariant)
+      : resolveFieldForVariant(rawSelectedField, selectedVariant, selectedVariantId)
     : null;
+
+  const handleOpenWorkspaceExport = () => {
+    setShouldLoadFilterOptions(true);
+    if (selectedVariant && selectedVariant !== "ALL") {
+      const matched = findMatchingVariant(
+        catalog.backendServiceVariants,
+        selectedVariant,
+        selectedVariantId
+      );
+      if (matched && !matched.id.startsWith("var-") && !matched.id.startsWith("default-")) {
+        setExportDialogState({
+          open: true,
+          scope: "variant",
+          formId: activeForm?.id,
+          serviceId: matched.serviceId || activeForm?.serviceId,
+          variantId: matched.id,
+        });
+        return;
+      }
+    }
+    setExportDialogState({
+      open: true,
+      scope: "form",
+      formId: activeForm?.id,
+      serviceId: activeForm?.serviceId,
+    });
+  };
 
   if (view === "builder" && activeForm) {
     return (
-      <FormBuilderWorkspaceView
-        activeForm={activeForm}
-        masterBaseForm={masterBaseForm}
-        savedFieldIds={savedFieldIds}
-        isLoadingWorkspace={isLoadingWorkspace}
-        selectedField={selectedField}
-        selectedFieldId={selectedFieldId}
-        selectedVariant={selectedVariant}
-        isVariantEditMode={isVariantEditMode}
-        isLeftPanelOpen={isLeftPanelOpen}
-        isRightPanelOpen={isRightPanelOpen}
-        isSaving={isSaving}
-        isDirty={isDirty}
-        isSaveConfirmOpen={isSaveConfirmOpen}
-        isUnsavedDialogOpen={isUnsavedDialogOpen}
-        isPropagationDialogOpen={saveNav.isPropagationDialogOpen}
-        propagationImpact={saveNav.propagationImpact}
-        blockedDeletion={blockedDeletion}
-        deleteTarget={deleteTarget}
-        previewForm={previewForm}
-        toast={toast}
-        services={catalog.services}
-        categories={catalog.categories}
-        backendServiceVariants={catalog.backendServiceVariants}
-        currentFormVariants={catalog.currentFormVariants}
-        customizedVariantNames={catalog.customizedVariantNames}
-        onRequestFilterOptions={() => setShouldLoadFilterOptions(true)}
-        onLinkedServicesChanged={(svcs) => void lifecycle.handleLinkedServicesChanged(svcs)}
-        onCloseToast={() => setToast(null)}
-        onBackToList={() => saveNav.handleBackToList(isDirty)}
-        onSelectField={fieldActions.handleSelectField}
-        onSetLeftPanelOpen={setIsLeftPanelOpen}
-        onSetRightPanelOpen={setIsRightPanelOpen}
-        onSetVariantEditMode={setIsVariantEditMode}
-        onSetSaveConfirmOpen={setIsSaveConfirmOpen}
-        onOpenSaveFlow={saveNav.handleOpenSaveFlow}
-        onClosePropagationDialog={() => saveNav.setIsPropagationDialogOpen(false)}
-        onConfirmPropagationSave={saveNav.handleConfirmPropagationSave}
-        onCloseBlockedDeletion={() => setBlockedDeletion(null)}
-        onSetUnsavedDialogOpen={setIsUnsavedDialogOpen}
-        onSetDeleteTarget={setDeleteTarget}
-        onSetPreviewForm={setPreviewForm}
-        onUpdateForm={fieldActions.handleUpdateForm}
-        onAddField={fieldActions.handleAddField}
-        onAddRepeatableSection={fieldActions.handleAddRepeatableSection}
-        onReorderFields={fieldActions.handleReorderFields}
-        onDuplicateField={fieldActions.handleDuplicateField}
-        onDeleteField={fieldActions.handleDeleteField}
-        onForceDeleteField={(id) => fieldActions.handleDeleteField(id, true)}
-        onUpdateField={fieldActions.handleUpdateField}
-        onConvertFieldType={fieldActions.handleConvertFieldType}
-        onEnableRepeatableSection={fieldActions.handleEnableRepeatableSection}
-        onConvertSectionToRepeater={fieldActions.handleConvertSectionToRepeater}
-        onUnpackRepeater={fieldActions.handleUnpackRepeater}
-        optionBranchActions={{
-          onAddFieldForOption: fieldActions.handleAddFieldForOption,
-          onAddSectionForOption: fieldActions.handleAddSectionForOption,
-          onAddFieldInsideSection: fieldActions.handleAddFieldInsideSection,
-          onLinkExistingItemToOption: fieldActions.handleLinkExistingItemToOption,
-          onUnlinkItemFromOption: fieldActions.handleUnlinkItemFromOption,
-          onDeleteBranchItem: fieldActions.handleDeleteField,
-          onRenameOptionCascade: fieldActions.handleRenameOptionCascade,
-          onDeleteOptionWithBranches: fieldActions.handleDeleteOptionWithBranches,
-        }}
-        onSwitchVersion={(id) => void saveNav.handleSwitchVersion(id, isDirty)}
-        onSetActiveCurrent={() => saveNav.handleSetActiveCurrent(isDirty)}
-        onDuplicateForm={lifecycle.handleDuplicateForm}
-        onSelectVariant={fieldActions.handleSelectVariant}
-        onCustomizeVariant={fieldActions.handleCustomizeVariant}
-        onResetFromBaseForm={fieldActions.handleResetFromBaseForm}
-        onRevertVariantToBase={fieldActions.handleRevertVariantToBase}
-        onResetChanges={fieldActions.handleResetChanges}
-        onManualSave={saveNav.handleManualSave}
-        onSaveAndExit={saveNav.handleSaveAndExit}
-        onDiscardAndExit={saveNav.handleDiscardAndExit}
-        onDeleteFormConfirm={lifecycle.handleDeleteFormConfirm}
-      />
+      <>
+        <FormBuilderWorkspaceView
+          activeForm={activeForm}
+          masterBaseForm={masterBaseForm}
+          savedFieldIds={savedFieldIds}
+          isLoadingWorkspace={isLoadingWorkspace}
+          selectedField={selectedField}
+          selectedFieldId={selectedFieldId}
+          selectedVariant={selectedVariant}
+          selectedVariantId={selectedVariantId}
+          isVariantEditMode={isVariantEditMode}
+          isLeftPanelOpen={isLeftPanelOpen}
+          isRightPanelOpen={isRightPanelOpen}
+          isSaving={isSaving}
+          isDirty={isDirty}
+          isSaveConfirmOpen={isSaveConfirmOpen}
+          isUnsavedDialogOpen={isUnsavedDialogOpen}
+          isPropagationDialogOpen={saveNav.isPropagationDialogOpen}
+          propagationImpact={saveNav.propagationImpact}
+          saveChangeSummary={saveNav.saveChangeSummary}
+          blockedDeletion={blockedDeletion}
+          deleteTarget={deleteTarget}
+          previewForm={previewForm}
+          toast={toast}
+          services={catalog.services}
+          categories={catalog.categories}
+          backendServiceVariants={catalog.backendServiceVariants}
+          currentFormVariants={catalog.currentFormVariants}
+          customizedVariantNames={catalog.customizedVariantNames}
+          onRequestFilterOptions={() => setShouldLoadFilterOptions(true)}
+          onLinkedServicesChanged={(svcs) => void lifecycle.handleLinkedServicesChanged(svcs)}
+          onCloseToast={() => setToast(null)}
+          onBackToList={() => saveNav.handleBackToList(isDirty)}
+          onSelectField={fieldActions.handleSelectField}
+          onSetLeftPanelOpen={setIsLeftPanelOpen}
+          onSetRightPanelOpen={setIsRightPanelOpen}
+          onSetVariantEditMode={setIsVariantEditMode}
+          onSetSaveConfirmOpen={setIsSaveConfirmOpen}
+          onOpenSaveFlow={saveNav.handleOpenSaveFlow}
+          onClosePropagationDialog={() => {
+            saveNav.setIsPropagationDialogOpen(false);
+            setPendingNav(null);
+          }}
+          onConfirmPropagationSave={saveNav.handleConfirmPropagationSave}
+          onCloseBlockedDeletion={() => setBlockedDeletion(null)}
+          onSetUnsavedDialogOpen={setIsUnsavedDialogOpen}
+          onSetDeleteTarget={setDeleteTarget}
+          onSetPreviewForm={setPreviewForm}
+          onUpdateForm={fieldActions.handleUpdateForm}
+          onAddField={fieldActions.handleAddField}
+          onAddMasterField={fieldActions.handleAddFieldFromMaster}
+          onAddMasterSection={fieldActions.handleAddSectionFromMaster}
+          onAddRepeatableSection={fieldActions.handleAddRepeatableSection}
+          onReorderFields={fieldActions.handleReorderFields}
+          onDuplicateField={fieldActions.handleDuplicateField}
+          onDeleteField={fieldActions.handleDeleteField}
+          onForceDeleteField={(id) => fieldActions.handleDeleteField(id, true)}
+          onUpdateField={fieldActions.handleUpdateField}
+          pendingMasterDelete={fieldActions.pendingMasterDelete}
+          onConfirmMasterDelete={fieldActions.confirmPendingMasterDelete}
+          onCancelMasterDelete={fieldActions.cancelPendingMasterDelete}
+          onConvertFieldType={fieldActions.handleConvertFieldType}
+          onEnableRepeatableSection={fieldActions.handleEnableRepeatableSection}
+          onConvertSectionToRepeater={fieldActions.handleConvertSectionToRepeater}
+          onUnpackRepeater={fieldActions.handleUnpackRepeater}
+          optionBranchActions={{
+            onAddFieldForOption: fieldActions.handleAddFieldForOption,
+            onAddSectionForOption: fieldActions.handleAddSectionForOption,
+            onAddFieldInsideSection: fieldActions.handleAddFieldInsideSection,
+            onLinkExistingItemToOption: fieldActions.handleLinkExistingItemToOption,
+            onUnlinkItemFromOption: fieldActions.handleUnlinkItemFromOption,
+            onDeleteBranchItem: fieldActions.handleDeleteField,
+            onRenameOptionCascade: fieldActions.handleRenameOptionCascade,
+            onDeleteOptionWithBranches: fieldActions.handleDeleteOptionWithBranches,
+          }}
+          onSwitchVersion={(id) => void saveNav.handleSwitchVersion(id, isDirty)}
+          onSetActiveCurrent={() => saveNav.handleSetActiveCurrent(isDirty)}
+          onDuplicateForm={lifecycle.handleDuplicateForm}
+          onSelectVariant={fieldActions.handleSelectVariant}
+          onCustomizeVariant={fieldActions.handleCustomizeVariant}
+          onResetFromBaseForm={fieldActions.handleResetFromBaseForm}
+          onRevertVariantToBase={fieldActions.handleRevertVariantToBase}
+          onResetChanges={fieldActions.handleResetChanges}
+          onManualSave={saveNav.handleManualSave}
+          onSaveAndExit={saveNav.handleSaveAndExit}
+          onDiscardAndExit={saveNav.handleDiscardAndExit}
+          onDeleteFormConfirm={lifecycle.handleDeleteFormConfirm}
+          globalFieldKeyMap={globalFieldKeyMap}
+          onOpenExport={handleOpenWorkspaceExport}
+        />
+
+        <ExportFormsDialog
+          open={exportDialogState.open}
+          onClose={() => setExportDialogState((prev) => ({ ...prev, open: false }))}
+          forms={catalog.forms.length > 0 ? catalog.forms : [activeForm]}
+          services={catalog.services}
+          initialScope={exportDialogState.scope}
+          initialFormId={exportDialogState.formId}
+          initialServiceId={exportDialogState.serviceId}
+          initialVariantId={exportDialogState.variantId}
+          workspaceVariants={catalog.backendServiceVariants}
+          onExportSuccess={(msg) => setToast({ message: msg, type: "success" })}
+          onExportError={(msg) => setToast({ message: msg, type: "error" })}
+        />
+      </>
     );
   }
 
   return (
-    <FormBuilderListView
-      forms={catalog.forms}
-      resolvedTotalCount={catalog.resolvedTotalCount}
-      searchTerm={catalog.searchTerm}
-      selectedCategoryId={catalog.selectedCategoryId}
-      selectedServiceId={catalog.selectedServiceId}
-      statusFilter={catalog.statusFilter}
-      categories={catalog.categories}
-      services={catalog.services}
-      currentPage={catalog.currentPage}
-      pageSize={catalog.pageSize}
-      loadingForms={catalog.loadingForms}
-      formsError={catalog.formsError}
-      isCreateDialogOpen={isCreateDialogOpen}
-      deleteTarget={deleteTarget}
-      previewForm={previewForm}
-      toast={toast}
-      onCloseToast={() => setToast(null)}
-      onEdit={(form) => void lifecycle.handleOpenEditor(form)}
-      onPreview={lifecycle.handleOpenPreview}
-      onDuplicate={lifecycle.handleDuplicateForm}
-      onDelete={(form) => setDeleteTarget(form)}
-      onSetActive={lifecycle.handleSetActive}
-      onSetCreateDialogOpen={setIsCreateDialogOpen}
-      onCreateNew={lifecycle.handleCreateNew}
-      onSearchChange={(term) => {
-        catalog.setSearchTerm(term);
-        catalog.setCurrentPage(1);
-      }}
-      onCategoryChange={(catId) => {
-        catalog.setSelectedCategoryId(catId);
-        catalog.setCurrentPage(1);
-      }}
-      onServiceChange={(svcId) => {
-        catalog.setSelectedServiceId(svcId);
-        catalog.setCurrentPage(1);
-      }}
-      onStatusFilterChange={(nextStatus) => {
-        catalog.setStatusFilter(nextStatus);
-        catalog.setCurrentPage(1);
-      }}
-      onPageChange={catalog.setCurrentPage}
-      onPageSizeChange={(newSize) => {
-        catalog.setPageSize(newSize);
-        catalog.setCurrentPage(1);
-      }}
-      onRetry={() => void catalog.mutate()}
-      onRequestFilterOptions={() => setShouldLoadFilterOptions(true)}
-      onSetDeleteTarget={setDeleteTarget}
-      onDeleteFormConfirm={lifecycle.handleDeleteFormConfirm}
-      onSetPreviewForm={setPreviewForm}
-    />
+    <>
+      <FormBuilderListView
+        forms={catalog.forms}
+        resolvedTotalCount={catalog.resolvedTotalCount}
+        searchTerm={catalog.searchTerm}
+        selectedCategoryId={catalog.selectedCategoryId}
+        selectedServiceId={catalog.selectedServiceId}
+        statusFilter={catalog.statusFilter}
+        categories={catalog.categories}
+        services={catalog.services}
+        currentPage={catalog.currentPage}
+        pageSize={catalog.pageSize}
+        loadingForms={catalog.loadingForms}
+        formsError={catalog.formsError}
+        isCreateDialogOpen={isCreateDialogOpen}
+        deleteTarget={deleteTarget}
+        previewForm={previewForm}
+        toast={toast}
+        onCloseToast={() => setToast(null)}
+        onEdit={(form) => void lifecycle.handleOpenEditor(form)}
+        onPreview={lifecycle.handleOpenPreview}
+        onDuplicate={lifecycle.handleDuplicateForm}
+        onDelete={(form) => setDeleteTarget(form)}
+        onSetActive={lifecycle.handleSetActive}
+        onSetCreateDialogOpen={setIsCreateDialogOpen}
+        onCreateNew={lifecycle.handleCreateNew}
+        onSearchChange={(term) => {
+          catalog.setSearchTerm(term);
+          catalog.setCurrentPage(1);
+        }}
+        onCategoryChange={(catId) => {
+          catalog.setSelectedCategoryId(catId);
+          catalog.setCurrentPage(1);
+        }}
+        onServiceChange={(svcId) => {
+          catalog.setSelectedServiceId(svcId);
+          catalog.setCurrentPage(1);
+        }}
+        onStatusFilterChange={(nextStatus) => {
+          catalog.setStatusFilter(nextStatus);
+          catalog.setCurrentPage(1);
+        }}
+        onPageChange={catalog.setCurrentPage}
+        onPageSizeChange={(newSize) => {
+          catalog.setPageSize(newSize);
+          catalog.setCurrentPage(1);
+        }}
+        onRetry={() => void catalog.mutate()}
+        onRequestFilterOptions={() => setShouldLoadFilterOptions(true)}
+        onSetDeleteTarget={setDeleteTarget}
+        onDeleteFormConfirm={lifecycle.handleDeleteFormConfirm}
+        onSetPreviewForm={setPreviewForm}
+        onOpenExport={() =>
+          setExportDialogState({
+            open: true,
+            scope: catalog.selectedServiceId ? "service" : "all",
+            serviceId: catalog.selectedServiceId || undefined,
+          })
+        }
+        onOpenImport={() => setIsImportDialogOpen(true)}
+      />
+
+      <ExportFormsDialog
+        open={exportDialogState.open}
+        onClose={() => setExportDialogState((prev) => ({ ...prev, open: false }))}
+        forms={catalog.forms}
+        services={catalog.services}
+        initialScope={exportDialogState.scope}
+        initialFormId={exportDialogState.formId}
+        initialServiceId={exportDialogState.serviceId}
+        initialVariantId={exportDialogState.variantId}
+        onExportSuccess={(msg) => setToast({ message: msg, type: "success" })}
+        onExportError={(msg) => setToast({ message: msg, type: "error" })}
+      />
+
+      <ImportFormsDialog
+        open={isImportDialogOpen}
+        onClose={() => setIsImportDialogOpen(false)}
+        services={catalog.services}
+        onImportComplete={async (res) => {
+          await catalog.mutate();
+          const summary = `Imported ${res.importedCount} ${res.importedCount === 1 ? "form" : "forms"} (${res.totalFieldsReused} fields reused, ${res.totalFieldsCreated} new)${
+            res.skippedCount > 0 ? ` · ${res.skippedCount} skipped` : ""
+          }.`;
+          setToast({ message: summary, type: "success" });
+        }}
+      />
+    </>
   );
 }
 

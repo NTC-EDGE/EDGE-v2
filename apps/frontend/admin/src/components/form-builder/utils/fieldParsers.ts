@@ -207,8 +207,6 @@ export function parseFieldOptions(rawList: unknown): FieldOption[] | undefined {
       const isDefaultVal = /^option[_\s]*\d+$/i.test(val.trim());
       if (isDefaultLabel && val.trim().length > 0 && !isDefaultVal) {
         label = val;
-      } else if (isDefaultVal && label.trim().length > 0 && !isDefaultLabel) {
-        val = label;
       }
       const id = typeof rawId === "string" && rawId.length > 0 ? rawId : `opt-${i + 1}-${generateId().slice(0, 4)}`;
       result.push({ id, label, value: val });
@@ -250,6 +248,7 @@ export function parseRepeaterColumns(rawColumns: unknown): RepeaterColumn[] | un
       const options = parseFieldOptions(col["options"]);
       const accessPolicy = parseFieldAccessPolicy(col["accessPolicy"]);
       const sourceFieldId = typeof col["sourceFieldId"] === "string" ? col["sourceFieldId"] : undefined;
+      const sourceFieldKey = typeof col["sourceFieldKey"] === "string" ? col["sourceFieldKey"] : undefined;
       const condition = parseRepeaterColumnCondition(col["condition"]);
       const branchSectionTitle =
         typeof col["branchSectionTitle"] === "string" && col["branchSectionTitle"].trim().length > 0
@@ -267,6 +266,7 @@ export function parseRepeaterColumns(rawColumns: unknown): RepeaterColumn[] | un
         options,
         accessPolicy,
         sourceFieldId,
+        sourceFieldKey,
         condition,
         branchSectionTitle,
       });
@@ -290,19 +290,28 @@ function normalizeDependencyOperator(
 function mapDependencyRecords(rawList: unknown[]): NonNullable<FieldCondition["fieldDependencies"]> {
   return rawList
     .filter(isRecord)
-    .map((dep) => ({
-      fieldId:
-        typeof dep["fieldId"] === "string"
-          ? dep["fieldId"]
-          : typeof dep["fieldKey"] === "string"
-          ? dep["fieldKey"]
-          : typeof dep["field"] === "string"
-          ? dep["field"]
-          : "",
-      operator: normalizeDependencyOperator(dep["operator"]),
-      value: typeof dep["value"] === "string" ? dep["value"] : undefined,
-    }))
-    .filter((d) => d.fieldId.length > 0);
+    .map((dep) => {
+      const explicitKey =
+        typeof dep["fieldKey"] === "string" && dep["fieldKey"].trim().length > 0
+          ? dep["fieldKey"].trim()
+          : undefined;
+      const explicitId =
+        typeof dep["fieldId"] === "string" && dep["fieldId"].trim().length > 0
+          ? dep["fieldId"].trim()
+          : undefined;
+      const fallbackField =
+        typeof dep["field"] === "string" && dep["field"].trim().length > 0
+          ? dep["field"].trim()
+          : undefined;
+      const resolvedKey = explicitKey ?? explicitId ?? fallbackField ?? "";
+      return {
+        fieldKey: resolvedKey,
+        ...(explicitKey === undefined && explicitId !== undefined ? { fieldId: explicitId } : {}),
+        operator: normalizeDependencyOperator(dep["operator"]),
+        value: typeof dep["value"] === "string" ? dep["value"] : undefined,
+      };
+    })
+    .filter((d) => d.fieldKey.length > 0);
 }
 
 function collectDistinctStrings(valRecord: Record<string, unknown>, keys: string[]): string[] {
@@ -367,10 +376,19 @@ export function parseFieldCondition(val: unknown): FieldCondition | undefined {
     const rawDep = valRecord["dependsOn"];
     const mapped = mapDependencyRecords(Array.isArray(rawDep) ? rawDep : [rawDep]);
     if (mapped.length > 0) fieldDependencies = mapped;
-  } else if (typeof valRecord["field"] === "string" && valRecord["field"].trim().length > 0) {
+  } else if (
+    (typeof valRecord["fieldKey"] === "string" && valRecord["fieldKey"].trim().length > 0) ||
+    (typeof valRecord["field"] === "string" && valRecord["field"].trim().length > 0)
+  ) {
+    const target =
+      typeof valRecord["fieldKey"] === "string" && valRecord["fieldKey"].trim().length > 0
+        ? valRecord["fieldKey"].trim()
+        : typeof valRecord["field"] === "string"
+        ? valRecord["field"].trim()
+        : "";
     fieldDependencies = [
       {
-        fieldId: valRecord["field"].trim(),
+        fieldKey: target,
         operator: normalizeDependencyOperator(valRecord["operator"]),
         value: typeof valRecord["value"] === "string" ? valRecord["value"] : undefined,
       },

@@ -14,29 +14,32 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { ServiceVariantToolbarItem } from "./types";
-import { variantNamesMatch } from "./utils/variantConditionUtils";
 
 interface ServiceVariantToolbarProps {
   variants: ServiceVariantToolbarItem[];
   selectedVariant: string;
-  onSelectVariant: (variantName: string) => void;
+  selectedVariantId?: string | null;
+  onSelectVariant: (variantName: string, variantId?: string) => void;
   onOpenLinkServiceModal: () => void;
   totalFieldsCount: number;
   applicableFieldsCount: number;
   linkedServicesCount?: number;
   customizedVariantNames?: string[];
-  onRevertVariantToBase?: (variantName: string) => void;
+  customizedVariantIds?: readonly string[];
+  onRevertVariantToBase?: (variantName: string, variantId?: string) => void;
 }
 
 export function ServiceVariantToolbar({
   variants,
   selectedVariant,
+  selectedVariantId = null,
   onSelectVariant,
   onOpenLinkServiceModal,
   totalFieldsCount,
   applicableFieldsCount,
   linkedServicesCount = 0,
   customizedVariantNames = [],
+  customizedVariantIds = [],
   onRevertVariantToBase,
 }: ServiceVariantToolbarProps) {
   const [searchTerm, setSearchTerm] = useState("");
@@ -249,14 +252,26 @@ export function ServiceVariantToolbar({
 
           {/* Dynamic Variant Buttons */}
           {filteredVariants.map((v) => {
-            const isSelected = variantNamesMatch(v.name, selectedVariant) || selectedVariant.toLowerCase().trim() === v.name.toLowerCase().trim();
-            const isCustomized = customizedVariantNames.some((cv) => variantNamesMatch(cv, v.name));
+            const selectedIdLower = selectedVariantId?.trim().toLowerCase() ?? "";
+            const isSelected =
+              selectedVariant !== "ALL" &&
+              (selectedIdLower.length > 0 && v.id
+                ? v.id.trim().toLowerCase() === selectedIdLower
+                : selectedVariant.toLowerCase().trim() === v.name.toLowerCase().trim());
+            const isCustomized =
+              (v.id &&
+                customizedVariantIds.some(
+                  (cid) => cid.trim().toLowerCase() === v.id.trim().toLowerCase()
+                )) ||
+              customizedVariantNames.some(
+                (cv) => cv.toLowerCase().trim() === v.name.toLowerCase().trim()
+              );
 
             return (
               <button
                 key={v.id}
                 type="button"
-                onClick={() => onSelectVariant(v.name)}
+                onClick={() => onSelectVariant(v.name, v.id)}
                 className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-all flex items-center gap-1.5 cursor-pointer max-w-full truncate ${
                   isSelected
                     ? "bg-indigo-600 text-white shadow-md shadow-indigo-600/25 ring-2 ring-indigo-500/30 font-semibold"
@@ -319,16 +334,23 @@ export function ServiceVariantToolbar({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {onRevertVariantToBase && customizedVariantNames.some((cv) => variantNamesMatch(cv, selectedVariant)) && (
-              <button
-                type="button"
-                onClick={() => onRevertVariantToBase(selectedVariant)}
-                className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
-                title="Revert this variant form to the base service template"
-              >
-                Revert to Base Form
-              </button>
-            )}
+            {onRevertVariantToBase &&
+              ((selectedVariantId &&
+                customizedVariantIds.some(
+                  (cid) => cid.trim().toLowerCase() === selectedVariantId.trim().toLowerCase()
+                )) ||
+                customizedVariantNames.some(
+                  (cv) => cv.toLowerCase().trim() === selectedVariant.toLowerCase().trim()
+                )) && (
+                <button
+                  type="button"
+                  onClick={() => onRevertVariantToBase(selectedVariant, selectedVariantId ?? undefined)}
+                  className="text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
+                  title="Revert this variant form to the base service template"
+                >
+                  Revert to Base Form
+                </button>
+              )}
             <button
               type="button"
               onClick={() => onSelectVariant("ALL")}

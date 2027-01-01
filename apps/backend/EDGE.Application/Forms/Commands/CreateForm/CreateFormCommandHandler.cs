@@ -65,17 +65,7 @@ public class CreateFormCommandHandler : IRequestHandler<CreateFormCommand, FormD
                     MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
                     Fields = s.SectionFields
                         .OrderBy(sf => sf.OrderIndex)
-                        .Select(sf => new FormFieldDto
-                        {
-                            FieldId = sf.FieldId,
-                            Label = sf.Field?.Label ?? string.Empty,
-                            Type = sf.Field?.FieldType ?? string.Empty,
-                            IsRequired = sf.IsRequired,
-                            OrderIndex = sf.OrderIndex,
-                            ValidationRules = sf.Field?.ValidationRules,
-                            VisibilityCondition = sf.VisibilityCondition,
-                            Options = FormFieldDto.ExtractOptions(sf.Field?.ValidationRules)
-                        }).ToList()
+                        .Select(sf => FormFieldDto.FromSectionField(sf, form.ServiceVariant, form.Id)).ToList()
                 }).ToList()
         };
     }

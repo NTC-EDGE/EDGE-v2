@@ -15,6 +15,7 @@ export interface FormVersionSummaryDto {
 
 export interface AdminFormFieldDto {
   fieldId: string;
+  fieldKey?: string;
   label: string;
   type: string;
   isRequired: boolean;

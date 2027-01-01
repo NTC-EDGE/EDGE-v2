@@ -57,21 +57,26 @@ export function formatDate(isoString?: string): string {
 export function LabeledSection({
   title,
   icon: Icon,
+  badge,
   description,
   children,
 }: {
   title: string;
   icon?: React.ComponentType<{ className?: string }>;
+  badge?: React.ReactNode;
   description?: string;
   children: React.ReactNode;
 }) {
   return (
     <div className="space-y-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 first:border-t-0 first:pt-0">
-      <div className="flex items-center gap-1.5">
-        {Icon && <Icon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />}
-        <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-          {title}
-        </label>
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          {Icon && <Icon className="w-3.5 h-3.5 text-indigo-500 shrink-0" />}
+          <label className="block text-[11px] font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+            {title}
+          </label>
+        </div>
+        {badge}
       </div>
       {description && (
         <p className="text-[10px] text-slate-400 dark:text-slate-500 leading-tight">

@@ -219,8 +219,12 @@ public sealed class EdgeRequestGuardMiddleware
 
         await _next(context);
 
-        // 5. Track repeated 401/403/429 bursts from unauthenticated or abusive callers
+        // 5. Track repeated 401/403/429 bursts strictly from unauthenticated callers
+        //    so a signed-in admin/staff member (or shared regional office NAT IP) never gets
+        //    IP-banned for 15 minutes due to a permission check (403) or rate-limit burst (429).
+        var isAuthenticated = context.User?.Identity?.IsAuthenticated == true;
         if (options.EnableStrikeAutoBan &&
+            !isAuthenticated &&
             !ShouldSkipStrikeTracking(clientIp) &&
             (context.Response.StatusCode == StatusCodes.Status401Unauthorized ||
              context.Response.StatusCode == StatusCodes.Status403Forbidden ||

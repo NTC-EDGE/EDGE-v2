@@ -1,4 +1,4 @@
-import { evaluateVisibilityCondition, FormEvaluationContext } from "./dynamicFormUtils";
+import { evaluateVisibilityCondition, isFieldRowVisible, parseOptions, FormEvaluationContext } from "./dynamicFormUtils";
 import { buildDynamicSections } from "../../formPreview/core/buildDynamicSections";
 
 describe("Dynamic Form Conditional Visibility Engine", () => {
@@ -210,5 +210,155 @@ describe("Dynamic Form Conditional Visibility Engine", () => {
       expect(titles.includes("Form Section 2")).toBe(c.sec2);
       expect(fieldIds.includes(textInput1Id)).toBe(c.input1);
     }
+  });
+
+  it("uses authoritative field/section visibilityCondition and ignores stale embedded validationRules conditions", () => {
+    const stationClassId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    const fixedFieldId = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+    const mobileFieldId = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+    const baseFieldId = "dddddddd-dddd-dddd-dddd-dddddddddddd";
+
+    const fixedCond = JSON.stringify({
+      fieldDependencies: [{ fieldKey: "station_class", operator: "equals", value: "Fixed" }],
+    });
+    const mobileCond = JSON.stringify({
+      fieldDependencies: [{ fieldKey: "station_class", operator: "equals", value: "Land Mobile" }],
+    });
+    const baseSecCond = JSON.stringify({
+      fieldDependencies: [{ fieldKey: "station_class", operator: "equals", value: "Base" }],
+    });
+
+    const mainSection = {
+      id: "sec-main",
+      key: "station_details",
+      title: "Station Details",
+      fields: [
+        { fieldId: stationClassId, fieldKey: "station_class", label: "Station Class" },
+        {
+          fieldId: fixedFieldId,
+          fieldKey: "fixed_coords",
+          label: "Fixed Coordinates",
+          visibilityCondition: fixedCond,
+          // Stale embedded condition from Master Pool / another variant MUST NOT hide the branch!
+          validationRules: JSON.stringify({
+            condition: { variants: ["__NONE__"] },
+            sectionVisibilityCondition: JSON.stringify({ variants: ["other-variant-guid"] }),
+          }),
+        },
+        {
+          fieldId: mobileFieldId,
+          fieldKey: "mobile_units",
+          label: "Mobile Units",
+          visibilityCondition: mobileCond,
+          validationRules: JSON.stringify({
+            condition: { variants: ["other-variant-guid"] },
+          }),
+        },
+      ],
+    };
+
+    const baseSection = {
+      id: "sec-base",
+      key: "base_details",
+      title: "Base Station Details",
+      visibilityCondition: baseSecCond,
+      metadataJson: JSON.stringify({ visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }) }),
+      fields: [
+        {
+          fieldId: baseFieldId,
+          fieldKey: "base_call_sign",
+          label: "Base Call Sign",
+          visibilityCondition: undefined,
+          validationRules: JSON.stringify({
+            sectionVisibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
+          }),
+        },
+      ],
+    };
+
+    // Selecting "Fixed" shows Fixed branch despite stale validationRules.condition = __NONE__
+    const ctxFixed: FormEvaluationContext = {
+      variantId: "active-variant-guid",
+      formValues: { station_class: "Fixed", [stationClassId]: "Fixed" },
+    };
+    expect(isFieldRowVisible(mainSection.fields[1], mainSection, ctxFixed)).toBe(true);
+    expect(isFieldRowVisible(mainSection.fields[2], mainSection, ctxFixed)).toBe(false);
+    expect(isFieldRowVisible(baseSection.fields[0], baseSection, ctxFixed)).toBe(false);
+
+    // Selecting "Land Mobile" shows Mobile branch despite stale validationRules.condition = other-variant-guid
+    const ctxMobile: FormEvaluationContext = {
+      variantId: "active-variant-guid",
+      formValues: { station_class: "Land Mobile", [stationClassId]: "Land Mobile" },
+    };
+    expect(isFieldRowVisible(mainSection.fields[1], mainSection, ctxMobile)).toBe(false);
+    expect(isFieldRowVisible(mainSection.fields[2], mainSection, ctxMobile)).toBe(true);
+    expect(isFieldRowVisible(baseSection.fields[0], baseSection, ctxMobile)).toBe(false);
+
+    // Selecting "Base" shows Base branch section despite stale metadataJson / validationRules.sectionVisibilityCondition
+    const ctxBase: FormEvaluationContext = {
+      variantId: "active-variant-guid",
+      formValues: { station_class: "Base", [stationClassId]: "Base" },
+    };
+    expect(isFieldRowVisible(mainSection.fields[1], mainSection, ctxBase)).toBe(false);
+    expect(isFieldRowVisible(mainSection.fields[2], mainSection, ctxBase)).toBe(false);
+    expect(isFieldRowVisible(baseSection.fields[0], baseSection, ctxBase)).toBe(true);
+
+    // Client preview (buildDynamicSections) also honors authoritative precedence
+    const builtBase = buildDynamicSections(
+      { sections: [mainSection, baseSection] },
+      [
+        { fieldId: stationClassId, fieldLabel: "Station Class", value: "Base" },
+        { fieldId: baseFieldId, fieldLabel: "Base Call Sign", value: "DU1XYZ" },
+      ],
+      { actorRole: "client" }
+    );
+    expect(builtBase.dynamicSectionsToRender.map((s) => s.title)).toContain("Base Station Details");
+  });
+
+  it("preserves legacy option_1 stored values in parseOptions and isolates duplicate schema labels in buildDynamicSections", () => {
+    const legacyOpts = parseOptions({
+      fieldId: "opt-field-1",
+      label: "Mode",
+      validationRules: JSON.stringify({
+        options: [
+          { id: "o1", label: "Mobile", value: "option_1" },
+          { id: "o2", label: "Option 2", value: "fixed_station" },
+        ],
+      }),
+    });
+    // Stored token "option_1" MUST be preserved so conditions/saved answers comparing against "option_1" keep matching
+    expect(legacyOpts[0]).toEqual({ label: "Mobile", value: "option_1" });
+    // Default placeholder label "Option 2" still adopts meaningful value as display label
+    expect(legacyOpts[1]).toEqual({ label: "fixed_station", value: "fixed_station" });
+
+    // Two distinct fields sharing the exact same label ("Frequency") must NOT cross-contaminate via label fallback
+    const freqAId = "11111111-1111-1111-1111-111111111111";
+    const freqBId = "22222222-2222-2222-2222-222222222222";
+    const built = buildDynamicSections(
+      {
+        sections: [
+          {
+            id: "sec-freq",
+            key: "frequencies",
+            title: "Frequencies",
+            fields: [
+              { fieldId: freqAId, fieldKey: "tx_frequency", label: "Frequency" },
+              { fieldId: freqBId, fieldKey: "rx_frequency", label: "Frequency" },
+            ],
+          },
+        ],
+      },
+      [
+        { fieldId: freqAId, fieldLabel: "Frequency", value: "145.000 MHz" },
+      ],
+      { actorRole: "client" }
+    );
+
+    const renderedFields = built.dynamicSectionsToRender.flatMap((s) => s.fields);
+    const tx = renderedFields.find((f) => f.fieldId === freqAId);
+    const rx = renderedFields.find((f) => f.fieldId === freqBId);
+    expect(tx?.value).toBe("145.000 MHz");
+    // Field B had no value submitted; it MUST NOT steal Field A's value via duplicate-label fallback!
+    expect(rx).toBeUndefined();
   });
 });

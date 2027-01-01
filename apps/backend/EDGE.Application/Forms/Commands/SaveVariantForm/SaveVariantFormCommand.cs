@@ -13,5 +13,6 @@ public record SaveVariantFormCommand(
     string? Version = null,
     bool? IsActive = true,
     Guid? FormId = null,
-    bool CreateNewVersion = false
+    bool CreateNewVersion = false,
+    bool PropagateToAllVariants = false
 ) : IRequest<ApiResponse<FormDto>>;

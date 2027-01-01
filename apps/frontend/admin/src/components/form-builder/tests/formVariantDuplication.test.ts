@@ -14,7 +14,7 @@ describe("Form Builder - Form Duplication, Master Superset, and Variant Reset", 
   it("duplicating a field in a variant scopes the copy to that variant while keeping it visible in All Sections & Fields", () => {
     const fields: FormField[] = [
       { id: "sec-1", type: "section-header", label: "Station Info", required: false },
-      { id: "f-freq", type: "text", label: "Assigned Frequency (MHz)", required: true },
+      { id: "f-freq", fieldKey: "assigned_freq", originalFieldKey: "assigned_freq", isPersisted: true, type: "text", label: "Assigned Frequency (MHz)", required: true },
     ];
 
     const duplicated = duplicateFieldWithSection(fields, "f-freq", "Commercial Broadcast");
@@ -23,6 +23,8 @@ describe("Form Builder - Form Duplication, Master Superset, and Variant Reset", 
     const copy = duplicated[2];
     expect(copy).toBeDefined();
     expect(copy?.id).not.toBe("f-freq");
+    expect(copy?.originalFieldKey).toBeUndefined();
+    expect(copy?.isPersisted).toBe(false);
     expect(copy?.label).toBe("Assigned Frequency (MHz) (Copy)");
     expect(copy?.condition?.variants).toEqual(["Commercial Broadcast"]);
 

@@ -63,12 +63,21 @@ const KNOWN_PARENT_FIELD_IDS: Record<string, string> = {
   knownByAnotherName: "fd000000-0000-0000-0000-000000000234",
 };
 
-function matchesParentField(pf: FormField, rawTargetId: string | undefined): boolean {
-  if (!rawTargetId) return false;
-  if (pf.id === rawTargetId) return true;
-  const mappedId = KNOWN_PARENT_FIELD_IDS[rawTargetId];
+function getParentSelectionKey(pf: FormField): string {
+  if (typeof pf.fieldKey === "string" && pf.fieldKey.trim().length > 0) {
+    return pf.fieldKey.trim();
+  }
+  return pf.id;
+}
+
+function matchesParentField(pf: FormField, rawTarget: string | undefined): boolean {
+  if (!rawTarget) return false;
+  const trimmed = rawTarget.trim().toLowerCase();
+  if (typeof pf.fieldKey === "string" && pf.fieldKey.trim().toLowerCase() === trimmed) return true;
+  if (pf.id.trim().toLowerCase() === trimmed) return true;
+  const mappedId = KNOWN_PARENT_FIELD_IDS[rawTarget];
   if (mappedId && pf.id.toLowerCase() === mappedId.toLowerCase()) return true;
-  const normTarget = rawTargetId.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const normTarget = rawTarget.toLowerCase().replace(/[^a-z0-9]/g, "");
   const normLabel = pf.label.toLowerCase().replace(/[^a-z0-9]/g, "");
   return normTarget.length > 0 && normLabel === normTarget;
 }
@@ -325,7 +334,13 @@ export function ConditionBuilder({
   };
 
   const setFieldDependenciesList = (nextDeps: FieldDependencyRule[]) => {
-    const cleaned = nextDeps.filter((d) => d.fieldId.trim().length > 0);
+    const cleaned = nextDeps
+      .filter((d) => d.fieldKey.trim().length > 0)
+      .map((d) => ({
+        fieldKey: d.fieldKey.trim(),
+        operator: d.operator,
+        ...(d.value !== undefined ? { value: d.value } : {}),
+      }));
     updateCondition({
       ...condition,
       combinator: cleaned.length > 1 ? combinator : undefined,
@@ -339,14 +354,14 @@ export function ConditionBuilder({
     const defaultVal = firstCandidate.options?.[0]?.value || firstCandidate.options?.[0]?.label || "";
     setFieldDependenciesList([
       ...fieldDependencies,
-      { fieldId: firstCandidate.id, operator: "equals", value: defaultVal },
+      { fieldKey: getParentSelectionKey(firstCandidate), operator: "equals", value: defaultVal },
     ]);
   };
 
   const handleUpdateDependencyRow = (idx: number, patch: Partial<FieldDependencyRule>) => {
     const updated = fieldDependencies.map((dep, i) => {
       if (i !== idx) return dep;
-      const merged: FieldDependencyRule = { ...dep, ...patch };
+      const merged: FieldDependencyRule = { ...dep, ...patch, fieldId: undefined };
       if (merged.operator === "is_empty" || merged.operator === "is_not_empty") {
         merged.value = undefined;
       }
@@ -368,7 +383,7 @@ export function ConditionBuilder({
       fieldDependencies: defaultParent
         ? [
             {
-              fieldId: defaultParent.id,
+              fieldKey: getParentSelectionKey(defaultParent),
               operator: "equals",
               value: defaultParent.options?.[0]?.value || defaultParent.options?.[0]?.label || "",
             },
@@ -496,7 +511,7 @@ export function ConditionBuilder({
             {fieldDependencies.length > 0 && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] bg-indigo-100 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800">
                 {fieldDependencies.length === 1
-                  ? `Depends on ${candidateParentFields.find((f) => matchesParentField(f, fieldDependencies[0]?.fieldId))?.label || "Field"}`
+                  ? `Depends on ${candidateParentFields.find((f) => matchesParentField(f, fieldDependencies[0]?.fieldKey || fieldDependencies[0]?.fieldId))?.label || fieldDependencies[0]?.fieldKey || "Field"}`
                   : `${fieldDependencies.length} Field Rules (${combinator})`}
               </span>
             )}
@@ -855,7 +870,7 @@ export function ConditionBuilder({
 
                   {fieldDependencies.map((dep, depIdx) => {
                     const matchedParent = candidateParentFields.find((f) =>
-                      matchesParentField(f, dep.fieldId)
+                      matchesParentField(f, dep.fieldKey || dep.fieldId)
                     );
                     return (
                       <div
@@ -877,14 +892,16 @@ export function ConditionBuilder({
                         </div>
 
                         <select
-                          value={matchedParent?.id ?? dep.fieldId}
+                          value={matchedParent ? getParentSelectionKey(matchedParent) : dep.fieldKey}
                           onChange={(e) => {
-                            const newPid = e.target.value;
-                            const pField = candidateParentFields.find((f) => f.id === newPid);
+                            const newKey = e.target.value;
+                            const pField = candidateParentFields.find(
+                              (f) => getParentSelectionKey(f) === newKey
+                            );
                             const defaultVal =
                               pField?.options?.[0]?.value || pField?.options?.[0]?.label || "";
                             handleUpdateDependencyRow(depIdx, {
-                              fieldId: newPid,
+                              fieldKey: newKey,
                               value:
                                 dep.operator === "is_empty" || dep.operator === "is_not_empty"
                                   ? undefined
@@ -895,8 +912,8 @@ export function ConditionBuilder({
                         >
                           <option value="">— Select parent field —</option>
                           {candidateParentFields.map((pf) => (
-                            <option key={pf.id} value={pf.id}>
-                              {pf.label || "Untitled Field"} ({pf.type})
+                            <option key={pf.id} value={getParentSelectionKey(pf)}>
+                              {pf.label || "Untitled Field"} ({pf.fieldKey || pf.type})
                             </option>
                           ))}
                         </select>
@@ -1008,7 +1025,7 @@ export function ConditionBuilder({
               {behaviorRules.map((rule, rIdx) => {
                 const dep = rule.fieldDependencies?.[0];
                 const matchedParent = candidateParentFields.find((f) =>
-                  matchesParentField(f, dep?.fieldId)
+                  matchesParentField(f, dep?.fieldKey || dep?.fieldId)
                 );
                 return (
                   <div
@@ -1085,19 +1102,21 @@ export function ConditionBuilder({
                           Trigger Parent Field (Optional)
                         </label>
                         <select
-                          value={matchedParent?.id ?? dep?.fieldId ?? ""}
+                          value={matchedParent ? getParentSelectionKey(matchedParent) : dep?.fieldKey ?? ""}
                           onChange={(e) => {
-                            const newPid = e.target.value;
-                            if (!newPid) {
+                            const newKey = e.target.value;
+                            if (!newKey) {
                               handleUpdateBehaviorRule(rule.id, { fieldDependencies: undefined });
                               return;
                             }
-                            const pf = candidateParentFields.find((f) => f.id === newPid);
+                            const pf = candidateParentFields.find(
+                              (f) => getParentSelectionKey(f) === newKey
+                            );
                             const defVal = pf?.options?.[0]?.value || pf?.options?.[0]?.label || "";
                             handleUpdateBehaviorRule(rule.id, {
                               fieldDependencies: [
                                 {
-                                  fieldId: newPid,
+                                  fieldKey: newKey,
                                   operator: dep?.operator ?? "equals",
                                   value: defVal,
                                 },
@@ -1108,13 +1127,13 @@ export function ConditionBuilder({
                         >
                           <option value="">— Any Field Value —</option>
                           {candidateParentFields.map((pf) => (
-                            <option key={pf.id} value={pf.id}>
-                              {pf.label || "Untitled Field"} ({pf.type})
+                            <option key={pf.id} value={getParentSelectionKey(pf)}>
+                              {pf.label || "Untitled Field"} ({pf.fieldKey || pf.type})
                             </option>
                           ))}
                         </select>
 
-                        {dep?.fieldId && (
+                        {dep?.fieldKey && (
                           <div className="grid grid-cols-2 gap-1.5">
                             <select
                               value={dep.operator}
@@ -1123,7 +1142,7 @@ export function ConditionBuilder({
                                 handleUpdateBehaviorRule(rule.id, {
                                   fieldDependencies: [
                                     {
-                                      fieldId: dep.fieldId,
+                                      fieldKey: dep.fieldKey,
                                       operator: nextOp,
                                       value:
                                         nextOp === "is_empty" || nextOp === "is_not_empty"

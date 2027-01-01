@@ -43,9 +43,12 @@ public interface IFormRepository
     Task<List<Guid>> GetCustomizedVariantIdsForServiceGroupAsync(Guid serviceId, CancellationToken cancellationToken = default);
     Task<int> GetLinkedVariantsCountForServiceGroupAsync(Guid serviceId, CancellationToken cancellationToken = default);
     Task<string?> ValidateBaseFormDeletionsAsync(Guid baseFormId, Guid serviceId, List<FormSectionDto> incomingSections, CancellationToken cancellationToken = default);
+    Task PreserveRemovedMasterFieldsInConnectedVariantsAsync(Guid baseFormId, Guid serviceId, List<FormSectionDto> incomingSections, CancellationToken cancellationToken = default);
     Task<string?> ValidateCanDeleteFormAsync(Form form, CancellationToken cancellationToken = default);
-    Task SyncVariantFormToBaseFormAsync(Form variantForm, ServiceVariant variant, CancellationToken cancellationToken = default);
+    Task SyncVariantFormToBaseFormAsync(Form variantForm, ServiceVariant variant, IReadOnlySet<Guid>? previousVariantFieldIds = null, CancellationToken cancellationToken = default);
+    Task PropagateVariantSharedFieldEditsAsync(Form variantForm, ServiceVariant sourceVariant, List<FormSectionDto> incomingSections, IReadOnlySet<Guid>? changedFieldIds = null, CancellationToken cancellationToken = default);
     Task PromoteVariantDraftOverridesAsync(Form variantForm, ServiceVariant variant, CancellationToken cancellationToken = default);
+    Task PromoteBaseFormDraftOverridesAsync(Form baseForm, CancellationToken cancellationToken = default);
     Task SyncBaseFormToVariantFormsAsync(Form baseForm, bool overwriteCustomizedOverrides, CancellationToken cancellationToken = default);
     Task<(List<FormSummaryDto> Items, int TotalCount)> GetFormSummariesAsync(
         int pageNumber = 1,
@@ -62,5 +65,19 @@ public interface IFormRepository
         CancellationToken cancellationToken = default);
     Task<Dictionary<Guid, (int LinkedVariantsCount, List<Guid> CustomizedVariantIds)>> GetBatchVariantMetadataForServicesAsync(
         IEnumerable<Guid> serviceIds,
+        CancellationToken cancellationToken = default);
+    Task<List<FormFieldKeyEntryDto>> GetAllActiveFieldKeysAsync(CancellationToken cancellationToken = default);
+    Task<List<(Form Form, ServiceVariant? EffectiveVariant)>> GetActiveFormsForExportAsync(
+        string scope,
+        Guid? formId,
+        Guid? serviceId,
+        Guid? serviceVariantId,
+        bool includeCustomizedVariants,
+        CancellationToken cancellationToken = default);
+    Task<Dictionary<string, Field>> GetActiveFieldsByKeysAsync(
+        IEnumerable<string> fieldKeys,
+        CancellationToken cancellationToken = default);
+    Task<T> ExecuteInTransactionAsync<T>(
+        Func<CancellationToken, Task<T>> action,
         CancellationToken cancellationToken = default);
 }

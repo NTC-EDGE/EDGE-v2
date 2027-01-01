@@ -392,4 +392,66 @@ describe("Client Dynamic Form - Access Policies, Conditional Role Locks & OR Log
     expect(getFieldInstanceValue(vals[equipRepeaterId], 0)).toBe(sec2EquipmentJson);
     expect(getFieldInstanceValue(vals[remarksFieldId], 0)).toBe("Backup Relay Site");
   });
+
+  it("collectHiddenDependentFields resolves fieldKey-based branches accurately without clearing active branch or parent dropdown", () => {
+    const parentId = "11111111-1111-4111-8111-111111111111";
+    const branchAId = "22222222-2222-4222-8222-222222222222";
+    const branchBId = "33333333-3333-4333-8333-333333333333";
+
+    const section: FormSectionDto = {
+      key: "service_options",
+      title: "Service Options",
+      fields: [
+        {
+          fieldId: parentId,
+          fieldKey: "station_mode",
+          label: "Mode",
+          type: "select",
+          options: [
+            { label: "Option A", value: "Option A" },
+            { label: "Option B", value: "Option B" },
+          ],
+        },
+        {
+          fieldId: branchAId,
+          fieldKey: "mode_option_a_detail",
+          label: "Mode",
+          type: "text",
+          visibilityCondition: JSON.stringify({
+            fieldDependencies: [{ fieldKey: "station_mode", operator: "equals", value: "Option A" }],
+          }),
+        },
+        {
+          fieldId: branchBId,
+          fieldKey: "mode_option_b_detail",
+          label: "Mode",
+          type: "text",
+          visibilityCondition: JSON.stringify({
+            fieldDependencies: [{ fieldKey: "station_mode", operator: "equals", value: "Option B" }],
+          }),
+        },
+      ],
+    };
+
+    // User switches parent dropdown from Option A -> Option B (nextVals includes updated fieldKey!)
+    const nextVals: Record<string, string> = {
+      [parentId]: "Option B",
+      station_mode: "Option B",
+      [branchAId]: "Old A value",
+      mode_option_a_detail: "Old A value",
+      [branchBId]: "Active B value",
+      mode_option_b_detail: "Active B value",
+    };
+
+    const stale = collectHiddenDependentFields(
+      [section],
+      parentId,
+      nextVals,
+      { formValues: nextVals },
+      "station_mode"
+    );
+
+    // Only Option A's hidden branch is pruned; parent dropdown and Option B's branch remain untouched!
+    expect(stale.map((s) => s.fieldId)).toEqual([branchAId]);
+  });
 });

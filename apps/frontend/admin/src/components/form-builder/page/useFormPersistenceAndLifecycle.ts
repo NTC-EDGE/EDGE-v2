@@ -8,6 +8,7 @@ import {
   inferApplicationTypeFromVariantName,
   findMatchingVariant,
 } from "../utils/variantConditionUtils";
+import { disambiguateToolbarVariants } from "../canonicalFormServices";
 import { ToastMessage, getErrorMessage } from "@/components/ui/toast-notification";
 import { useFormBuilderService } from "@/services/formBuilderService";
 import { ServiceItem, ServiceVariantItem, useCatalogService } from "@/services/catalogService";
@@ -37,6 +38,8 @@ export function useFormPersistenceAndLifecycle(params: {
   setSelectedFieldId: React.Dispatch<React.SetStateAction<string | null>>;
   selectedVariant: string;
   setSelectedVariant: React.Dispatch<React.SetStateAction<string>>;
+  selectedVariantId?: string | null;
+  setSelectedVariantId?: React.Dispatch<React.SetStateAction<string | null>>;
   setIsVariantEditMode: React.Dispatch<React.SetStateAction<boolean>>;
   setIsDirty: React.Dispatch<React.SetStateAction<boolean>>;
   setView: React.Dispatch<React.SetStateAction<"list" | "builder">>;
@@ -64,6 +67,8 @@ export function useFormPersistenceAndLifecycle(params: {
     setSelectedFieldId,
     selectedVariant,
     setSelectedVariant,
+    selectedVariantId,
+    setSelectedVariantId,
     setIsVariantEditMode,
     setIsDirty,
     setView,
@@ -92,6 +97,7 @@ export function useFormPersistenceAndLifecycle(params: {
   const handleOpenEditor = async (form: FormSchema, isNewlyCreated = false) => {
     setMasterBaseForm(form);
     setSelectedVariant("ALL");
+    setSelectedVariantId?.(null);
     setIsVariantEditMode(false);
     setActiveForm(form);
     setSelectedFieldId(null);
@@ -107,7 +113,7 @@ export function useFormPersistenceAndLifecycle(params: {
         try {
           const varRes = await catalogService.getServiceVariantsByServiceId(form.serviceId).catch(() => null);
           if (varRes?.data) {
-            setWorkspaceVariants(varRes.data.map(mapVariantDtoToToolbarItem));
+            setWorkspaceVariants(disambiguateToolbarVariants(varRes.data.map(mapVariantDtoToToolbarItem)));
           }
         } finally {
           setIsLoadingWorkspace(false);
@@ -132,7 +138,9 @@ export function useFormPersistenceAndLifecycle(params: {
           setActiveForm((prev) => (prev && prev.id === form.id ? combined : prev));
           setMasterBaseForm(combined);
           setWorkspaceServices(wsRes.data.linkedServices ?? []);
-          setWorkspaceVariants((wsRes.data.serviceVariants ?? []).map(mapVariantDtoToToolbarItem));
+          setWorkspaceVariants(
+            disambiguateToolbarVariants((wsRes.data.serviceVariants ?? []).map(mapVariantDtoToToolbarItem))
+          );
           originalFormRef.current = JSON.stringify(combined);
           setIsDirty(false);
         }
@@ -166,7 +174,7 @@ export function useFormPersistenceAndLifecycle(params: {
           if (fetched.length > 0) {
             setWorkspaceVariants((cur) => {
               const seen = new Set(cur.map((v) => v.id));
-              return [...cur, ...fetched.filter((f) => !seen.has(f.id))];
+              return disambiguateToolbarVariants([...cur, ...fetched.filter((f) => !seen.has(f.id))]);
             });
           }
         });
@@ -222,7 +230,7 @@ export function useFormPersistenceAndLifecycle(params: {
 
     // Per-Service-Variant Version Creation!
     if (selectedVariant && selectedVariant !== "ALL") {
-      const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant);
+      const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant, selectedVariantId);
       if (
         matchedVariant?.id &&
         !matchedVariant.id.startsWith("var-") &&
@@ -297,10 +305,10 @@ export function useFormPersistenceAndLifecycle(params: {
     }
   };
 
-  const handleSetActive = async (form: FormSchema) => {
+  const handleSetActive = async (form: FormSchema, propagateToAllVariants = false) => {
     if (!form.serviceId) return;
     try {
-      const res = await activateForm(form.id);
+      const res = await activateForm(form.id, propagateToAllVariants);
       if (res && res.succeeded) {
         const scopeText =
           selectedVariant && selectedVariant !== "ALL"
@@ -393,7 +401,7 @@ export function useFormPersistenceAndLifecycle(params: {
     try {
       // Switching versions inside a Service Variant tab!
       if (selectedVariant && selectedVariant !== "ALL") {
-        const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant);
+        const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant, selectedVariantId);
         if (
           matchedVariant?.id &&
           !matchedVariant.id.startsWith("var-") &&
@@ -428,10 +436,13 @@ export function useFormPersistenceAndLifecycle(params: {
         setActiveForm(freshSchema);
         setMasterBaseForm(freshSchema);
         setWorkspaceServices(wsRes.data.linkedServices ?? []);
-        setWorkspaceVariants((wsRes.data.serviceVariants ?? []).map(mapVariantDtoToToolbarItem));
+        setWorkspaceVariants(
+          disambiguateToolbarVariants((wsRes.data.serviceVariants ?? []).map(mapVariantDtoToToolbarItem))
+        );
         originalFormRef.current = JSON.stringify(freshSchema);
         setSelectedFieldId(null);
         setSelectedVariant("ALL");
+        setSelectedVariantId?.(null);
         setIsVariantEditMode(false);
         setIsDirty(false);
         setToast({ message: `Switched to Base Form version v${freshSchema.version || "1.0"}.`, type: "info" });

@@ -24,7 +24,7 @@ public static class FormConditionRuntimeEvaluator
             return null;
         }
 
-        // Build lookup maps for submitted values by FieldId (string) and normalized Field label
+        // Build lookup maps for submitted values by FieldId (string), deterministic FieldKey, and normalized Field label
         var valuesByFieldId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var valuesByNormLabel = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
@@ -36,6 +36,15 @@ public static class FormConditionRuntimeEvaluator
             if (!valuesByFieldId.ContainsKey(idKey) || !string.IsNullOrWhiteSpace(val))
             {
                 valuesByFieldId[idKey] = val;
+            }
+
+            if (!string.IsNullOrWhiteSpace(fv.Field?.FieldKey))
+            {
+                var fKey = fv.Field.FieldKey.Trim();
+                if (!valuesByFieldId.ContainsKey(fKey) || !string.IsNullOrWhiteSpace(val))
+                {
+                    valuesByFieldId[fKey] = val;
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(fv.Field?.Label))
@@ -119,10 +128,17 @@ public static class FormConditionRuntimeEvaluator
             foreach (var dep in depsEl.EnumerateArray())
             {
                 if (dep.ValueKind != JsonValueKind.Object) continue;
-                var targetFieldId = dep.TryGetProperty("fieldId", out var fEl) && fEl.ValueKind == JsonValueKind.String
-                    ? fEl.GetString()?.Trim()
-                    : null;
-                if (string.IsNullOrWhiteSpace(targetFieldId)) continue;
+                var targetFieldRef =
+                    (dep.TryGetProperty("fieldKey", out var fkEl) && fkEl.ValueKind == JsonValueKind.String
+                        ? fkEl.GetString()?.Trim()
+                        : null) ??
+                    (dep.TryGetProperty("fieldId", out var fEl) && fEl.ValueKind == JsonValueKind.String
+                        ? fEl.GetString()?.Trim()
+                        : null) ??
+                    (dep.TryGetProperty("field", out var faEl) && faEl.ValueKind == JsonValueKind.String
+                        ? faEl.GetString()?.Trim()
+                        : null);
+                if (string.IsNullOrWhiteSpace(targetFieldRef)) continue;
 
                 var op = dep.TryGetProperty("operator", out var opEl) && opEl.ValueKind == JsonValueKind.String
                     ? (opEl.GetString() ?? "equals").Trim().ToLowerInvariant()
@@ -131,7 +147,7 @@ public static class FormConditionRuntimeEvaluator
                     ? (valEl.ValueKind == JsonValueKind.String ? valEl.GetString() : valEl.ToString())
                     : null;
 
-                var actual = ResolveSubmittedValue(targetFieldId, valuesByFieldId, valuesByNormLabel);
+                var actual = ResolveSubmittedValue(targetFieldRef, valuesByFieldId, valuesByNormLabel);
                 results.Add(EvaluateOperator(actual, op, expected));
             }
 

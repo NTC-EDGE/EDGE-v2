@@ -273,8 +273,6 @@ export function parseOptions(field: FieldDto): Array<{ label: string; value: str
       const isDefaultVal = /^option[_\s]*\d+$/i.test(value);
       if (isDefaultLabel && value.length > 0 && !isDefaultVal) {
         label = value;
-      } else if (isDefaultVal && label.length > 0 && !isDefaultLabel) {
-        value = label;
       }
       if (label.length > 0 || value.length > 0) {
         return {
@@ -526,17 +524,17 @@ const SEMANTIC_FIELD_ALIASES: Record<string, string[]> = {
 };
 
 export function resolveFieldValue(formValues: Record<string, string>, dep: SingleDependencyRule): string | undefined {
-  if (dep.fieldId && typeof formValues[dep.fieldId] === "string") {
-    return formValues[dep.fieldId];
-  }
   if (dep.fieldKey && typeof formValues[dep.fieldKey] === "string") {
     return formValues[dep.fieldKey];
+  }
+  if (dep.fieldId && typeof formValues[dep.fieldId] === "string") {
+    return formValues[dep.fieldId];
   }
   if (dep.fieldLabel && typeof formValues[dep.fieldLabel] === "string") {
     return formValues[dep.fieldLabel];
   }
 
-  const baseKeys = [dep.fieldId, dep.fieldKey, dep.fieldLabel]
+  const baseKeys = [dep.fieldKey, dep.fieldId, dep.fieldLabel]
     .filter((k): k is string => typeof k === "string" && k.length > 0)
     .map((k) => k.toLowerCase().trim());
 
@@ -980,8 +978,8 @@ export function evaluateVisibilityCondition(
             const standaloneDeps: SingleDependencyRule[] = [];
             for (const singleDep of validDeps) {
               const targetKey = (
-                singleDep.fieldId ||
                 singleDep.fieldKey ||
+                singleDep.fieldId ||
                 singleDep.fieldLabel ||
                 ""
               )
@@ -1006,11 +1004,14 @@ export function evaluateVisibilityCondition(
             }
           }
         }
-      } else if (typeof rule.field === "string" && rule.field.trim().length > 0) {
+      } else if (
+        (typeof rule.fieldKey === "string" && rule.fieldKey.trim().length > 0) ||
+        (typeof rule.field === "string" && rule.field.trim().length > 0)
+      ) {
         if (!context.formValues) return false;
         const singleDep: SingleDependencyRule = {
-          fieldId: rule.field.trim(),
           fieldKey: typeof rule.fieldKey === "string" ? rule.fieldKey.trim() : undefined,
+          fieldId: typeof rule.field === "string" ? rule.field.trim() : undefined,
           fieldLabel: typeof rule.fieldLabel === "string" ? rule.fieldLabel.trim() : undefined,
           operator: typeof rule.operator === "string" ? rule.operator : "equals",
           value: rule.value,
@@ -1029,32 +1030,26 @@ export function evaluateVisibilityCondition(
 
 export function extractFieldConditions(field: FieldDto, section?: FormSectionDto): string[] {
   const conditions: string[] = [];
-  const addCond = (c: unknown) => {
+  const normalizeCond = (c: unknown): string | null => {
     if (typeof c === "string" && c.trim().length > 0) {
-      const trimmed = c.trim();
-      if (!conditions.includes(trimmed)) {
-        conditions.push(trimmed);
-      }
-    } else if (isRecord(c) && Object.keys(c).length > 0) {
-      const str = JSON.stringify(c);
-      if (!conditions.includes(str)) {
-        conditions.push(str);
-      }
+      return c.trim();
     }
+    if (isRecord(c) && Object.keys(c).length > 0) {
+      return JSON.stringify(c);
+    }
+    return null;
+  };
+  const addCond = (c: unknown): boolean => {
+    const norm = normalizeCond(c);
+    if (!norm) return false;
+    if (!conditions.includes(norm)) {
+      conditions.push(norm);
+    }
+    return true;
   };
 
-  if (section?.visibilityCondition) {
-    addCond(section.visibilityCondition);
-  }
-
-  if (section?.metadataJson) {
-    const metaObj = parseJsonObjectSafe(section.metadataJson);
-    if (metaObj) {
-      addCond(metaObj["visibilityCondition"]);
-      addCond(metaObj["sectionVisibilityCondition"]);
-    }
-  }
-
+  // Parse field.validationRules once for legacy fallbacks only when authoritative DTO conditions are absent
+  let parsedFieldRules: Record<string, unknown> | null = null;
   if (typeof field.validationRules === "string" && field.validationRules.trim().length > 0) {
     try {
       let parsed: unknown = JSON.parse(field.validationRules.trim());
@@ -1062,17 +1057,44 @@ export function extractFieldConditions(field: FieldDto, section?: FormSectionDto
         parsed = JSON.parse(parsed.trim());
       }
       if (isRecord(parsed)) {
-        addCond(parsed["sectionVisibilityCondition"]);
-        addCond(parsed["condition"]);
-        addCond(parsed["visibilityCondition"]);
+        parsedFieldRules = parsed;
       }
     } catch {
       // ignore non-JSON validationRules
     }
   }
 
-  if (field.visibilityCondition) {
-    addCond(field.visibilityCondition);
+  // 1. Authoritative section condition precedence:
+  //    section.visibilityCondition -> section.metadataJson.visibilityCondition -> legacy field.validationRules.sectionVisibilityCondition
+  let hasAuthoritativeSectionCond = false;
+  if (section?.visibilityCondition && addCond(section.visibilityCondition)) {
+    hasAuthoritativeSectionCond = true;
+  } else if (section?.metadataJson) {
+    const metaObj = parseJsonObjectSafe(section.metadataJson);
+    if (metaObj) {
+      if (addCond(metaObj["visibilityCondition"]) || addCond(metaObj["sectionVisibilityCondition"])) {
+        hasAuthoritativeSectionCond = true;
+      }
+    }
+  }
+
+  // 2. Authoritative field condition precedence:
+  //    field.visibilityCondition -> legacy field.validationRules.condition / visibilityCondition
+  //    Never AND stale embedded validationRules copies on top of an authoritative field.visibilityCondition.
+  const hasAuthoritativeFieldCond = Boolean(field.visibilityCondition && addCond(field.visibilityCondition));
+
+  // Only fall back to legacy field.validationRules.sectionVisibilityCondition when neither the section
+  // nor the field carries an authoritative DTO visibilityCondition (and section wasn't explicitly cleared to null).
+  const sectionExplicitlyHasNoCond =
+    section !== undefined && (section.visibilityCondition === null || section.metadataJson !== undefined);
+  if (!hasAuthoritativeSectionCond && !hasAuthoritativeFieldCond && !sectionExplicitlyHasNoCond && parsedFieldRules) {
+    addCond(parsedFieldRules["sectionVisibilityCondition"]);
+  }
+
+  if (!hasAuthoritativeFieldCond && parsedFieldRules) {
+    if (!addCond(parsedFieldRules["condition"])) {
+      addCond(parsedFieldRules["visibilityCondition"]);
+    }
   }
 
   return conditions;
@@ -1143,10 +1165,13 @@ export function extractFieldDependencyRules(
             }
           }
         }
-      } else if (typeof rule.field === "string" && rule.field.trim().length > 0) {
+      } else if (
+        (typeof rule.fieldKey === "string" && rule.fieldKey.trim().length > 0) ||
+        (typeof rule.field === "string" && rule.field.trim().length > 0)
+      ) {
         deps.push({
-          fieldId: rule.field.trim(),
           fieldKey: typeof rule.fieldKey === "string" ? rule.fieldKey.trim() : undefined,
+          fieldId: typeof rule.field === "string" ? rule.field.trim() : undefined,
           fieldLabel: typeof rule.fieldLabel === "string" ? rule.fieldLabel.trim() : undefined,
           operator: typeof rule.operator === "string" ? rule.operator : "equals",
           value: rule.value,
@@ -1437,15 +1462,25 @@ export function resolveEffectiveFieldPolicy(
         const parsedDeps: SingleDependencyRule[] = [];
         for (const depItem of rawDeps) {
           if (!isRecord(depItem)) continue;
+          const fKey =
+            typeof depItem["fieldKey"] === "string" && depItem["fieldKey"].trim().length > 0
+              ? depItem["fieldKey"].trim()
+              : undefined;
           const fId =
             typeof depItem["fieldId"] === "string"
               ? depItem["fieldId"].trim()
               : typeof depItem["field"] === "string"
               ? depItem["field"].trim()
               : undefined;
-          if (fId && fId.length > 0) {
+          const fLabel =
+            typeof depItem["fieldLabel"] === "string" && depItem["fieldLabel"].trim().length > 0
+              ? depItem["fieldLabel"].trim()
+              : undefined;
+          if ((fKey && fKey.length > 0) || (fId && fId.length > 0) || (fLabel && fLabel.length > 0)) {
             parsedDeps.push({
+              fieldKey: fKey,
               fieldId: fId,
+              fieldLabel: fLabel,
               operator: typeof depItem["operator"] === "string" ? depItem["operator"] : "equals",
               value: depItem["value"],
             });
@@ -1503,12 +1538,14 @@ export function collectHiddenDependentFields(
   sections: FormSectionDto[],
   changedFieldId: string,
   nextValues: Record<string, string>,
-  baseContext: FormEvaluationContext
+  baseContext: FormEvaluationContext,
+  changedFieldKey?: string
 ): Array<{ fieldId: string; label: string }> {
   const workingValues: Record<string, string> = { ...nextValues };
   const hiddenToClear: Array<{ fieldId: string; label: string }> = [];
   const clearedIds = new Set<string>();
   const changedLower = changedFieldId.trim().toLowerCase();
+  const changedKeyLower = (changedFieldKey || "").trim().toLowerCase();
 
   for (let pass = 0; pass < 3; pass++) {
     let clearedThisPass = false;
@@ -1520,16 +1557,31 @@ export function collectHiddenDependentFields(
         if (!rawField) continue;
         const resolved = resolveFieldForContext(rawField, evalCtx);
         const fid = (resolved.fieldId || resolved.id || "").trim();
-        if (!fid || fid.toLowerCase() === changedLower || clearedIds.has(fid.toLowerCase())) {
+        const fKey = typeof resolved.fieldKey === "string" ? resolved.fieldKey.trim() : "";
+        const fKeyLower = fKey.toLowerCase();
+        if (
+          !fid ||
+          fid.toLowerCase() === changedLower ||
+          (changedKeyLower.length > 0 && fKeyLower === changedKeyLower) ||
+          clearedIds.has(fid.toLowerCase())
+        ) {
           continue;
         }
-        const existingVal = workingValues[fid] ?? workingValues[fid.toLowerCase()] ?? "";
+        const existingVal =
+          workingValues[fid] ??
+          workingValues[fid.toLowerCase()] ??
+          (fKey.length > 0 ? workingValues[fKey] ?? workingValues[fKeyLower] : undefined) ??
+          "";
         if (existingVal.trim().length === 0) continue;
 
         const policy = resolveEffectiveFieldPolicy(resolved, sec, evalCtx, "client");
         if (!policy.visible) {
           delete workingValues[fid];
           delete workingValues[fid.toLowerCase()];
+          if (fKey.length > 0) {
+            delete workingValues[fKey];
+            delete workingValues[fKeyLower];
+          }
           clearedIds.add(fid.toLowerCase());
           hiddenToClear.push({ fieldId: fid, label: resolved.label || fid });
           clearedThisPass = true;
@@ -1687,15 +1739,37 @@ export function removeSectionInstance(
   return serializeSectionInstanceValues(next.length > 0 ? next : [""]);
 }
 
-function lookupRawFieldValue(values: Record<string, string>, field: FieldDto): string | undefined {
+function buildSectionLabelCounts(section: FormSectionDto): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const f of section.fields || []) {
+    const lbl = (f.label || "").toLowerCase().trim();
+    if (lbl.length > 0) {
+      counts.set(lbl, (counts.get(lbl) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function lookupRawFieldValue(
+  values: Record<string, string>,
+  field: FieldDto,
+  allowLabelFallback = true
+): string | undefined {
   const fid = field.fieldId || field.id || "";
   if (fid && values[fid] !== undefined) return values[fid];
   if (fid && values[fid.toLowerCase()] !== undefined) return values[fid.toLowerCase()];
   if (field.id && values[field.id] !== undefined) return values[field.id];
   if (field.fieldId && values[field.fieldId] !== undefined) return values[field.fieldId];
-  if (field.label && values[field.label] !== undefined) return values[field.label];
-  if (field.label && values[field.label.toLowerCase().trim()] !== undefined) {
-    return values[field.label.toLowerCase().trim()];
+  if (typeof field.fieldKey === "string" && field.fieldKey.trim().length > 0) {
+    const fKey = field.fieldKey.trim();
+    if (values[fKey] !== undefined) return values[fKey];
+    if (values[fKey.toLowerCase()] !== undefined) return values[fKey.toLowerCase()];
+  }
+  if (allowLabelFallback && field.label) {
+    if (values[field.label] !== undefined) return values[field.label];
+    if (values[field.label.toLowerCase().trim()] !== undefined) {
+      return values[field.label.toLowerCase().trim()];
+    }
   }
   return undefined;
 }
@@ -1705,9 +1779,12 @@ export function getRepeatableSectionInstanceCount(
   values: Record<string, string>,
   minInstances = 1
 ): number {
+  const labelCounts = buildSectionLabelCounts(section);
   let maxLen = Math.max(1, minInstances);
   for (const field of section.fields || []) {
-    const raw = lookupRawFieldValue(values, field);
+    const lblLower = (field.label || "").toLowerCase().trim();
+    const isUniqueLabel = lblLower.length > 0 && labelCounts.get(lblLower) === 1;
+    const raw = lookupRawFieldValue(values, field, isUniqueLabel);
     const parsed = parseSectionInstanceValues(raw);
     if (parsed !== null && parsed.length > maxLen) {
       maxLen = parsed.length;
@@ -1726,9 +1803,12 @@ export function buildInstanceEvaluationValues(
   globalValues: Record<string, string>,
   instanceIndex: number
 ): Record<string, string> {
+  const labelCounts = buildSectionLabelCounts(section);
   const next: Record<string, string> = { ...globalValues };
   for (const field of section.fields || []) {
-    const raw = lookupRawFieldValue(globalValues, field);
+    const lblLower = (field.label || "").toLowerCase().trim();
+    const isUniqueLabel = lblLower.length > 0 && labelCounts.get(lblLower) === 1;
+    const raw = lookupRawFieldValue(globalValues, field, isUniqueLabel);
     const instVal = getFieldInstanceValue(raw, instanceIndex);
     const fid = field.fieldId || field.id || "";
     if (fid) {
@@ -1743,9 +1823,14 @@ export function buildInstanceEvaluationValues(
       next[field.fieldId] = instVal;
       next[field.fieldId.toLowerCase()] = instVal;
     }
-    if (field.label) {
+    if (typeof field.fieldKey === "string" && field.fieldKey.trim().length > 0) {
+      const fKey = field.fieldKey.trim();
+      next[fKey] = instVal;
+      next[fKey.toLowerCase()] = instVal;
+    }
+    if (isUniqueLabel && field.label) {
       next[field.label] = instVal;
-      next[field.label.toLowerCase().trim()] = instVal;
+      next[lblLower] = instVal;
     }
   }
   return next;

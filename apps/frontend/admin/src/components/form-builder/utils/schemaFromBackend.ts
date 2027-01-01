@@ -1,5 +1,7 @@
 import {
   FieldAccessPolicy,
+  FieldCondition,
+  FieldDependencyRule,
   FieldOption,
   FormField,
   FormSchema,
@@ -9,6 +11,7 @@ import {
   SectionRepeatConfig,
 } from "../types";
 import { generateId, isRecord, normalizeFieldType } from "./fieldDefaults";
+import { deriveUniqueFieldKey, isValidFieldKey, normalizeFieldKey } from "./fieldKeyUtils";
 import {
   parseFieldAccessPolicy,
   parseFieldCondition,
@@ -49,6 +52,7 @@ export interface BackendFormDtoLike {
     metadataJson?: string | null;
     fields?: Array<{
       fieldId?: string;
+      fieldKey?: string;
       label?: string;
       type?: string;
       isRequired?: boolean;
@@ -64,6 +68,8 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
   const formId = dto.formId ?? dto.id ?? generateId();
   const fields: FormField[] = [];
   const seenIds = new Set<string>();
+  const usedFieldKeys = new Set<string>();
+  const fieldIdToKeyMap = new Map<string, string>();
   let extractedDescription: string | undefined = undefined;
   let extractedLinkedServices: LinkedServiceItem[] | undefined = undefined;
   let extractedLinkedVariants: string[] | undefined = undefined;
@@ -242,10 +248,10 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
       }
 
       if (section.title) {
-        const rawSecKey = section.key || generateId();
-        const secId = seenIds.has(`sec-${rawSecKey}`)
-          ? `sec-${rawSecKey}-${generateId().slice(0, 6)}`
-          : `sec-${rawSecKey}`;
+        const normalizedSecKey = normalizeFieldKey(section.key || section.title, "section");
+        const secId = seenIds.has(`sec-${normalizedSecKey}`)
+          ? `sec-${normalizedSecKey}-${generateId().slice(0, 6)}`
+          : `sec-${normalizedSecKey}`;
         seenIds.add(secId);
 
         fields.push({
@@ -253,7 +259,7 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
           type: "section-header",
           label: section.title,
           sectionTitle: section.title,
-          sectionKey: section.key,
+          sectionKey: normalizedSecKey,
           contractRequired: Boolean(section.required),
           required: false,
           cols: 2,
@@ -367,8 +373,28 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
           const parsedOverrides = parseFieldVariantOverrides(parsedRules["variantOverrides"]);
           const parsedAccessPolicy = parseFieldAccessPolicy(parsedRules["accessPolicy"]);
 
+          const rawBackendKey = typeof f.fieldKey === "string" ? f.fieldKey.trim().toLowerCase() : "";
+          let resolvedFieldKey: string;
+          if (rawBackendKey.length > 0 && isValidFieldKey(rawBackendKey) && !usedFieldKeys.has(rawBackendKey)) {
+            resolvedFieldKey = rawBackendKey;
+            usedFieldKeys.add(resolvedFieldKey);
+          } else {
+            resolvedFieldKey = deriveUniqueFieldKey(
+              rawBackendKey.length > 0 ? rawBackendKey : f.label,
+              section.key || section.title,
+              usedFieldKeys
+            );
+          }
+          fieldIdToKeyMap.set(uniqueId.toLowerCase(), resolvedFieldKey);
+          if (rawFieldIdLower.length > 0) {
+            fieldIdToKeyMap.set(rawFieldIdLower, resolvedFieldKey);
+          }
+
           fields.push({
             id: uniqueId,
+            fieldKey: resolvedFieldKey,
+            originalFieldKey: resolvedFieldKey,
+            isPersisted: true,
             type: normType,
             label: f.label ?? "Untitled Field",
             required: Boolean(f.isRequired),
@@ -408,6 +434,72 @@ export function convertBackendFormToSchema(dto: BackendFormDtoLike): FormSchema 
         }
       }
     }
+  }
+
+  // Normalize any legacy fieldId references inside loaded condition/behaviorRules/repeaterColumns
+  // to their deterministic fieldKey so the builder works exclusively with fieldKey.
+  const normalizeDepList = (deps: FieldDependencyRule[] | undefined): FieldDependencyRule[] | undefined => {
+    if (!Array.isArray(deps) || deps.length === 0) return deps;
+    return deps.map((dep) => {
+      const lookupToken = (dep.fieldKey || dep.fieldId || "").trim();
+      const mappedKey =
+        fieldIdToKeyMap.get(lookupToken.toLowerCase()) ??
+        (dep.fieldId ? fieldIdToKeyMap.get(dep.fieldId.trim().toLowerCase()) : undefined);
+      const finalKey = mappedKey ?? lookupToken;
+      return {
+        fieldKey: finalKey,
+        operator: dep.operator,
+        ...(dep.value !== undefined ? { value: dep.value } : {}),
+      };
+    });
+  };
+
+  const normalizeCond = (cond: FieldCondition | undefined): FieldCondition | undefined => {
+    if (!cond) return undefined;
+    const nextDeps = normalizeDepList(cond.fieldDependencies);
+    const nextBehavior = cond.behaviorRules?.map((rule) =>
+      rule.fieldDependencies
+        ? { ...rule, fieldDependencies: normalizeDepList(rule.fieldDependencies) }
+        : rule
+    );
+    return {
+      ...cond,
+      fieldDependencies: nextDeps,
+      behaviorRules: nextBehavior,
+    };
+  };
+
+  for (let i = 0; i < fields.length; i++) {
+    const f = fields[i];
+    if (!f) continue;
+    let updated = f;
+    if (f.condition !== undefined) {
+      const normalized = normalizeCond(f.condition);
+      if (normalized !== undefined) {
+        updated = {
+          ...updated,
+          condition: normalized,
+          visibilityCondition: JSON.stringify(normalized),
+        };
+      }
+    }
+    if (Array.isArray(f.repeaterColumns) && f.repeaterColumns.length > 0) {
+      let colsChanged = false;
+      const mappedCols = f.repeaterColumns.map((col) => {
+        if (!col.sourceFieldKey && col.sourceFieldId) {
+          const mappedKey = fieldIdToKeyMap.get(col.sourceFieldId.trim().toLowerCase());
+          if (mappedKey) {
+            colsChanged = true;
+            return { ...col, sourceFieldKey: mappedKey };
+          }
+        }
+        return col;
+      });
+      if (colsChanged) {
+        updated = { ...updated, repeaterColumns: mappedCols };
+      }
+    }
+    fields[i] = updated;
   }
 
   return {

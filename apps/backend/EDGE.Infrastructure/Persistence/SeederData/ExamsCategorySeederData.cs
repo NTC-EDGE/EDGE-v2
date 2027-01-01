@@ -277,7 +277,7 @@ public static class ExamsCategorySeederData
     {
         new("NTC_1_01", Guid.Parse("f0100000-0000-0000-0000-000000000001"), Guid.Parse("f01a0000-0000-0000-0000-000000000000"), new()
         {
-            new("educationalBackground", "Educational Background & Qualifications", new() { "schoolName", "courseDegree", "yearGraduated" })
+            new("educational_background", "Educational Background & Qualifications", new() { "schoolName", "courseDegree", "yearGraduated" })
         })
     };
 

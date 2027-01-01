@@ -66,7 +66,7 @@ public static class LicensesCategorySeederData
         ""requiredSections"": [
             { ""key"": ""vessel"", ""required"": true },
             { ""key"": ""equipment"", ""required"": true },
-            { ""key"": ""radioOfficers"", ""required"": false },
+            { ""key"": ""radio_officers"", ""required"": false },
         ],
         ""allowsBulkSubmission"": false,
         ""categorySpecific"": {
@@ -114,7 +114,7 @@ public static class LicensesCategorySeederData
         ""applicationTypes"": [""New"", ""Renewal"", ""Modification""],
         ""elements"": [],
         ""requiredSections"": [
-            { ""key"": ""headEnd"", ""required"": true },
+            { ""key"": ""head_end"", ""required"": true },
             { ""key"": ""equipment"", ""required"": true },
             { ""key"": ""antennas"", ""required"": true },
         ],
@@ -132,7 +132,7 @@ public static class LicensesCategorySeederData
         ""applicationTypes"": [""Certified True Copy"", ""Duplicate Copy""],
         ""elements"": [],
         ""requiredSections"": [
-            { ""key"": ""permitLicenseCertificateNo"", ""required"": true },
+            { ""key"": ""permit_license_certificate_no"", ""required"": true },
             { ""key"": ""circumstances"", ""required"": true },
         ],
         ""allowsBulkSubmission"": false,
@@ -803,7 +803,7 @@ public static class LicensesCategorySeederData
         {
             new("vessel", "Particulars of Station / Vessel", new() { "noOfYears", "vesselName", "callSign", "stationLicenseNo", "imoNumber", "powerOutput", "transmissionMode", "dateOfExpiry", "modificationScope" }),
             new("equipment", "Equipment Particulars", new() { "equipmentDetails" }),
-            new("radioOfficers", "Particulars of Radio Officers", new() { "officerName", "certificateNumber", "expiryDate", "citizenship" })
+            new("radio_officers", "Particulars of Radio Officers", new() { "officerName", "certificateNumber", "expiryDate", "citizenship" })
         }),
         // Canonical Form: NTC 1-11 (Radio Station License: FLM, Aero, Other)
         // Shared across NTC_1_11, NTC_AERO_LICENSES, NTC_OTHER_LICENSES

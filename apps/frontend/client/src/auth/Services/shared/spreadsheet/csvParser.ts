@@ -1034,15 +1034,30 @@ export function parseSpreadsheetContent(
         }
       }
     }
+    const csvLabelCounts = new Map<string, number>();
+    for (const colIdx of colOrder) {
+      const candidates = rawMappingsByCol.get(colIdx) || [];
+      for (const c of candidates) {
+        const lbl = (c.field.label || "").toLowerCase().trim();
+        if (lbl.length > 0) {
+          csvLabelCounts.set(lbl, (csvLabelCounts.get(lbl) ?? 0) + 1);
+        }
+      }
+    }
     for (const colIdx of colOrder) {
       const candidates = rawMappingsByCol.get(colIdx) || [];
       const cellV = (cols[colIdx] || "").trim();
       for (const c of candidates) {
+        if (typeof c.field.fieldKey === "string" && c.field.fieldKey.trim().length > 0) {
+          rowFormValues[c.field.fieldKey.trim()] = cellV;
+          rowFormValues[c.field.fieldKey.trim().toLowerCase()] = cellV;
+        }
         if (c.field.fieldId) rowFormValues[c.field.fieldId] = cellV;
         if (c.field.id) rowFormValues[c.field.id] = cellV;
-        if (c.field.label) {
+        const lblLower = (c.field.label || "").toLowerCase().trim();
+        if (c.field.label && lblLower.length > 0 && csvLabelCounts.get(lblLower) === 1) {
           rowFormValues[c.field.label] = cellV;
-          rowFormValues[c.field.label.toLowerCase().trim()] = cellV;
+          rowFormValues[lblLower] = cellV;
         }
       }
     }
@@ -1160,8 +1175,18 @@ export function parseSpreadsheetContent(
                   ? matchedOpt.label.trim()
                   : cellVal;
               rowFormValues[fieldId] = cellVal;
-              rowFormValues[fieldLabel] = cellVal;
-              rowFormValues[fieldLabel.toLowerCase()] = cellVal;
+              if (
+                typeof activeMapping.field.fieldKey === "string" &&
+                activeMapping.field.fieldKey.trim().length > 0
+              ) {
+                rowFormValues[activeMapping.field.fieldKey.trim()] = cellVal;
+                rowFormValues[activeMapping.field.fieldKey.trim().toLowerCase()] = cellVal;
+              }
+              const activeLblLower = fieldLabel.toLowerCase().trim();
+              if (activeLblLower.length > 0 && csvLabelCounts.get(activeLblLower) === 1) {
+                rowFormValues[fieldLabel] = cellVal;
+                rowFormValues[activeLblLower] = cellVal;
+              }
             } else {
               const allowedLabels = fieldOptions
                 .map((o) => (typeof o.label === "string" && o.label.length > 0 ? o.label : o.value))

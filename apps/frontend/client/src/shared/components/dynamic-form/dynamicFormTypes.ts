@@ -23,6 +23,7 @@ export interface EffectiveFieldState {
 export interface FieldDto {
   id?: string;
   fieldId?: string;
+  fieldKey?: string;
   label: string;
   fieldType?: string;
   type?: string;

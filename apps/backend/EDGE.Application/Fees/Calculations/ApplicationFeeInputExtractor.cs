@@ -273,6 +273,12 @@ public static class ApplicationFeeInputExtractor
                 rawById[fv.FieldId.ToString()] = val;
             }
 
+            var fieldKey = (fv.Field?.FieldKey ?? string.Empty).Trim();
+            if (!string.IsNullOrEmpty(fieldKey) && !rawByKey.ContainsKey(fieldKey))
+            {
+                rawByKey[fieldKey] = val;
+            }
+
             var label = (fv.Field?.Label ?? string.Empty).Trim();
             if (!string.IsNullOrEmpty(label) && !rawByKey.ContainsKey(label))
             {

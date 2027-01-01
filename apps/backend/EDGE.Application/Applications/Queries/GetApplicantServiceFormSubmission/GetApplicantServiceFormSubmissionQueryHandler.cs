@@ -186,6 +186,7 @@ public class GetApplicantServiceFormSubmissionQueryHandler : IRequestHandler<Get
                         return new ApplicationFormFieldValueDto
                         {
                             FieldId = projectedField.FieldId,
+                            FieldKey = projectedField.FieldKey,
                             Label = projectedField.Label,
                             Type = projectedField.Type,
                             IsRequired = projectedField.IsRequired,

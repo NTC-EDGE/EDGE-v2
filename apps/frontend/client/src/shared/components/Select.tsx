@@ -252,9 +252,13 @@ export function Select({
       )
     : baseListMaxHeight;
 
+  const trimmedValue = typeof value === 'string' ? value.trim() : '';
+  const hasSelectedValue = selectedOption !== undefined || trimmedValue.length > 0;
   const displayLabel =
     selectedOption !== undefined
       ? selectedOption.label
+      : trimmedValue.length > 0
+      ? trimmedValue
       : options.length === 0
       ? emptyText
       : placeholder;
@@ -378,7 +382,7 @@ export function Select({
             numberOfLines={1}
             style={[
               styles.valueText,
-              selectedOption === undefined ? styles.placeholderText : styles.selectedText,
+              !hasSelectedValue ? styles.placeholderText : styles.selectedText,
               disabled && styles.disabledText,
             ]}
           >

@@ -2,7 +2,7 @@
 
 import React from "react";
 import {
-  ArrowLeft, Eye, CheckCircle2, Loader2, Sparkles, Building2,
+  ArrowLeft, Eye, CheckCircle2, Loader2, Sparkles, Building2, Download,
   Save, RotateCcw, PanelLeftClose, PanelLeftOpen, PanelRightClose, PanelRightOpen,
 } from "lucide-react";
 import { FormSchema } from "../types";
@@ -21,6 +21,7 @@ export function BuilderTopToolbar(props: {
   onResetChanges: () => void;
   onOpenSaveConfirm: () => void;
   onPreview: () => void;
+  onOpenExport?: () => void;
 }) {
   const { activeForm, selectedVariant, isLeftPanelOpen, isRightPanelOpen, isSaving, isDirty } = props;
   return (
@@ -179,6 +180,18 @@ export function BuilderTopToolbar(props: {
             <Eye className="w-3.5 h-3.5" />
             Preview
           </button>
+
+          {props.onOpenExport && (
+            <button
+              type="button"
+              onClick={props.onOpenExport}
+              className="flex items-center gap-1.5 text-xs px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 font-medium transition-all"
+              title="Export this form or service variant as portable JSON"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export
+            </button>
+          )}
         </div>
       </div>
 

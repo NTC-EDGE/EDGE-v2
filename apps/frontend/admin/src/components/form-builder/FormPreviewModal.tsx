@@ -31,11 +31,25 @@ interface EffectivePreviewFieldState {
   disabled: boolean;
   required: boolean;
   isEvaluatorManaged: boolean;
+  isMasterPoolOnly?: boolean;
   disabledNotice?: string;
 }
 
-function evaluateDepRule(dep: FieldDependencyRule, formValues: Record<string, string>): boolean {
-  const parentVal = (formValues[dep.fieldId] ?? formValues[dep.fieldId.toLowerCase()] ?? "").trim();
+function evaluateDepRule(
+  dep: FieldDependencyRule,
+  formValues: Record<string, string>,
+  keyToFieldId?: ReadonlyMap<string, string>
+): boolean {
+  const refKey = (dep.fieldKey || dep.fieldId || "").trim();
+  const refLower = refKey.toLowerCase();
+  const mappedId = keyToFieldId?.get(refLower);
+  const parentVal = (
+    formValues[refKey] ??
+    formValues[refLower] ??
+    (mappedId ? formValues[mappedId] : undefined) ??
+    (dep.fieldId ? formValues[dep.fieldId] : undefined) ??
+    ""
+  ).trim();
   const targetVal = (dep.value ?? "").trim();
   const normParent = parentVal.toLowerCase();
   const normTarget = targetVal.toLowerCase();
@@ -63,21 +77,23 @@ function evaluateDepRule(dep: FieldDependencyRule, formValues: Record<string, st
 function evaluateDependencies(
   deps: FieldDependencyRule[] | undefined,
   combinator: "AND" | "OR" | undefined,
-  formValues: Record<string, string>
+  formValues: Record<string, string>,
+  keyToFieldId?: ReadonlyMap<string, string>
 ): boolean {
   if (!deps || deps.length === 0) return true;
   if (combinator === "OR") {
-    return deps.some((d) => evaluateDepRule(d, formValues));
+    return deps.some((d) => evaluateDepRule(d, formValues, keyToFieldId));
   }
   if (combinator === "AND") {
-    return deps.every((d) => evaluateDepRule(d, formValues));
+    return deps.every((d) => evaluateDepRule(d, formValues, keyToFieldId));
   }
   // Unspecified combinator: group multiple `equals` rules targeting the SAME parent field with OR
   const sameFieldEquals = new Map<string, FieldDependencyRule[]>();
   const standalone: FieldDependencyRule[] = [];
   for (const d of deps) {
-    if (d.operator === "equals" && d.fieldId.trim().length > 0) {
-      const k = d.fieldId.trim().toLowerCase();
+    const depRef = (d.fieldKey || d.fieldId || "").trim();
+    if (d.operator === "equals" && depRef.length > 0) {
+      const k = depRef.toLowerCase();
       const grp = sameFieldEquals.get(k) ?? [];
       grp.push(d);
       sameFieldEquals.set(k, grp);
@@ -86,9 +102,9 @@ function evaluateDependencies(
     }
   }
   for (const grp of sameFieldEquals.values()) {
-    if (!grp.some((d) => evaluateDepRule(d, formValues))) return false;
+    if (!grp.some((d) => evaluateDepRule(d, formValues, keyToFieldId))) return false;
   }
-  return standalone.every((d) => evaluateDepRule(d, formValues));
+  return standalone.every((d) => evaluateDepRule(d, formValues, keyToFieldId));
 }
 
 function evaluatePreviewFieldState(
@@ -97,7 +113,8 @@ function evaluatePreviewFieldState(
   role: PreviewRole,
   selectedVariant: string,
   applicantType: "all" | "individual" | "company",
-  formValues: Record<string, string>
+  formValues: Record<string, string>,
+  keyToFieldId?: ReadonlyMap<string, string>
 ): EffectivePreviewFieldState {
   if (field.type === "divider") {
     return { visible: true, disabled: false, required: false, isEvaluatorManaged: false };
@@ -111,7 +128,7 @@ function evaluatePreviewFieldState(
     if (applicantType !== "all" && cond.applicantTypes && cond.applicantTypes.length > 0) {
       if (!cond.applicantTypes.includes(applicantType)) return false;
     }
-    if (!evaluateDependencies(cond.fieldDependencies, cond.combinator, formValues)) {
+    if (!evaluateDependencies(cond.fieldDependencies, cond.combinator, formValues, keyToFieldId)) {
       return false;
     }
     return true;
@@ -123,6 +140,14 @@ function evaluatePreviewFieldState(
   if (!checkCondVisible(field)) {
     return { visible: false, disabled: false, required: false, isEvaluatorManaged: false };
   }
+
+  const ownCond: FieldCondition | undefined =
+    field.condition ?? (field.visibilityCondition ? parseFieldCondition(field.visibilityCondition) : undefined);
+  const isMasterPoolOnly =
+    selectedVariant === "ALL" &&
+    Array.isArray(ownCond?.variants) &&
+    ownCond.variants.length > 0 &&
+    ownCond.variants.every((v) => v.trim().toUpperCase() === "__NONE__");
 
   // Merge section accessPolicy and field accessPolicy (field overrides section, except evaluator_only on section hides on client)
   const effectivePolicy: FieldAccessPolicy | undefined =
@@ -176,7 +201,7 @@ function evaluatePreviewFieldState(
       rule.applicantTypes.length === 0 ||
       applicantType === "all" ||
       rule.applicantTypes.includes(applicantType);
-    const depMatch = evaluateDependencies(rule.fieldDependencies, rule.combinator, formValues);
+    const depMatch = evaluateDependencies(rule.fieldDependencies, rule.combinator, formValues, keyToFieldId);
     if (varMatch && appTypeMatch && depMatch) {
       if (rule.action === "hide") {
         visible = false;
@@ -199,7 +224,7 @@ function evaluatePreviewFieldState(
     }
   }
 
-  return { visible, disabled, required, isEvaluatorManaged, disabledNotice };
+  return { visible, disabled, required, isEvaluatorManaged, isMasterPoolOnly, disabledNotice };
 }
 
 interface PreviewFieldProps {
@@ -211,7 +236,7 @@ interface PreviewFieldProps {
 }
 
 function PreviewField({ field, value = "", onChange, effectiveState, role }: PreviewFieldProps) {
-  const { disabled, required, isEvaluatorManaged, disabledNotice } = effectiveState;
+  const { disabled, required, isEvaluatorManaged, isMasterPoolOnly, disabledNotice } = effectiveState;
 
   const labelEl = (
     <div className="flex flex-wrap items-center justify-between gap-1.5 mb-1.5">
@@ -219,18 +244,28 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
         {field.label}
         {required && <span className="text-rose-500 ml-1 font-bold">*</span>}
       </label>
-      {isEvaluatorManaged && role === "client" && (
-        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
-          <Lock className="w-2.5 h-2.5" />
-          For NTC Evaluator
-        </span>
-      )}
-      {isEvaluatorManaged && role === "evaluator" && (
-        <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border border-violet-300 dark:border-violet-700">
-          <ShieldCheck className="w-2.5 h-2.5" />
-          Evaluator Editable
-        </span>
-      )}
+      <div className="flex flex-wrap items-center gap-1">
+        {isMasterPoolOnly && (
+          <span
+            title="Stored in Master Pool only — not yet assigned to any Service Variant"
+            className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-600"
+          >
+            Master Pool
+          </span>
+        )}
+        {isEvaluatorManaged && role === "client" && (
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700">
+            <Lock className="w-2.5 h-2.5" />
+            For NTC Evaluator
+          </span>
+        )}
+        {isEvaluatorManaged && role === "evaluator" && (
+          <span className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border border-violet-300 dark:border-violet-700">
+            <ShieldCheck className="w-2.5 h-2.5" />
+            Evaluator Editable
+          </span>
+        )}
+      </div>
     </div>
   );
 
@@ -260,27 +295,37 @@ function PreviewField({ field, value = "", onChange, effectiveState, role }: Pre
         <h3 className="text-sm font-bold text-slate-900 dark:text-white uppercase tracking-wider">
           {field.sectionTitle || field.label}
         </h3>
-        {isEvaluatorManaged && (
-          <span
-            className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
-              role === "client"
-                ? "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700"
-                : "bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border-violet-300 dark:border-violet-700"
-            }`}
-          >
-            {role === "client" ? (
-              <>
-                <Lock className="w-2.5 h-2.5" />
-                Official Use Section (Locked)
-              </>
-            ) : (
-              <>
-                <ShieldCheck className="w-2.5 h-2.5" />
-                Evaluator Section
-              </>
-            )}
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-1">
+          {isMasterPoolOnly && (
+            <span
+              title="Stored in Master Pool only — not yet assigned to any Service Variant"
+              className="inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 border border-slate-300 dark:border-slate-600"
+            >
+              Master Pool
+            </span>
+          )}
+          {isEvaluatorManaged && (
+            <span
+              className={`inline-flex items-center gap-1 text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                role === "client"
+                  ? "bg-amber-100 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border-amber-300 dark:border-amber-700"
+                  : "bg-violet-100 dark:bg-violet-950/60 text-violet-800 dark:text-violet-300 border-violet-300 dark:border-violet-700"
+              }`}
+            >
+              {role === "client" ? (
+                <>
+                  <Lock className="w-2.5 h-2.5" />
+                  Official Use Section (Locked)
+                </>
+              ) : (
+                <>
+                  <ShieldCheck className="w-2.5 h-2.5" />
+                  Evaluator Section
+                </>
+              )}
+            </span>
+          )}
+        </div>
       </div>
     );
   }
@@ -918,6 +963,16 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
     Record<string, Array<{ instanceId: string; values: Record<string, string> }>>
   >({});
 
+  const keyToFieldId = React.useMemo(() => {
+    const map = new Map<string, string>();
+    for (const f of form.fields) {
+      if (typeof f.fieldKey === "string" && f.fieldKey.trim().length > 0) {
+        map.set(f.fieldKey.trim().toLowerCase(), f.id);
+      }
+    }
+    return map;
+  }, [form.fields]);
+
   const availableVariants = React.useMemo(() => {
     const all = collectAllFormVariants(form);
     return all.map((v) => v.name);
@@ -1012,7 +1067,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
             previewRole,
             selectedVariant,
             applicantType,
-            merged
+            merged,
+            keyToFieldId
           );
           if (!st.visible) {
             delete nextInst[sf.id];
@@ -1053,7 +1109,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
             previewRole,
             selectedVariant,
             applicantType,
-            next
+            next,
+            keyToFieldId
           );
           if (!st.visible) {
             delete next[resolved.id];
@@ -1124,7 +1181,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
           previewRole,
           selectedVariant,
           applicantType,
-          formValues
+          formValues,
+          keyToFieldId
         );
         currentGroup = {
           id: resolved.id,
@@ -1322,7 +1380,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                               previewRole,
                               selectedVariant,
                               applicantType,
-                              mergedVals
+                              mergedVals,
+                              keyToFieldId
                             ),
                           }))
                           .filter((item) => item.state.visible);
@@ -1408,7 +1467,8 @@ export function FormPreviewModal({ open, onOpenChange, form }: FormPreviewModalP
                       previewRole,
                       selectedVariant,
                       applicantType,
-                      formValues
+                      formValues,
+                      keyToFieldId
                     ),
                   }))
                   .filter((item) => item.state.visible);

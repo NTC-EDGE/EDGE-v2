@@ -18,6 +18,7 @@ export interface RulePredicateItem {
   source: RulePredicateSource;
   key?: string;
   fieldId?: string;
+  fieldKey?: string;
   columnKey?: string;
   operator: RulePredicateOperator;
   value?: string;
@@ -124,6 +125,7 @@ export function parseConditionsJson(rawJson: string | null | undefined): ParsedR
           : "signal";
       const key = typeof item.key === "string" ? item.key.trim() : undefined;
       const fieldId = typeof item.fieldId === "string" ? item.fieldId.trim() : undefined;
+      const fieldKey = typeof item.fieldKey === "string" ? item.fieldKey.trim() : undefined;
       const columnKey = typeof item.columnKey === "string" ? item.columnKey.trim() : undefined;
       const operator = parseOperator(item.operator);
       const value =
@@ -138,7 +140,7 @@ export function parseConditionsJson(rawJson: string | null | undefined): ParsedR
       const min = typeof item.min === "number" ? item.min : undefined;
       const max = typeof item.max === "number" ? item.max : undefined;
 
-      predicates.push({ source, key, fieldId, columnKey, operator, value, values, min, max });
+      predicates.push({ source, key, fieldId, fieldKey, columnKey, operator, value, values, min, max });
     }
 
     return { combinator: comb, predicates };
@@ -149,12 +151,15 @@ export function parseConditionsJson(rawJson: string | null | undefined): ParsedR
 
 export function serializeConditionsJson(parsed: ParsedRuleConditions): string {
   const cleanPredicates = parsed.predicates
-    .filter((p) => (p.source === "field" ? Boolean(p.fieldId || p.key) : Boolean(p.key)))
+    .filter((p) => (p.source === "field" ? Boolean(p.fieldKey || p.fieldId || p.key) : Boolean(p.key)))
     .map((p) => {
       const out: Record<string, unknown> = {
         source: p.source,
         operator: p.operator,
       };
+      if (p.source === "field" && p.fieldKey) {
+        out.fieldKey = p.fieldKey;
+      }
       if (p.source === "field" && p.fieldId) {
         out.fieldId = p.fieldId;
       }
@@ -226,8 +231,12 @@ export function formatPredicateBadge(
   fieldLabelMap?: ReadonlyMap<string, string>
 ): string {
   const baseLabel =
-    p.source === "field" && p.fieldId
-      ? fieldLabelMap?.get(p.fieldId) ?? p.key ?? "Form Field"
+    p.source === "field" && (p.fieldKey || p.fieldId)
+      ? (p.fieldKey ? fieldLabelMap?.get(p.fieldKey) ?? fieldLabelMap?.get(p.fieldKey.toLowerCase()) : undefined) ??
+        (p.fieldId ? fieldLabelMap?.get(p.fieldId) : undefined) ??
+        p.key ??
+        p.fieldKey ??
+        "Form Field"
       : CANONICAL_TECHNICAL_SIGNALS.find((s) => s.key === p.key)?.label ?? p.key ?? "Signal";
   const targetLabel =
     p.source === "field" && p.columnKey && p.columnKey.trim().length > 0

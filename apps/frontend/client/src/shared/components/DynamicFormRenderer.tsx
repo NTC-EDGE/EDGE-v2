@@ -38,6 +38,8 @@ import { usePermitServicesQuery } from "../../auth/Services/permits/hooks/usePer
 
 export type { DynamicFormRendererProps, FormDto, FormSectionDto, FieldDto } from "./dynamic-form/dynamicFormTypes";
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
   form,
   values = {},
@@ -256,6 +258,24 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
 
   const sections = form?.sections || [];
 
+  const schemaLabelCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const sec of sections) {
+      for (const sf of sec.fields || []) {
+        const lbl = (sf.label || "").toLowerCase().trim();
+        if (lbl.length > 0) {
+          counts.set(lbl, (counts.get(lbl) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [sections]);
+
+  const isUniqueSchemaLabel = (label: string | undefined): boolean => {
+    const lbl = (label || "").toLowerCase().trim();
+    return lbl.length > 0 && schemaLabelCounts.get(lbl) === 1;
+  };
+
   const hasSeparateOthersSpecField = sections.some((s) =>
     (s.fields || []).some((f) => {
       const id = (f.fieldId || f.id || "").toLowerCase();
@@ -368,13 +388,14 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     const isIntendedUseField = !isExplicitSelect && (fIdLower.includes("intendeduse") || labelLower.includes("intended use"));
     const isVasServicesField = !isExplicitSelect && (fIdLower.includes("valueaddedservices") || labelLower.includes("value added service"));
     const parsedFieldOptions = parseOptions(field);
-    const isSignature = rawType === "signature" || labelLower.includes("signature");
+    const isSignature = !isExplicitSelect && (rawType === "signature" || labelLower.includes("signature"));
     const isCheckbox =
-      rawType === "checkbox" ||
-      rawType === "checkbox_group" ||
-      rawType === "checkboxgroup" ||
-      rawType.includes("checkbox") ||
-      labelLower.includes("declare");
+      !isExplicitSelect &&
+      (rawType === "checkbox" ||
+        rawType === "checkbox_group" ||
+        rawType === "checkboxgroup" ||
+        rawType.includes("checkbox") ||
+        labelLower.includes("declare"));
     const isRadio =
       !isCheckbox &&
       (rawType === "radio" || rawType === "radio_group" || rawType.includes("radio"));
@@ -387,7 +408,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         (parsedFieldOptions.length > 0 && !isCheckbox) ||
         isDetailsServiceField ||
         isPermitTypeField);
-    const isDate = rawType === "date" || labelLower.includes("date");
+    const isDate = !isExplicitSelect && (rawType === "date" || labelLower.includes("date"));
     const isNumber =
       rawType === "number" ||
       labelLower.includes("power") ||
@@ -434,12 +455,18 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
 
     const activeValues = instanceCtx ? instanceCtx.instanceValues : values;
     const activeEvalContext = instanceCtx ? instanceCtx.instanceEvalContext : evaluationContext;
+    const fKeyTrimmed = typeof field.fieldKey === "string" ? field.fieldKey.trim() : "";
+    const fKeyLower = fKeyTrimmed.toLowerCase();
+    const isLabelUnique = isUniqueSchemaLabel(field.label);
     const rawStoredVal =
       (values && values[rawTargetId]) ||
       (values && values[fIdLower]) ||
       (values && field.id && (values[field.id] || values[field.id.toLowerCase()])) ||
       (values && field.fieldId && (values[field.fieldId] || values[field.fieldId.toLowerCase()])) ||
-      (values && field.label && (values[field.label] || values[labelLower])) ||
+      (values && fKeyTrimmed.length > 0 && (values[fKeyTrimmed] || values[fKeyLower])) ||
+      (isLabelUnique
+        ? values && field.label && (values[field.label] || values[labelLower])
+        : undefined) ||
       "";
     let val = instanceCtx
       ? getFieldInstanceValue(rawStoredVal, instanceCtx.index)
@@ -454,7 +481,10 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     const emitValueChange = (fId: string, fLbl: string, newValue: string) => {
       if (instanceCtx) {
         const storedForField =
-          values?.[fId] ?? values?.[fId.toLowerCase()] ?? values?.[fLbl] ?? "";
+          values?.[fId] ??
+          values?.[fId.toLowerCase()] ??
+          (isUniqueSchemaLabel(fLbl) ? values?.[fLbl] : undefined) ??
+          "";
         const encoded = setFieldInstanceValue(
           storedForField,
           instanceCtx.index,
@@ -585,7 +615,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         err={
           (instanceCtx ? errors?.[`${rawTargetId}__inst_${instanceCtx.index}`] : undefined) ||
           errors?.[rawTargetId] ||
-          errors?.[field.label] ||
+          (isLabelUnique ? errors?.[field.label] : undefined) ||
           (field.id !== undefined ? errors?.[field.id] : undefined) ||
           (field.fieldId !== undefined ? errors?.[field.fieldId] : undefined) ||
           (isIncidentOthersField ? errors?.["incident_others_specify"] : undefined) ||
@@ -637,9 +667,21 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
             onChange("incident_others_specify", fLbl, newValue);
           }
           if (isCheckbox || isRadio || isDropdown) {
-            const nextVals: Record<string, string> = { ...activeValues, [fId]: newValue, [fLbl]: newValue };
+            const nextVals: Record<string, string> = {
+              ...activeValues,
+              [fId]: newValue,
+              [fId.toLowerCase()]: newValue,
+              ...(isUniqueSchemaLabel(fLbl) ? { [fLbl]: newValue, [fLbl.toLowerCase()]: newValue } : {}),
+              ...(fKeyTrimmed.length > 0 ? { [fKeyTrimmed]: newValue, [fKeyLower]: newValue } : {}),
+            };
             const scopeSections = instanceCtx ? [section] : sections;
-            const staleFields = collectHiddenDependentFields(scopeSections, fId, nextVals, activeEvalContext);
+            const staleFields = collectHiddenDependentFields(
+              scopeSections,
+              fId,
+              nextVals,
+              activeEvalContext,
+              fKeyTrimmed || undefined
+            );
             for (const stale of staleFields) {
               emitValueChange(stale.fieldId, stale.label, "");
             }
@@ -651,14 +693,17 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
             const nextVals: Record<string, string> = {
               ...activeValues,
               [rawTargetId]: v,
-              [field.label]: v,
+              [fIdLower]: v,
+              ...(isLabelUnique ? { [field.label]: v, [labelLower]: v } : {}),
+              ...(fKeyTrimmed.length > 0 ? { [fKeyTrimmed]: v, [fKeyLower]: v } : {}),
             };
             const scopeSections = instanceCtx ? [section] : sections;
             const staleFields = collectHiddenDependentFields(
               scopeSections,
               rawTargetId,
               nextVals,
-              activeEvalContext
+              activeEvalContext,
+              fKeyTrimmed || undefined
             );
             for (const stale of staleFields) {
               emitValueChange(stale.fieldId, stale.label, "");
@@ -833,7 +878,11 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
             for (const rawField of rawFields) {
               const fid = rawField.fieldId || rawField.id || "";
               if (!fid) continue;
-              const existingRaw = values?.[fid] ?? values?.[fid.toLowerCase()] ?? values?.[rawField.label] ?? "";
+              const existingRaw =
+                values?.[fid] ??
+                values?.[fid.toLowerCase()] ??
+                (isUniqueSchemaLabel(rawField.label) ? values?.[rawField.label] : undefined) ??
+                "";
               onChange(fid, rawField.label, appendSectionInstance(existingRaw, instanceCount));
             }
           };
@@ -843,7 +892,11 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
             for (const rawField of rawFields) {
               const fid = rawField.fieldId || rawField.id || "";
               if (!fid) continue;
-              const existingRaw = values?.[fid] ?? values?.[fid.toLowerCase()] ?? values?.[rawField.label] ?? "";
+              const existingRaw =
+                values?.[fid] ??
+                values?.[fid.toLowerCase()] ??
+                (isUniqueSchemaLabel(rawField.label) ? values?.[rawField.label] : undefined) ??
+                "";
               onChange(fid, rawField.label, removeSectionInstance(existingRaw, removeIdx, instanceCount));
             }
           };

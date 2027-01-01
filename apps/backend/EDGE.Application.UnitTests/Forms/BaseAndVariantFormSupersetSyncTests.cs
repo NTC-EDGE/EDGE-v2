@@ -121,7 +121,7 @@ public class BaseAndVariantFormSupersetSyncTests
 
         var syncedVariantField = baseFields.First(f => f.FieldId == renewalExtraFieldId);
         syncedVariantField.Label.Should().Be("Renewal Logbook Reference No.");
-        syncedVariantField.VisibilityCondition.Should().Contain("Commercial ROC (Renewal)");
+        syncedVariantField.VisibilityCondition.Should().Contain(varRenewal.Id.ToString());
         FormRepository.IsConditionApplicableToVariant(syncedVariantField.VisibilityCondition, varRenewal).Should().BeTrue();
         FormRepository.IsConditionApplicableToVariant(syncedVariantField.VisibilityCondition, varNew).Should().BeFalse();
 
@@ -247,8 +247,10 @@ public class BaseAndVariantFormSupersetSyncTests
         var mockUow = new Mock<IUnitOfWork>();
         mockUow.Setup(u => u.SaveChangesAsync(It.IsAny<CancellationToken>())).ReturnsAsync(() => context.SaveChanges());
 
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Permits", Code = "PRM", Type = ServiceCategoryType.Permit };
         var serviceId = Guid.NewGuid();
-        context.Services.Add(new Service { Id = serviceId, Name = "Permits", Code = "NTC_1_09", Contract = "{}" });
+        context.ServiceCategories.Add(category);
+        context.Services.Add(new Service { Id = serviceId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "Permits", Code = "NTC_1_09", Contract = "{}" });
         context.ServiceVariants.Add(new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.New, Description = "Permit to Purchase" });
         await context.SaveChangesAsync();
 
@@ -274,15 +276,16 @@ public class BaseAndVariantFormSupersetSyncTests
             },
             "NTC 1-09", true, "NTC_1_09");
 
-        // 1. Deleting active Base Form used by Service Variants must be blocked
+        // 1. Deleting active Base Form used by Service Variants must still be blocked
         var deleteFormHandler = new DeleteFormCommandHandler(formRepo, mockUow.Object);
         var delFormRes = await deleteFormHandler.Handle(new DeleteFormCommand(baseFormId), CancellationToken.None);
         delFormRes.Succeeded.Should().BeFalse();
         delFormRes.Message.Should().Contain("Service Variant");
 
-        // 2. Deleting usedFieldId in All Sections must be blocked
+        // 2. Removing usedFieldId from Master ("All Sections & Fields") succeeds AND preserves usedFieldId on the connected variant!
+        var variantId = context.ServiceVariants.First().Id;
         var updateHandler = new UpdateFormCommandHandler(formRepo);
-        var badUpdateRes = await updateHandler.Handle(new UpdateFormCommand(
+        var removeFromMasterRes = await updateHandler.Handle(new UpdateFormCommand(
             baseFormId, serviceId, "1.0", false,
             new List<FormSectionDto>
             {
@@ -298,28 +301,184 @@ public class BaseAndVariantFormSupersetSyncTests
                 }
             }), CancellationToken.None);
 
-        badUpdateRes.Succeeded.Should().BeFalse();
-        badUpdateRes.Message.Should().Contain("Serial Number");
+        removeFromMasterRes.Succeeded.Should().BeTrue();
+        removeFromMasterRes.Data!.Sections[0].Fields.Should().ContainSingle(f => f.FieldId == unusedFieldId);
 
-        // 3. Deleting unusedFieldId (0 Service Variants use it) MUST succeed!
-        var goodUpdateRes = await updateHandler.Handle(new UpdateFormCommand(
+        // Connected service variant MUST still retain Serial Number (preserved via auto-materialization)!
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, new ContractFormValidator());
+        var variantRes = await getVarHandler.Handle(new GetFormByVariantIdQuery(variantId), CancellationToken.None);
+        variantRes.Succeeded.Should().BeTrue();
+        variantRes.Data!.Sections[0].Fields.Should().Contain(f => f.FieldId == usedFieldId);
+    }
+
+    [Fact]
+    public async Task MasterFieldsRepository_EndToEndScenario_MatchesIndependentServiceAndMasterSpec()
+    {
+        using var context = CreateDbContext();
+        var formRepo = new FormRepository(context);
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var contractValidator = new ContractFormValidator();
+        var saveVariantHandler = new SaveVariantFormCommandHandler(variantRepo, formRepo);
+        var updateHandler = new UpdateFormCommandHandler(formRepo, contractValidator);
+        var getByIdHandler = new GetFormByIdQueryHandler(formRepo, contractValidator);
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, contractValidator);
+
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licensing", Code = "LIC", Type = ServiceCategoryType.License };
+        var serviceId = Guid.NewGuid();
+        var service = new Service { Id = serviceId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "NTC 1", Code = "NTC_1_SPEC", Contract = "{}" };
+        var svc1 = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.New, Description = "Service 1" };
+        var svc2 = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.Renewal, Description = "Service 2" };
+        context.ServiceCategories.Add(category);
+        context.Services.Add(service);
+        context.ServiceVariants.AddRange(svc1, svc2);
+        await context.SaveChangesAsync();
+
+        // Initial setup: Master has 4 fields accessible to both Service 1 & Service 2
+        var f1 = Guid.NewGuid();
+        var f2 = Guid.NewGuid();
+        var f3 = Guid.NewGuid();
+        var f4 = Guid.NewGuid();
+        var baseFormId = Guid.NewGuid();
+
+        await formRepo.SaveFormStructureAsync(
             baseFormId, serviceId, "1.0", false,
             new List<FormSectionDto>
             {
                 new()
                 {
-                    Key = "equipment",
-                    Title = "Equipment Details",
+                    Key = "general",
+                    Title = "General Information",
                     OrderIndex = 0,
                     Fields = new List<FormFieldDto>
                     {
-                        new() { FieldId = usedFieldId, Label = "Serial Number", Type = "text", IsRequired = true, OrderIndex = 0 }
+                        new() { FieldId = f1, FieldKey = "field_1", Label = "Field 1", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = f2, FieldKey = "field_2", Label = "Field 2", Type = "text", IsRequired = false, OrderIndex = 1 },
+                        new() { FieldId = f3, FieldKey = "field_3", Label = "Field 3", Type = "text", IsRequired = false, OrderIndex = 2 },
+                        new() { FieldId = f4, FieldKey = "field_4", Label = "Field 4", Type = "text", IsRequired = false, OrderIndex = 3 },
                     }
                 }
-            }), CancellationToken.None);
+            },
+            "Form NTC 1", true, "NTC_1_SPEC");
 
-        goodUpdateRes.Succeeded.Should().BeTrue();
-        goodUpdateRes.Data!.Sections[0].Fields.Should().ContainSingle(f => f.FieldId == usedFieldId);
+        // Step 1: Service 1 removes f3 & f4 AND creates 2 new fields (s1NewA, s1NewB)
+        var s1NewA = Guid.NewGuid();
+        var s1NewB = Guid.NewGuid();
+        var s1Save = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            svc1.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1, FieldKey = "field_1", Label = "Field 1", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = f2, FieldKey = "field_2", Label = "Field 2", Type = "text", IsRequired = false, OrderIndex = 1 },
+                        new() { FieldId = s1NewA, FieldKey = "svc1_new_a", Label = "Service 1 New A", Type = "text", IsRequired = false, OrderIndex = 2 },
+                        new() { FieldId = s1NewB, FieldKey = "svc1_new_b", Label = "Service 1 New B", Type = "text", IsRequired = false, OrderIndex = 3 },
+                    }
+                }
+            },
+            "Service 1 Form", "1.0", true), CancellationToken.None);
+        s1Save.Succeeded.Should().BeTrue();
+
+        // Master now has 6 fields (f1..f4 + s1NewA + s1NewB); f3 & f4 were NOT deleted from Master!
+        var masterAfterS1 = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        masterAfterS1.Data!.Sections[0].Fields.Should().HaveCount(6);
+
+        // Service 2 does NOT automatically receive s1NewA / s1NewB; it still has its 4 initial fields
+        var svc2Before = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc2.Id), CancellationToken.None);
+        svc2Before.Data!.Sections[0].Fields.Select(x => x.FieldId).Should().BeEquivalentTo(new[] { f1, f2, f3, f4 });
+
+        // Step 2: Admin adds a brand-new Master-only field (masterPoolField with variants: ["__NONE__"])
+        var masterPoolField = Guid.NewGuid();
+        var currentMasterFields = masterAfterS1.Data.Sections[0].Fields.ToList();
+        currentMasterFields.Add(new FormFieldDto
+        {
+            FieldId = masterPoolField,
+            FieldKey = "master_pool_field",
+            Label = "Master Pool Field",
+            Type = "text",
+            IsRequired = false,
+            OrderIndex = currentMasterFields.Count,
+            VisibilityCondition = "{\"variants\":[\"__NONE__\"]}"
+        });
+        var masterAddRes = await updateHandler.Handle(new UpdateFormCommand(
+            baseFormId, serviceId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new() { Key = "general", Title = "General Information", OrderIndex = 0, Fields = currentMasterFields }
+            },
+            "Form NTC 1", true, "NTC_1_SPEC"), CancellationToken.None);
+        masterAddRes.Succeeded.Should().BeTrue();
+
+        // Newly added Master field must NOT automatically appear in Service 1 OR Service 2!
+        var svc1AfterMasterAdd = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc1.Id), CancellationToken.None);
+        var svc2AfterMasterAdd = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc2.Id), CancellationToken.None);
+        svc1AfterMasterAdd.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == masterPoolField);
+        svc2AfterMasterAdd.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == masterPoolField);
+
+        // Step 3: Service 1 restores previously removed field f3 AND manually adds masterPoolField (reusing canonical FieldId!)
+        var s1RestoreRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            svc1.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1, FieldKey = "field_1", Label = "Field 1", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = f2, FieldKey = "field_2", Label = "Field 2", Type = "text", IsRequired = false, OrderIndex = 1 },
+                        new() { FieldId = f3, FieldKey = "field_3", Label = "Field 3", Type = "text", IsRequired = false, OrderIndex = 2 },
+                        new() { FieldId = s1NewA, FieldKey = "svc1_new_a", Label = "Service 1 New A", Type = "text", IsRequired = false, OrderIndex = 3 },
+                        new() { FieldId = s1NewB, FieldKey = "svc1_new_b", Label = "Service 1 New B", Type = "text", IsRequired = false, OrderIndex = 4 },
+                        new() { FieldId = masterPoolField, FieldKey = "master_pool_field", Label = "Master Pool Field", Type = "text", IsRequired = false, OrderIndex = 5 },
+                    }
+                }
+            },
+            "Service 1 Form", "1.0", true), CancellationToken.None);
+        s1RestoreRes.Succeeded.Should().BeTrue();
+        // Service 2 STILL does not auto-receive masterPoolField!
+        var svc2AfterS1Restore = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc2.Id), CancellationToken.None);
+        svc2AfterS1Restore.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == masterPoolField);
+
+        // Step 4: Admin deletes f2 from Master -> Master drops f2, BOTH Service 1 (customized) & Service 2 (non-customized) KEEP f2!
+        var masterNow = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        var masterWithoutF2 = masterNow.Data!.Sections[0].Fields.Where(x => x.FieldId != f2).ToList();
+        var delFromMasterRes = await updateHandler.Handle(new UpdateFormCommand(
+            baseFormId, serviceId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new() { Key = "general", Title = "General Information", OrderIndex = 0, Fields = masterWithoutF2 }
+            },
+            "Form NTC 1", true, "NTC_1_SPEC"), CancellationToken.None);
+        delFromMasterRes.Succeeded.Should().BeTrue();
+
+        var masterAfterDel = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        masterAfterDel.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == f2);
+
+        var svc1AfterMasterDel = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc1.Id), CancellationToken.None);
+        var svc2AfterMasterDel = await getVarHandler.Handle(new GetFormByVariantIdQuery(svc2.Id), CancellationToken.None);
+        svc1AfterMasterDel.Data!.Sections[0].Fields.Should().Contain(f => f.FieldId == f2);
+        svc2AfterMasterDel.Data!.Sections[0].Fields.Should().Contain(f => f.FieldId == f2);
+
+        // Step 5: Service 1 later edits & saves its form (still containing f2) -> f2 MUST NOT be resurrected back into Master!
+        var s1LaterSave = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            svc1.Id,
+            svc1AfterMasterDel.Data.Sections,
+            "Service 1 Form", "1.0", true), CancellationToken.None);
+        s1LaterSave.Succeeded.Should().BeTrue();
+
+        var masterFinal = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        masterFinal.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == f2, "saving a service that still uses a master-deleted field must not resurrect it into Master");
     }
 
     [Fact]
@@ -761,5 +920,789 @@ public class BaseAndVariantFormSupersetSyncTests
         var reloadedVariant = await formRepo.GetActiveVariantFormAsync(varNew.Id, CancellationToken.None);
         reloadedVariant!.Sections.SelectMany(s => s.SectionFields).Select(sf => sf.FieldId)
             .Should().Contain(new[] { parentDropdownId, rep1Id, rep2Id });
+    }
+
+    [Fact]
+    public async Task PermitNumber_RemovedInVariant2_StaysRemovedAfterSharedPropagation_AndCanBeRestoredWithSameFieldKey()
+    {
+        using var context = CreateDbContext();
+        var formRepo = new FormRepository(context);
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var contractValidator = new ContractFormValidator();
+
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Permits", Code = "PRM", Type = ServiceCategoryType.Permit };
+        var serviceId = Guid.NewGuid();
+        var service = new Service { Id = serviceId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "Radio Permit", Code = "NTC_PERMIT", Contract = "{}" };
+        var var1 = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.New, Description = "Radio Permit" };
+        var var2 = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.Renewal, Description = "Radio Permit" };
+        var var3 = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Type = ServiceVariantType.Modification, Description = "Radio Permit" };
+
+        context.ServiceCategories.Add(category);
+        context.Services.Add(service);
+        context.ServiceVariants.AddRange(var1, var2, var3);
+        await context.SaveChangesAsync();
+
+        var applicantNameId = Guid.NewGuid();
+        var permitNumberId = Guid.NewGuid();
+        var baseFormId = Guid.NewGuid();
+
+        await formRepo.SaveFormStructureAsync(
+            baseFormId, serviceId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = permitNumberId, FieldKey = "permit_number", Label = "Permit Number", Type = "text", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit Form", true, "NTC_PERMIT");
+
+        var saveVariantHandler = new SaveVariantFormCommandHandler(variantRepo, formRepo);
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, contractValidator);
+        var getByIdHandler = new GetFormByIdQueryHandler(formRepo, contractValidator);
+
+        // Customize Variant 3 so it has its own active variant form containing Permit Number
+        var v3Initial = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            var3.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = permitNumberId, FieldKey = "permit_number", Label = "Permit Number", Type = "text", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit (Modification) Form", "1.0", true), CancellationToken.None);
+        v3Initial.Succeeded.Should().BeTrue();
+
+        // Step 1: Variant 2 deletes Permit Number -> removed in Variant 2, kept in Variant 1, Variant 3, and Master
+        var v2RemoveRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            var2.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 }
+                    }
+                }
+            },
+            "Radio Permit (Renewal) Form", "1.0", true), CancellationToken.None);
+        v2RemoveRes.Succeeded.Should().BeTrue();
+
+        var v2AfterRemove = await getVarHandler.Handle(new GetFormByVariantIdQuery(var2.Id), CancellationToken.None);
+        v2AfterRemove.Data!.Sections[0].Fields.Should().NotContain(f => f.FieldId == permitNumberId);
+
+        var masterAfterV2Remove = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        var masterPermitField = masterAfterV2Remove.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId);
+        masterPermitField.VisibilityCondition.Should().Contain("excludedVariants");
+
+        // Step 2: Variant 1 edits Permit Number locally (PropagateToAllVariants = false) -> isolated to Variant 1 only
+        var v1LocalEdit = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            var1.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = permitNumberId, FieldKey = "permit_number", Label = "V1 Local Permit No.", Type = "text", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit (New) Form", "1.0", true, null, false, PropagateToAllVariants: false), CancellationToken.None);
+        v1LocalEdit.Succeeded.Should().BeTrue();
+
+        var v1LoadedLocal = await getVarHandler.Handle(new GetFormByVariantIdQuery(var1.Id), CancellationToken.None);
+        v1LoadedLocal.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId).Label.Should().Be("V1 Local Permit No.");
+
+        var v3AfterV1Local = await getVarHandler.Handle(new GetFormByVariantIdQuery(var3.Id), CancellationToken.None);
+        v3AfterV1Local.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId).Label.Should().Be("Permit Number");
+
+        // Step 3: Variant 1 edits Permit Number with PropagateToAllVariants = true -> updates Master, V1, and V3,
+        // while Variant 2 MUST STILL NOT HAVE Permit Number!
+        var v1PropagateEdit = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            var1.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = permitNumberId, FieldKey = "permit_number", Label = "Official Permit Number", Type = "text", IsRequired = false, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit (New) Form", "1.0", true, null, false, PropagateToAllVariants: true), CancellationToken.None);
+        v1PropagateEdit.Succeeded.Should().BeTrue();
+
+        var masterAfterPropagate = await getByIdHandler.Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        var masterPermitAfter = masterAfterPropagate.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId);
+        masterPermitAfter.Label.Should().Be("Official Permit Number");
+        masterPermitAfter.IsRequired.Should().BeFalse();
+        masterPermitAfter.FieldKey.Should().Be("permit_number");
+
+        var v3AfterPropagate = await getVarHandler.Handle(new GetFormByVariantIdQuery(var3.Id), CancellationToken.None);
+        var v3PermitAfter = v3AfterPropagate.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId);
+        v3PermitAfter.Label.Should().Be("Official Permit Number");
+        v3PermitAfter.IsRequired.Should().BeFalse();
+
+        var v2AfterPropagate = await getVarHandler.Handle(new GetFormByVariantIdQuery(var2.Id), CancellationToken.None);
+        v2AfterPropagate.Data!.Sections[0].Fields.Should().NotContain(
+            f => f.FieldId == permitNumberId,
+            "propagating shared field edits must never re-add a field into a variant that removed it");
+
+        // Step 4: Admin restores Permit Number back to Variant 2 -> same FieldId and FieldKey persist!
+        var v2RestoreRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            var2.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General Information",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = applicantNameId, FieldKey = "applicant_name", Label = "Applicant Name", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = permitNumberId, FieldKey = "permit_number", Label = "Official Permit Number", Type = "text", IsRequired = false, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit (Renewal) Form", "1.0", true), CancellationToken.None);
+        v2RestoreRes.Succeeded.Should().BeTrue();
+
+        var v2Restored = await getVarHandler.Handle(new GetFormByVariantIdQuery(var2.Id), CancellationToken.None);
+        var v2PermitRestored = v2Restored.Data!.Sections[0].Fields.Single(f => f.FieldId == permitNumberId);
+        v2PermitRestored.FieldKey.Should().Be("permit_number");
+        v2PermitRestored.Label.Should().Be("Official Permit Number");
+    }
+
+    [Fact]
+    public async Task Ntc121_IdenticallyNamedVariantsAcrossServices_AreCompletelyIsolated_OnEditDeleteAndRestore()
+    {
+        using var context = CreateDbContext();
+        var formRepo = new FormRepository(context);
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var contractValidator = new ContractFormValidator();
+
+        var catCert = new ServiceCategory { Id = Guid.NewGuid(), Name = "Certificates", Code = "CERT", Type = ServiceCategoryType.Certificate };
+        var catPerm = new ServiceCategory { Id = Guid.NewGuid(), Name = "Permits", Code = "PRM", Type = ServiceCategoryType.Permit };
+        var catLic = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licenses", Code = "LIC", Type = ServiceCategoryType.License };
+
+        // Use the actual canonical NTC 1-21 service IDs from FormRepository.ServiceToCanonicalServiceMap
+        var svcCertCopyId = Guid.Parse("50000000-0000-0000-0000-000000000021");
+        var svcPermCopyId = Guid.Parse("50000000-0000-0000-0000-000000000066");
+        var svcLicCopyId = Guid.Parse("50000000-0000-0000-0000-000000000076");
+
+        var svcCert = new Service { Id = svcCertCopyId, ServiceCategoryId = catCert.Id, ServiceCategory = catCert, Name = "COPY OF CERTIFICATES", Code = "NTC_1_21", Contract = "{}" };
+        var svcPerm = new Service { Id = svcPermCopyId, ServiceCategoryId = catPerm.Id, ServiceCategory = catPerm, Name = "COPY OF PERMITS", Code = "NTC_COPY_PERMITS", Contract = "{}" };
+        var svcLic = new Service { Id = svcLicCopyId, ServiceCategoryId = catLic.Id, ServiceCategory = catLic, Name = "COPY OF LICENSES", Code = "NTC_COPY_LICENSES", Contract = "{}" };
+
+        // All 3 services have IDENTICAL Description="Certified True Copy" and Type=NA!
+        var varCertTrueCopy = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcCertCopyId, Service = svcCert, Type = ServiceVariantType.NA, Description = "Certified True Copy" };
+        var varPermTrueCopy = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcPermCopyId, Service = svcPerm, Type = ServiceVariantType.NA, Description = "Certified True Copy" };
+        var varLicTrueCopy = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcLicCopyId, Service = svcLic, Type = ServiceVariantType.NA, Description = "Certified True Copy" };
+
+        context.ServiceCategories.AddRange(catCert, catPerm, catLic);
+        context.Services.AddRange(svcCert, svcPerm, svcLic);
+        context.ServiceVariants.AddRange(varCertTrueCopy, varPermTrueCopy, varLicTrueCopy);
+        await context.SaveChangesAsync();
+
+        var docNoFieldId = Guid.NewGuid();
+        var circumstancesFieldId = Guid.NewGuid();
+        var baseFormId = Guid.NewGuid();
+
+        await formRepo.SaveFormStructureAsync(
+            baseFormId, svcCertCopyId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "Document Details",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = docNoFieldId, FieldKey = "document_no", Label = "Permit / License / Certificate No.", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = circumstancesFieldId, FieldKey = "circumstances", Label = "Circumstances", Type = "textarea", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "NTC 1-21: Certified True Copy / Duplicate Copy", true, "NTC_1_21");
+
+        var saveVariantHandler = new SaveVariantFormCommandHandler(variantRepo, formRepo);
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, contractValidator);
+
+        // 1. Edit License (VarLicTrueCopy): rename docNo -> "License Number", remove circumstances, add License-only field
+        var licenseOnlyFieldId = Guid.NewGuid();
+        var licSaveRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            varLicTrueCopy.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "Document Details",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = docNoFieldId, FieldKey = "document_no", Label = "License Number", Type = "text", IsRequired = false, OrderIndex = 0 },
+                        new() { FieldId = licenseOnlyFieldId, FieldKey = "license_call_sign", Label = "License Call Sign", Type = "text", IsRequired = false, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Certified True Copy (Licenses) Form", "1.0", true, null, false, PropagateToAllVariants: false), CancellationToken.None);
+        licSaveRes.Succeeded.Should().BeTrue();
+
+        // 2. Certificates (VarCertTrueCopy) MUST remain 100% untouched!
+        var certLoaded = await getVarHandler.Handle(new GetFormByVariantIdQuery(varCertTrueCopy.Id), CancellationToken.None);
+        certLoaded.Succeeded.Should().BeTrue();
+        var certFields = certLoaded.Data!.Sections.SelectMany(s => s.Fields).ToList();
+        certFields.Single(f => f.FieldId == docNoFieldId).Label.Should().Be("Permit / License / Certificate No.");
+        certFields.Single(f => f.FieldId == docNoFieldId).IsRequired.Should().BeTrue();
+        certFields.Should().Contain(f => f.FieldId == circumstancesFieldId, "removing Circumstances in Licenses must NOT exclude it in Certificates");
+        certFields.Should().NotContain(f => f.FieldId == licenseOnlyFieldId, "adding a field in Licenses must NOT appear in Certificates");
+
+        // 3. Permits (VarPermitTrueCopy) MUST also remain 100% untouched!
+        var permLoaded = await getVarHandler.Handle(new GetFormByVariantIdQuery(varPermTrueCopy.Id), CancellationToken.None);
+        permLoaded.Succeeded.Should().BeTrue();
+        var permFields = permLoaded.Data!.Sections.SelectMany(s => s.Fields).ToList();
+        permFields.Single(f => f.FieldId == docNoFieldId).Label.Should().Be("Permit / License / Certificate No.");
+        permFields.Should().Contain(f => f.FieldId == circumstancesFieldId);
+        permFields.Should().NotContain(f => f.FieldId == licenseOnlyFieldId);
+
+        // 4. Customize Certificates independently -> "Certificate Number", then revert Licenses -> Certificates keeps its custom label!
+        var certSaveRes = await saveVariantHandler.Handle(new SaveVariantFormCommand(
+            varCertTrueCopy.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "Document Details",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = docNoFieldId, FieldKey = "document_no", Label = "Certificate Number", Type = "text", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = circumstancesFieldId, FieldKey = "circumstances", Label = "Circumstances", Type = "textarea", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Certified True Copy (Certificates) Form", "1.0", true, null, false, PropagateToAllVariants: false), CancellationToken.None);
+        certSaveRes.Succeeded.Should().BeTrue();
+
+        var reverted = await formRepo.RevertVariantFormAsync(varLicTrueCopy.Id, CancellationToken.None);
+        reverted.Should().BeTrue();
+
+        var certAfterLicRevert = await getVarHandler.Handle(new GetFormByVariantIdQuery(varCertTrueCopy.Id), CancellationToken.None);
+        certAfterLicRevert.Data!.Sections[0].Fields.Single(f => f.FieldId == docNoFieldId).Label
+            .Should().Be("Certificate Number", "reverting Licenses must not wipe Certificates' custom override");
+
+        var licAfterRevert = await getVarHandler.Handle(new GetFormByVariantIdQuery(varLicTrueCopy.Id), CancellationToken.None);
+        var licFieldsAfterRevert = licAfterRevert.Data!.Sections.SelectMany(s => s.Fields).ToList();
+        licFieldsAfterRevert.Single(f => f.FieldId == docNoFieldId).Label.Should().Be("Permit / License / Certificate No.");
+        licFieldsAfterRevert.Should().Contain(f => f.FieldId == circumstancesFieldId);
+    }
+
+    [Fact]
+    public void AllMultiServiceAndSubstringVariantPairs_NeverCrossMatchOrLeakOverrides()
+    {
+        // NTC 1-18: MOBILE PHONES vs NON-MOBILE PHONES
+        var cpeMobileNew = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.New, Description = "MOBILE PHONES" };
+        var cpeNonMobileNew = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.New, Description = "NON-MOBILE PHONES" };
+        FormFieldDto.MatchesServiceVariant("MOBILE PHONES (New)", cpeNonMobileNew).Should().BeFalse();
+        FormRepository.VariantRuleMatchesVariant("MOBILE PHONES (New)", cpeNonMobileNew).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("MOBILE PHONES (New)", cpeMobileNew).Should().BeTrue();
+
+        // NTC 1-18: Dealer Permit across Equipment vs Mobile Phone services
+        var svcEquip = new Service { Id = Guid.NewGuid(), Name = "PERMITS FOR RADIO COMMUNICATIONS EQUIPMENT", Code = "NTC_EQUIP_PERMITS" };
+        var svcMp = new Service { Id = Guid.NewGuid(), Name = "PERMITS FOR MOBILE PHONE", Code = "NTC_MP_PERMITS" };
+        var varEquipDealerNew = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcEquip.Id, Service = svcEquip, Type = ServiceVariantType.New, Description = "Dealer Permit" };
+        var varMpDealerNew = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcMp.Id, Service = svcMp, Type = ServiceVariantType.New, Description = "Dealer Permit" };
+        FormFieldDto.MatchesServiceVariant(varEquipDealerNew.Id.ToString(), varMpDealerNew).Should().BeFalse();
+        FormRepository.VariantRuleMatchesVariant(varEquipDealerNew.Id.ToString(), varMpDealerNew).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("Dealer Permit (New) — RADIO COMMUNICATIONS EQUIPMENT", varMpDealerNew).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("Dealer Permit (New) — MOBILE PHONE", varMpDealerNew).Should().BeTrue();
+
+        // NTC 1-11: Radio Station License (FLM) vs Radio Station License - Microwave
+        var rslFlmRen = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.Renewal, Description = "Radio Station License" };
+        var rslMicroRen = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.Renewal, Description = "Radio Station License - Microwave" };
+        FormFieldDto.MatchesServiceVariant("Radio Station License (Renewal)", rslMicroRen).Should().BeFalse();
+        FormRepository.VariantRuleMatchesVariant("Radio Station License (Renewal)", rslMicroRen).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("Radio Station License (Renewal)", rslFlmRen).Should().BeTrue();
+
+        // NTC 1-22: TVRO Commercial vs Non-Commercial
+        var tvroComm = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.NA, Description = "TVRO Registration Certificate (Commercial)" };
+        var tvroNonComm = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.NA, Description = "TVRO Registration Certificate (Non-Commercial)" };
+        FormFieldDto.MatchesServiceVariant("TVRO Registration Certificate (Commercial)", tvroNonComm).Should().BeFalse();
+        FormRepository.VariantRuleMatchesVariant("TVRO Registration Certificate (Commercial)", tvroNonComm).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("TVRO Registration Certificate (Commercial)", tvroComm).Should().BeTrue();
+
+        // NTC 1-03: Amateur Radio Station License vs Lifetime Amateur Radio Station License for Class A
+        var amaRslNew = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.New, Description = "Amateur Radio Station License" };
+        var amaLifeNew = new ServiceVariant { Id = Guid.NewGuid(), Type = ServiceVariantType.New, Description = "Lifetime Amateur Radio Station License for Class A" };
+        FormFieldDto.MatchesServiceVariant("Amateur Radio Station License (New)", amaLifeNew).Should().BeFalse();
+        FormRepository.VariantRuleMatchesVariant("Amateur Radio Station License (New)", amaLifeNew).Should().BeFalse();
+        FormFieldDto.MatchesServiceVariant("Amateur Radio Station License (New)", amaRslNew).Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task RadioStationLicense_StationClassBranches_AutoHealLegacyNoneMarkersAndStripStaleEmbeddedConditionsOnClient()
+    {
+        using var context = CreateDbContext();
+        var formRepo = new FormRepository(context);
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var contractValidator = new ContractFormValidator();
+
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licensing", Code = "LIC", Type = ServiceCategoryType.License };
+        var serviceId = Guid.NewGuid();
+        var service = new Service { Id = serviceId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "Radio Station License", Code = "NTC_1_11", Contract = "{}" };
+        var varNew = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Service = service, Type = ServiceVariantType.New, Description = "Radio Station License" };
+        var varRenewal = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Service = service, Type = ServiceVariantType.Renewal, Description = "Radio Station License" };
+
+        context.ServiceCategories.Add(category);
+        context.Services.Add(service);
+        context.ServiceVariants.AddRange(varNew, varRenewal);
+        await context.SaveChangesAsync();
+
+        var baseFormId = Guid.NewGuid();
+        var stationClassId = Guid.NewGuid();
+        var branch1StarterId = Guid.NewGuid();
+        var branch1ExtraChildId = Guid.NewGuid();
+        var branch2LinkedFieldId = Guid.NewGuid();
+        var branch3LinkedSecFieldId = Guid.NewGuid();
+        var standaloneMasterPoolId = Guid.NewGuid();
+
+        // Seed an ALREADY-BROKEN legacy Base Form directly into the DB (bypassing SaveFormStructureAsync)
+        // to simulate existing Radio Station License forms saved before this fix!
+        var baseForm = new Form
+        {
+            Id = baseFormId,
+            Key = "NTC_1_11",
+            ServiceId = serviceId,
+            Name = "Radio Station License",
+            Version = "1.0",
+            IsActive = true,
+            IsDeleted = false,
+            CreatedAt = DateTime.UtcNow,
+            LastModifiedAt = DateTime.UtcNow
+        };
+        var fStationClass = new Field
+        {
+            Id = stationClassId,
+            FieldKey = "station_class",
+            Label = "Station Class",
+            FieldType = "select",
+            ValidationRules = "{\"options\":[{\"id\":\"o1\",\"label\":\"Fixed\",\"value\":\"Fixed\"},{\"id\":\"o2\",\"label\":\"Land Mobile\",\"value\":\"Land Mobile\"},{\"id\":\"o3\",\"label\":\"Base\",\"value\":\"Base\"}]}"
+        };
+        var fBranch1Starter = new Field
+        {
+            Id = branch1StarterId,
+            FieldKey = "fixed_coordinates",
+            Label = "Fixed Coordinates",
+            FieldType = "text",
+            // Stale embedded validationRules.condition from an earlier variant or __NONE__
+            ValidationRules = "{\"condition\":{\"variants\":[\"__NONE__\"]},\"sectionVisibilityCondition\":\"{\\\"variants\\\":[\\\"__NONE__\\\"]}\"}"
+        };
+        var fBranch1ExtraChild = new Field
+        {
+            Id = branch1ExtraChildId,
+            FieldKey = "fixed_antenna_height",
+            Label = "Antenna Height",
+            FieldType = "number",
+            ValidationRules = "{\"condition\":{\"variants\":[\"__NONE__\"]}}"
+        };
+        var fBranch2Linked = new Field
+        {
+            Id = branch2LinkedFieldId,
+            FieldKey = "mobile_unit_count",
+            Label = "Mobile Unit Count",
+            FieldType = "number",
+            ValidationRules = "{\"condition\":{\"variants\":[\"__NONE__\"],\"fieldDependencies\":[{\"fieldKey\":\"station_class\",\"operator\":\"equals\",\"value\":\"Land Mobile\"}]}}"
+        };
+        var fBranch3SecField = new Field
+        {
+            Id = branch3LinkedSecFieldId,
+            FieldKey = "base_call_sign",
+            Label = "Base Call Sign",
+            FieldType = "text",
+            ValidationRules = "{\"condition\":{\"variants\":[\"__NONE__\"]}}"
+        };
+        var fStandalonePool = new Field
+        {
+            Id = standaloneMasterPoolId,
+            FieldKey = "unused_master_pool_field",
+            Label = "Unused Master Pool Field",
+            FieldType = "text",
+            ValidationRules = "{\"condition\":{\"variants\":[\"__NONE__\"]}}"
+        };
+
+        var secMain = new FormSection
+        {
+            Id = Guid.NewGuid(),
+            FormId = baseFormId,
+            Key = "station_details",
+            Title = "Station Details",
+            OrderIndex = 0
+        };
+        var secBranch1 = new FormSection
+        {
+            Id = Guid.NewGuid(),
+            FormId = baseFormId,
+            Key = "fixed_branch_details",
+            Title = "Fixed Station Details",
+            OrderIndex = 1,
+            MetadataJson = "{\"visibilityCondition\":\"{\\\"fieldDependencies\\\":[{\\\"fieldKey\\\":\\\"station_class\\\",\\\"operator\\\":\\\"equals\\\",\\\"value\\\":\\\"Fixed\\\"}]}\"}"
+        };
+        var secBranch3 = new FormSection
+        {
+            Id = Guid.NewGuid(),
+            FormId = baseFormId,
+            Key = "base_branch_details",
+            Title = "Base Station Details",
+            OrderIndex = 2,
+            // Linked Master Pool section retaining variants: ["__NONE__"] alongside fieldDependencies!
+            MetadataJson = "{\"visibilityCondition\":\"{\\\"variants\\\":[\\\"__NONE__\\\"],\\\"fieldDependencies\\\":[{\\\"fieldKey\\\":\\\"station_class\\\",\\\"operator\\\":\\\"equals\\\",\\\"value\\\":\\\"Base\\\"}]}\"}"
+        };
+
+        context.Forms.Add(baseForm);
+        context.Fields.AddRange(fStationClass, fBranch1Starter, fBranch1ExtraChild, fBranch2Linked, fBranch3SecField, fStandalonePool);
+        context.FormSections.AddRange(secMain, secBranch1, secBranch3);
+        context.SectionFields.AddRange(
+            new SectionField { FormSectionId = secMain.Id, FieldId = stationClassId, OrderIndex = 0, IsRequired = true },
+            // Linked Existing Master Pool field with variants:["__NONE__"] + fieldDependencies
+            new SectionField { FormSectionId = secMain.Id, FieldId = branch2LinkedFieldId, OrderIndex = 1, VisibilityCondition = "{\"variants\":[\"__NONE__\"],\"fieldDependencies\":[{\"fieldKey\":\"station_class\",\"operator\":\"equals\",\"value\":\"Land Mobile\"}]}" },
+            // Standalone Master Pool field with NO fieldDependencies -> MUST stay excluded!
+            new SectionField { FormSectionId = secMain.Id, FieldId = standaloneMasterPoolId, OrderIndex = 2, VisibilityCondition = "{\"variants\":[\"__NONE__\"]}" },
+            // Branch 1 section: starter field + palette-added child accidentally tagged __NONE__
+            new SectionField { FormSectionId = secBranch1.Id, FieldId = branch1StarterId, OrderIndex = 0 },
+            new SectionField { FormSectionId = secBranch1.Id, FieldId = branch1ExtraChildId, OrderIndex = 1, VisibilityCondition = "{\"variants\":[\"__NONE__\"]}" },
+            // Branch 3 section: child field also accidentally tagged __NONE__
+            new SectionField { FormSectionId = secBranch3.Id, FieldId = branch3LinkedSecFieldId, OrderIndex = 0, VisibilityCondition = "{\"variants\":[\"__NONE__\"]}" }
+        );
+        await context.SaveChangesAsync();
+
+        // 1. Client loads Variant (New) WITHOUT even re-saving the broken Base Form!
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, contractValidator);
+        var clientRes = await getVarHandler.Handle(new GetFormByVariantIdQuery(varNew.Id), CancellationToken.None);
+
+        clientRes.Succeeded.Should().BeTrue();
+        var clientSections = clientRes.Data!.Sections;
+        var clientFields = clientSections.SelectMany(s => s.Fields).ToList();
+
+        // All 3 branches MUST be present and healed!
+        clientSections.Select(s => s.Key).Should().Contain(new[] { "station_details", "fixed_branch_details", "base_branch_details" });
+        clientFields.Select(f => f.FieldId).Should().Contain(new[]
+        {
+            stationClassId,
+            branch1StarterId,
+            branch1ExtraChildId,
+            branch2LinkedFieldId,
+            branch3LinkedSecFieldId
+        });
+
+        // Standalone Master Pool field (no fieldDependencies) MUST remain excluded!
+        clientFields.Select(f => f.FieldId).Should().NotContain(standaloneMasterPoolId);
+
+        // Static `__NONE__` markers MUST be stripped from runtime VisibilityConditions AND stale embedded validationRules.condition stripped!
+        var dtoBranch2 = clientFields.Single(f => f.FieldId == branch2LinkedFieldId);
+        dtoBranch2.VisibilityCondition.Should().Contain("station_class");
+        dtoBranch2.VisibilityCondition.Should().NotContain("__NONE__");
+        dtoBranch2.ValidationRules.Should().NotContain("\"condition\"");
+
+        var dtoBranch1Child = clientFields.Single(f => f.FieldId == branch1ExtraChildId);
+        dtoBranch1Child.VisibilityCondition.Should().BeNull("child field inside branch section inherits visibility from section, with no leftover __NONE__");
+        dtoBranch1Child.ValidationRules.Should().NotContain("\"condition\"");
+
+        var dtoSec3 = clientSections.Single(s => s.Key == "base_branch_details");
+        dtoSec3.VisibilityCondition.Should().Contain("station_class");
+        dtoSec3.VisibilityCondition.Should().NotContain("__NONE__");
+        dtoSec3.MetadataJson.Should().NotContain("__NONE__");
+
+        // 2. Variant A creates a brand-new branch field -> SyncVariantFormToBaseFormAsync must NOT pollute shared Field.ValidationRules["condition"]!
+        var variantNewBranchFieldId = Guid.NewGuid();
+        var saveVarHandler = new SaveVariantFormCommandHandler(variantRepo, formRepo);
+        var saveVarRes = await saveVarHandler.Handle(new SaveVariantFormCommand(
+            varNew.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "station_details",
+                    Title = "Station Details",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = stationClassId, FieldKey = "station_class", Label = "Station Class", Type = "select", IsRequired = true, OrderIndex = 0 },
+                        new()
+                        {
+                            FieldId = variantNewBranchFieldId,
+                            FieldKey = "new_branch_extra",
+                            Label = "New Branch Extra",
+                            Type = "text",
+                            OrderIndex = 1,
+                            VisibilityCondition = "{\"fieldDependencies\":[{\"fieldKey\":\"station_class\",\"operator\":\"equals\",\"value\":\"Fixed\"}]}",
+                            ValidationRules = "{\"placeholder\":\"Enter extra\"}"
+                        }
+                    }
+                }
+            },
+            "Radio Station License (New)", "1.0", true), CancellationToken.None);
+        saveVarRes.Succeeded.Should().BeTrue();
+
+        var persistedNewField = await context.Fields.FindAsync(variantNewBranchFieldId);
+        persistedNewField.Should().NotBeNull();
+        persistedNewField!.ValidationRules.Should().NotContain(varNew.Id.ToString(), "variant scoping must live strictly on SectionField.VisibilityCondition, never shared Field.ValidationRules");
+    }
+
+    [Fact]
+    public async Task CopilotPR169_DraftIsolation_SiblingProtection_ChangedOnlyPropagation_FieldKeyCascade_AndActivationPriorFields()
+    {
+        using var context = CreateDbContext();
+        var formRepo = new FormRepository(context);
+        var variantRepo = new ServiceVariantRepository(context);
+        var serviceRepo = new ServiceRepository(context);
+        var contractValidator = new ContractFormValidator();
+
+        var category = new ServiceCategory { Id = Guid.NewGuid(), Name = "Licensing", Code = "LIC", Type = ServiceCategoryType.License };
+        var serviceId = Guid.NewGuid();
+        var service = new Service { Id = serviceId, ServiceCategoryId = category.Id, ServiceCategory = category, Name = "Radio Permit", Code = "NTC_PR169", Contract = "{}" };
+        var varA = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Service = service, Type = ServiceVariantType.New, Description = "Radio Permit" };
+        var varB = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = serviceId, Service = service, Type = ServiceVariantType.Renewal, Description = "Radio Permit" };
+        context.ServiceCategories.Add(category);
+        context.Services.Add(service);
+        context.ServiceVariants.AddRange(varA, varB);
+        await context.SaveChangesAsync();
+
+        var baseFormId = Guid.NewGuid();
+        var f1Id = Guid.NewGuid();
+        var f2Id = Guid.NewGuid();
+        var fDeletedFromMasterId = Guid.NewGuid();
+
+        // Seed Active Base Form v1.0 with 3 fields
+        await formRepo.SaveFormStructureAsync(
+            baseFormId, serviceId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1Id, FieldKey = "station_type", Label = "Station Type", Type = "select", IsRequired = true, OrderIndex = 0, ValidationRules = "{\"options\":[{\"id\":\"o1\",\"label\":\"Fixed\",\"value\":\"Fixed\"}]}" },
+                        new() { FieldId = f2Id, FieldKey = "power_watts", Label = "Power (W)", Type = "number", IsRequired = false, OrderIndex = 1, VisibilityCondition = "{\"field\":\"station_type\",\"operator\":\"equals\",\"value\":\"Fixed\"}" },
+                        new() { FieldId = fDeletedFromMasterId, FieldKey = "legacy_permit_no", Label = "Legacy Permit No.", Type = "text", IsRequired = false, OrderIndex = 2 }
+                    }
+                }
+            },
+            "Radio Permit Form", true, "NTC_PR169");
+
+        // Also seed a fee computation rule referencing "station_type" (key-only predicate)
+        var compRule = new ServiceVariantComputationRule
+        {
+            Id = Guid.NewGuid(),
+            ServiceVariantId = varA.Id,
+            RuleName = "Fixed Fee",
+            Priority = 1,
+            ConditionsJson = "{\"combinator\":\"AND\",\"predicates\":[{\"source\":\"field\",\"fieldKey\":\"station_type\",\"operator\":\"equals\",\"value\":\"Fixed\"}]}",
+            FormulaExpression = "FEE = LF",
+            FeeRatesJson = "{\"LF\":500}",
+            IsActive = true,
+            IsDeleted = false,
+            CreatedAt = DateTime.UtcNow
+        };
+        context.ServiceVariantComputationRules.Add(compRule);
+        await context.SaveChangesAsync();
+
+        // 1. Issue #3: Saving an INACTIVE draft Base Form v2.0 with a modified label on f1 MUST NOT mutate live Active Base Form v1.0!
+        var baseDraftId = Guid.NewGuid();
+        await formRepo.SaveFormStructureAsync(
+            baseDraftId, serviceId, "2.0", false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1Id, FieldKey = "station_type", Label = "Draft Station Class", Type = "select", IsRequired = true, OrderIndex = 0, ValidationRules = "{\"options\":[{\"id\":\"o1\",\"label\":\"Fixed\",\"value\":\"Fixed\"}]}" },
+                        new() { FieldId = f2Id, FieldKey = "power_watts", Label = "Power (W)", Type = "number", IsRequired = false, OrderIndex = 1 },
+                        new() { FieldId = fDeletedFromMasterId, FieldKey = "legacy_permit_no", Label = "Legacy Permit No.", Type = "text", IsRequired = false, OrderIndex = 2 }
+                    }
+                }
+            },
+            "Radio Permit Form", isActive: false, "NTC_PR169");
+
+        var liveBaseAfterDraft = await new GetFormByIdQueryHandler(formRepo, contractValidator)
+            .Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        liveBaseAfterDraft.Data!.Sections[0].Fields.Single(f => f.FieldId == f1Id).Label.Should().Be("Station Type");
+
+        var draftBaseRead = await new GetFormByIdQueryHandler(formRepo, contractValidator)
+            .Handle(new GetFormByIdQuery(baseDraftId), CancellationToken.None);
+        draftBaseRead.Data!.Sections[0].Fields.Single(f => f.FieldId == f1Id).Label.Should().Be("Draft Station Class");
+
+        // 2. Issue #8 & #15: Master deletes fDeletedFromMasterId -> both variants snapshot & retain it;
+        //    then Variant A edits fDeletedFromMasterId locally -> MUST NOT mutate Variant B's label!
+        var updateHandler = new UpdateFormCommandHandler(formRepo, contractValidator);
+        var masterDelRes = await updateHandler.Handle(new UpdateFormCommand(
+            baseFormId, serviceId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1Id, FieldKey = "station_type", Label = "Station Type", Type = "select", IsRequired = true, OrderIndex = 0, ValidationRules = "{\"options\":[{\"id\":\"o1\",\"label\":\"Fixed\",\"value\":\"Fixed\"}]}" },
+                        new() { FieldId = f2Id, FieldKey = "power_watts", Label = "Power (W)", Type = "number", IsRequired = false, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit Form", true, "NTC_PR169", null, null, PropagateToCustomizedVariants: false), CancellationToken.None);
+        masterDelRes.Succeeded.Should().BeTrue();
+
+        var saveVarHandler = new SaveVariantFormCommandHandler(variantRepo, formRepo);
+        var varALocalEdit = await saveVarHandler.Handle(new SaveVariantFormCommand(
+            varA.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1Id, FieldKey = "station_type", Label = "Variant A Station Type", Type = "select", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = f2Id, FieldKey = "power_watts", Label = "Power (W)", Type = "number", IsRequired = false, OrderIndex = 1 },
+                        new() { FieldId = fDeletedFromMasterId, FieldKey = "legacy_permit_no", Label = "Variant A Permit Ref", Type = "text", IsRequired = false, OrderIndex = 2 }
+                    }
+                }
+            },
+            "Radio Permit (New)", "1.0", true, null, false, PropagateToAllVariants: false), CancellationToken.None);
+        varALocalEdit.Succeeded.Should().BeTrue();
+
+        var getVarHandler = new GetFormByVariantIdQueryHandler(variantRepo, formRepo, serviceRepo, contractValidator);
+        var varBView = await getVarHandler.Handle(new GetFormByVariantIdQuery(varB.Id), CancellationToken.None);
+        varBView.Data!.Sections[0].Fields.Single(f => f.FieldId == fDeletedFromMasterId).Label
+            .Should().Be("Legacy Permit No.", "editing a Master-removed field in Variant A must NOT mutate sibling Variant B");
+
+        // 3. Issue #10: Variant A now edits ONLY f2 with PropagateToAllVariants=true -> MUST NOT clobber Base/Variant B's f1 with Variant A's older local label!
+        var varAPropEdit = await saveVarHandler.Handle(new SaveVariantFormCommand(
+            varA.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1Id, FieldKey = "station_type", Label = "Variant A Station Type", Type = "select", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = f2Id, FieldKey = "power_watts", Label = "Transmitter Power (Watts)", Type = "number", IsRequired = true, OrderIndex = 1 },
+                        new() { FieldId = fDeletedFromMasterId, FieldKey = "legacy_permit_no", Label = "Variant A Permit Ref", Type = "text", IsRequired = false, OrderIndex = 2 }
+                    }
+                }
+            },
+            "Radio Permit (New)", "1.0", true, null, false, PropagateToAllVariants: true), CancellationToken.None);
+        varAPropEdit.Succeeded.Should().BeTrue();
+
+        var baseAfterProp = await new GetFormByIdQueryHandler(formRepo, contractValidator)
+            .Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        baseAfterProp.Data!.Sections[0].Fields.Single(f => f.FieldId == f1Id).Label
+            .Should().Be("Station Type", "untouched older local override on f1 must NOT overwrite Master when only f2 changed");
+        baseAfterProp.Data!.Sections[0].Fields.Single(f => f.FieldId == f2Id).Label
+            .Should().Be("Transmitter Power (Watts)", "edited f2 MUST propagate to Master");
+
+        // 4. Issue #1: Create a draft v2.0 of Variant A (still containing fDeletedFromMasterId) and activate it ->
+        //    MUST NOT resurrect fDeletedFromMasterId back into Master Base Form!
+        var varADraftRes = await saveVarHandler.Handle(new SaveVariantFormCommand(
+            varA.Id,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1Id, FieldKey = "station_type", Label = "Variant A Station Type", Type = "select", IsRequired = true, OrderIndex = 0 },
+                        new() { FieldId = f2Id, FieldKey = "power_watts", Label = "Transmitter Power (Watts)", Type = "number", IsRequired = true, OrderIndex = 1 },
+                        new() { FieldId = fDeletedFromMasterId, FieldKey = "legacy_permit_no", Label = "Variant A Permit Ref", Type = "text", IsRequired = false, OrderIndex = 2 }
+                    }
+                }
+            },
+            "Radio Permit (New)", "2.0", IsActive: false, CreateNewVersion: true), CancellationToken.None);
+        varADraftRes.Succeeded.Should().BeTrue();
+
+        var activateHandler = new ActivateFormCommandHandler(formRepo, contractValidator);
+        var actRes = await activateHandler.Handle(new ActivateFormCommand(varADraftRes.Data!.FormId), CancellationToken.None);
+        actRes.Succeeded.Should().BeTrue();
+
+        var baseAfterActivate = await new GetFormByIdQueryHandler(formRepo, contractValidator)
+            .Handle(new GetFormByIdQuery(baseFormId), CancellationToken.None);
+        baseAfterActivate.Data!.Sections.SelectMany(s => s.Fields).Select(f => f.FieldId)
+            .Should().NotContain(fDeletedFromMasterId, "activating a variant draft must NOT resurrect fields Master intentionally deleted");
+
+        // 5. Issue #9: Renaming FieldKey "station_type" -> "radio_station_class" on Base Form cascades to ServiceVariantComputationRules!
+        var renameRes = await updateHandler.Handle(new UpdateFormCommand(
+            baseFormId, serviceId, "1.0", false,
+            new List<FormSectionDto>
+            {
+                new()
+                {
+                    Key = "general",
+                    Title = "General",
+                    OrderIndex = 0,
+                    Fields = new List<FormFieldDto>
+                    {
+                        new() { FieldId = f1Id, FieldKey = "radio_station_class", Label = "Station Type", Type = "select", IsRequired = true, OrderIndex = 0, ValidationRules = "{\"options\":[{\"id\":\"o1\",\"label\":\"Fixed\",\"value\":\"Fixed\"}]}" },
+                        new() { FieldId = f2Id, FieldKey = "power_watts", Label = "Transmitter Power (Watts)", Type = "number", IsRequired = true, OrderIndex = 1 }
+                    }
+                }
+            },
+            "Radio Permit Form", true, "NTC_PR169", null, null, PropagateToCustomizedVariants: false), CancellationToken.None);
+        renameRes.Succeeded.Should().BeTrue();
+
+        var updatedCompRule = await context.ServiceVariantComputationRules.FindAsync(compRule.Id);
+        updatedCompRule!.ConditionsJson.Should().Contain("radio_station_class");
+        updatedCompRule.ConditionsJson.Should().NotContain("station_type");
     }
 }

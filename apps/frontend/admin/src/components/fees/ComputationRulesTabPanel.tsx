@@ -76,6 +76,10 @@ export function ComputationRulesTabPanel({
     const map = new Map<string, string>();
     for (const f of connectedFields) {
       map.set(f.fieldId, f.label);
+      if (typeof f.fieldKey === "string" && f.fieldKey.trim().length > 0) {
+        map.set(f.fieldKey.trim(), f.label);
+        map.set(f.fieldKey.trim().toLowerCase(), f.label);
+      }
     }
     return map;
   }, [connectedFields]);

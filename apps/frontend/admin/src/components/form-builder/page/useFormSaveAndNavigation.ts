@@ -1,19 +1,23 @@
 import { useCallback, useState, MutableRefObject } from "react";
 import { FormSchema, ServiceVariantToolbarItem, SharedChangesImpact } from "../types";
 import { isRecord, isFormSchema } from "../utils/fieldDefaults";
+import { findFieldKeyConflict } from "../utils/fieldKeyUtils";
 import { convertBackendFormToSchema } from "../utils/schemaFromBackend";
 import { convertSchemaToBackendSections } from "../utils/schemaToBackend";
 import {
   findMatchingVariant,
   detectSharedChangesImpact,
+  detectVariantSaveImpact,
+  buildFormChangeSummary,
 } from "../utils/variantConditionUtils";
 import { ToastMessage, getErrorMessage } from "@/components/ui/toast-notification";
 import { useFormBuilderService, UpdateFormRequest } from "@/services/formBuilderService";
 
 export type PendingNavState =
   | { type: "list" }
-  | { type: "variant"; variantName: string }
+  | { type: "variant"; variantName: string; variantId?: string }
   | { type: "version"; targetFormId: string }
+  | { type: "activate" }
   | null;
 
 function getHttpStatus(err: unknown): number | undefined {
@@ -39,14 +43,16 @@ export function useFormSaveAndNavigation(params: {
   originalFormRef: MutableRefObject<string | null>;
   formService: ReturnType<typeof useFormBuilderService>;
   mutate: () => Promise<unknown>;
-  executeSelectVariant: (variantName: string) => Promise<void> | void;
+  executeSelectVariant: (variantName: string, variantId?: string | null) => Promise<void> | void;
   executeSwitchVersion: (targetFormId: string) => Promise<void>;
-  handleSetActive: (form: FormSchema) => Promise<void>;
+  handleSetActive: (form: FormSchema, propagateToAllVariants?: boolean) => Promise<void>;
   selectedVariant?: string;
+  selectedVariantId?: string | null;
   backendServiceVariants?: ServiceVariantToolbarItem[];
   currentFormVariants?: ServiceVariantToolbarItem[];
   customizedVariantNames?: string[];
   masterBaseForm?: FormSchema | null;
+  globalFieldKeyMap?: ReadonlyMap<string, string>;
 }) {
   const {
     activeForm,
@@ -68,15 +74,18 @@ export function useFormSaveAndNavigation(params: {
     executeSwitchVersion,
     handleSetActive,
     selectedVariant = "ALL",
+    selectedVariantId = null,
     backendServiceVariants,
     currentFormVariants = [],
     customizedVariantNames = [],
     masterBaseForm,
+    globalFieldKeyMap,
   } = params;
-  const { getFormById, getVariantForm, createForm, updateForm, saveVariantForm } = formService;
+  const { getFormById, getFormWorkspace, getVariantForm, createForm, updateForm, saveVariantForm } = formService;
 
   const [propagationImpact, setPropagationImpact] = useState<SharedChangesImpact | null>(null);
   const [isPropagationDialogOpen, setIsPropagationDialogOpen] = useState(false);
+  const [saveChangeSummary, setSaveChangeSummary] = useState<string[]>([]);
 
   const parseOriginalForm = useCallback((): FormSchema | null => {
     if (!originalFormRef.current) return null;
@@ -93,11 +102,29 @@ export function useFormSaveAndNavigation(params: {
       formToSave: FormSchema,
       propagateToCustomizedVariants = false
     ): Promise<{ success: boolean; message: string; form: FormSchema }> => {
+      // Pre-validate every field's deterministic FieldKey before hitting the API
+      for (const f of formToSave.fields) {
+        if (f.type === "section-header") continue;
+        const conflict = findFieldKeyConflict(f.fieldKey, f.id, formToSave.fields, globalFieldKeyMap);
+        if (conflict !== null) {
+          setSelectedFieldId(f.id);
+          return {
+            success: false,
+            message: `Field "${f.label || f.fieldKey || f.id}": ${conflict.message}`,
+            form: formToSave,
+          };
+        }
+      }
+
       setIsSaving(true);
       try {
         // 1. Dedicated Per-Service-Variant Save Flow (`PUT /api/v2/service-variants/{variantId}/form`)
         if (selectedVariant && selectedVariant !== "ALL") {
-          const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant);
+          const matchedVariant = findMatchingVariant(
+            backendServiceVariants,
+            selectedVariant,
+            selectedVariantId
+          );
           if (
             matchedVariant?.id &&
             !matchedVariant.id.startsWith("var-") &&
@@ -131,6 +158,7 @@ export function useFormSaveAndNavigation(params: {
               version: formToSave.version || "1.0",
               isActive: targetIsActive,
               categorySelectionRequired: false,
+              propagateToAllVariants: propagateToCustomizedVariants,
               sections: variantSections,
             };
 
@@ -161,10 +189,30 @@ export function useFormSaveAndNavigation(params: {
             }
 
             setActiveForm(updatedVariantForm);
+            // Refresh masterBaseForm so newly created service fields are immediately available
+            // in the Master Fields picker when switching to other connected services.
+            const baseIdToRefresh = masterBaseForm?.id || updatedVariantForm.baseFormId;
+            if (targetIsActive && baseIdToRefresh) {
+              try {
+                const wsRes = await getFormWorkspace(baseIdToRefresh);
+                if (wsRes?.succeeded && wsRes.data?.form) {
+                  const refreshedBase = convertBackendFormToSchema(wsRes.data.form);
+                  setMasterBaseForm((prev) => ({
+                    ...refreshedBase,
+                    linkedServices: prev?.linkedServices ?? refreshedBase.linkedServices,
+                    linkedVariants: prev?.linkedVariants ?? refreshedBase.linkedVariants,
+                  }));
+                }
+              } catch {
+                // Non-fatal: master form will still refresh when switching back to ALL
+              }
+            }
             await mutate();
 
             const msg = targetIsActive
-              ? `Saved "${selectedVariant}" (v${updatedVariantForm.version || "1.0"} — Active) and synced updates to All Sections & Fields.`
+              ? propagateToCustomizedVariants
+                ? `Saved "${selectedVariant}" (v${updatedVariantForm.version || "1.0"}) and applied shared field updates across variants using those fields.`
+                : `Saved "${selectedVariant}" (v${updatedVariantForm.version || "1.0"} — Active).`
               : `Saved Draft v${updatedVariantForm.version || "1.0"} for "${selectedVariant}".`;
 
             return { success: true, message: msg, form: updatedVariantForm };
@@ -264,7 +312,7 @@ export function useFormSaveAndNavigation(params: {
         await mutate();
 
         const successMsg = propagateToCustomizedVariants
-          ? "Saved Base Form and applied shared updates across all Service Variants."
+          ? "Saved Master Form and applied shared updates across all Service Variants using those fields."
           : "Form template saved successfully.";
 
         return { success: true, message: successMsg, form: current };
@@ -282,39 +330,171 @@ export function useFormSaveAndNavigation(params: {
       updateForm,
       createForm,
       saveVariantForm,
+      getFormWorkspace,
       mutate,
       setActiveForm,
       setIsSaving,
       setMasterBaseForm,
       selectedVariant,
+      selectedVariantId,
       backendServiceVariants,
       masterBaseForm,
+      globalFieldKeyMap,
+      setSelectedFieldId,
     ]
   );
 
-  const handleOpenSaveFlow = useCallback(() => {
-    if (!activeForm) return;
+  const computeSharedImpactForCurrentView = useCallback((): SharedChangesImpact => {
+    if (!activeForm) {
+      return {
+        hasSharedUpdates: false,
+        modifiedItems: [],
+        affectedVariantNames: [],
+        affectedCustomizedVariantNames: [],
+      };
+    }
+    const orig = parseOriginalForm();
     if (!selectedVariant || selectedVariant === "ALL") {
-      const orig = parseOriginalForm();
-      const impact = detectSharedChangesImpact(
+      return detectSharedChangesImpact(
         orig,
         activeForm,
         currentFormVariants,
         customizedVariantNames
       );
-      if (impact.hasSharedUpdates) {
-        setPropagationImpact(impact);
-        setIsPropagationDialogOpen(true);
-        return;
-      }
     }
-    setIsSaveConfirmOpen(true);
+    return detectVariantSaveImpact(
+      orig,
+      activeForm,
+      masterBaseForm,
+      selectedVariant,
+      currentFormVariants,
+      customizedVariantNames,
+      selectedVariantId
+    );
   }, [
     activeForm,
     selectedVariant,
+    selectedVariantId,
     parseOriginalForm,
+    masterBaseForm,
     currentFormVariants,
     customizedVariantNames,
+  ]);
+
+  const executeActivationRefresh = useCallback(
+    async (targetForm: FormSchema, propagateToAllVariants = false) => {
+      await handleSetActive(targetForm, propagateToAllVariants);
+      try {
+        if (selectedVariant && selectedVariant !== "ALL") {
+          const matchedVariant = findMatchingVariant(
+            backendServiceVariants,
+            selectedVariant,
+            selectedVariantId
+          );
+          if (
+            matchedVariant?.id &&
+            !matchedVariant.id.startsWith("var-") &&
+            !matchedVariant.id.startsWith("default-")
+          ) {
+            const varRes = await getVariantForm(matchedVariant.id, targetForm.id);
+            if (varRes && varRes.succeeded && varRes.data) {
+              const freshVarSchema = convertBackendFormToSchema(varRes.data);
+              const enrichedVarSchema: FormSchema = {
+                ...freshVarSchema,
+                serviceName: freshVarSchema.serviceName || masterBaseForm?.serviceName,
+                serviceCode: freshVarSchema.serviceCode || masterBaseForm?.serviceCode,
+                linkedServices: masterBaseForm?.linkedServices,
+                linkedVariants: masterBaseForm?.linkedVariants,
+              };
+              setActiveForm(enrichedVarSchema);
+              originalFormRef.current = JSON.stringify(enrichedVarSchema);
+              setIsDirty(false);
+            }
+            if (propagateToAllVariants && masterBaseForm?.id) {
+              const baseRes = await getFormById(masterBaseForm.id);
+              if (baseRes && baseRes.succeeded && baseRes.data) {
+                setMasterBaseForm(convertBackendFormToSchema(baseRes.data));
+              }
+            }
+            return;
+          }
+        }
+
+        const res = await getFormById(targetForm.id);
+        if (res && res.succeeded && res.data) {
+          const freshSchema = convertBackendFormToSchema(res.data);
+          setActiveForm(freshSchema);
+          setMasterBaseForm(freshSchema);
+          originalFormRef.current = JSON.stringify(freshSchema);
+          setIsDirty(false);
+        }
+      } catch {
+        // ignore
+      }
+    },
+    [
+      handleSetActive,
+      selectedVariant,
+      selectedVariantId,
+      backendServiceVariants,
+      getVariantForm,
+      getFormById,
+      masterBaseForm,
+      setActiveForm,
+      setMasterBaseForm,
+      originalFormRef,
+      setIsDirty,
+    ]
+  );
+
+  const executePendingNavAfterSave = useCallback(
+    async (savedForm: FormSchema, savedMessage: string, propagateToAllVariants = false) => {
+      const nav = pendingNav;
+      setPendingNav(null);
+      if (nav?.type === "variant") {
+        await executeSelectVariant(nav.variantName, nav.variantId);
+      } else if (nav?.type === "version") {
+        await executeSwitchVersion(nav.targetFormId);
+      } else if (nav?.type === "activate") {
+        await executeActivationRefresh(savedForm, propagateToAllVariants);
+      } else if (nav?.type === "list") {
+        setView("list");
+        setActiveForm(null);
+        setSelectedFieldId(null);
+        setToast({ message: savedMessage || "Form template saved successfully.", type: "success" });
+      } else {
+        setToast({ message: savedMessage || "Form template saved successfully.", type: "success" });
+      }
+    },
+    [
+      pendingNav,
+      setPendingNav,
+      executeSelectVariant,
+      executeSwitchVersion,
+      executeActivationRefresh,
+      setView,
+      setActiveForm,
+      setSelectedFieldId,
+      setToast,
+    ]
+  );
+
+  const handleOpenSaveFlow = useCallback(() => {
+    if (!activeForm) return;
+    const impact = computeSharedImpactForCurrentView();
+    if (impact.hasSharedUpdates) {
+      setPropagationImpact(impact);
+      setIsPropagationDialogOpen(true);
+      return;
+    }
+    const orig = parseOriginalForm();
+    setSaveChangeSummary(buildFormChangeSummary(orig, activeForm, masterBaseForm));
+    setIsSaveConfirmOpen(true);
+  }, [
+    activeForm,
+    computeSharedImpactForCurrentView,
+    parseOriginalForm,
+    masterBaseForm,
     setIsSaveConfirmOpen,
   ]);
 
@@ -326,7 +506,7 @@ export function useFormSaveAndNavigation(params: {
     if (result.success) {
       originalFormRef.current = JSON.stringify(result.form);
       setIsDirty(false);
-      setToast({ message: result.message, type: "success" });
+      await executePendingNavAfterSave(result.form, result.message, propagateToCustomizedVariants);
     } else {
       setToast({ message: result.message || "Failed to save form.", type: "error" });
     }
@@ -336,10 +516,11 @@ export function useFormSaveAndNavigation(params: {
     if (!activeForm) return;
     const result = await persistFormToBackend(activeForm, false);
     setIsSaveConfirmOpen(false);
+    setSaveChangeSummary([]);
     if (result.success) {
       originalFormRef.current = JSON.stringify(result.form);
       setIsDirty(false);
-      setToast({ message: result.message || "Form template saved successfully.", type: "success" });
+      await executePendingNavAfterSave(result.form, result.message);
     } else {
       setToast({ message: result.message || "Failed to save form.", type: "error" });
     }
@@ -359,6 +540,13 @@ export function useFormSaveAndNavigation(params: {
     if (!activeForm) return;
     let targetForm = activeForm;
     if (hasUnsavedChanges) {
+      const impact = computeSharedImpactForCurrentView();
+      if (impact.hasSharedUpdates) {
+        setPendingNav({ type: "activate" });
+        setPropagationImpact(impact);
+        setIsPropagationDialogOpen(true);
+        return;
+      }
       const saveResult = await persistFormToBackend(activeForm, false);
       if (!saveResult.success) {
         setToast({ message: saveResult.message || "Failed to save draft changes before activating.", type: "error" });
@@ -369,40 +557,7 @@ export function useFormSaveAndNavigation(params: {
       setIsDirty(false);
     }
 
-    await handleSetActive(targetForm);
-    try {
-      if (selectedVariant && selectedVariant !== "ALL") {
-        const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant);
-        if (matchedVariant?.id && !matchedVariant.id.startsWith("var-") && !matchedVariant.id.startsWith("default-")) {
-          const varRes = await getVariantForm(matchedVariant.id, targetForm.id);
-          if (varRes && varRes.succeeded && varRes.data) {
-            const freshVarSchema = convertBackendFormToSchema(varRes.data);
-            const enrichedVarSchema: FormSchema = {
-              ...freshVarSchema,
-              serviceName: freshVarSchema.serviceName || masterBaseForm?.serviceName,
-              serviceCode: freshVarSchema.serviceCode || masterBaseForm?.serviceCode,
-              linkedServices: masterBaseForm?.linkedServices,
-              linkedVariants: masterBaseForm?.linkedVariants,
-            };
-            setActiveForm(enrichedVarSchema);
-            originalFormRef.current = JSON.stringify(enrichedVarSchema);
-            setIsDirty(false);
-          }
-          return;
-        }
-      }
-
-      const res = await getFormById(targetForm.id);
-      if (res && res.succeeded && res.data) {
-        const freshSchema = convertBackendFormToSchema(res.data);
-        setActiveForm(freshSchema);
-        setMasterBaseForm(freshSchema);
-        originalFormRef.current = JSON.stringify(freshSchema);
-        setIsDirty(false);
-      }
-    } catch {
-      // ignore
-    }
+    await executeActivationRefresh(targetForm);
   };
 
   const handleBackToList = (isDirty: boolean) => {
@@ -419,21 +574,19 @@ export function useFormSaveAndNavigation(params: {
 
   const handleSaveAndExit = async () => {
     if (!activeForm) return;
+    const impact = computeSharedImpactForCurrentView();
+    if (impact.hasSharedUpdates) {
+      setIsUnsavedDialogOpen(false);
+      setPropagationImpact(impact);
+      setIsPropagationDialogOpen(true);
+      return;
+    }
     const result = await persistFormToBackend(activeForm, false);
     if (result.success) {
       originalFormRef.current = JSON.stringify(result.form);
       setIsDirty(false);
       setIsUnsavedDialogOpen(false);
-      const nav = pendingNav;
-      setPendingNav(null);
-      if (nav?.type === "variant") await executeSelectVariant(nav.variantName);
-      else if (nav?.type === "version") await executeSwitchVersion(nav.targetFormId);
-      else {
-        setView("list");
-        setActiveForm(null);
-        setSelectedFieldId(null);
-        setToast({ message: "Form template saved successfully.", type: "success" });
-      }
+      await executePendingNavAfterSave(result.form, result.message);
     } else {
       setToast({ message: result.message || "Failed to save form.", type: "error" });
     }
@@ -444,9 +597,12 @@ export function useFormSaveAndNavigation(params: {
     setIsUnsavedDialogOpen(false);
     const nav = pendingNav;
     setPendingNav(null);
-    if (nav?.type === "variant") void executeSelectVariant(nav.variantName);
+    if (nav?.type === "variant") void executeSelectVariant(nav.variantName, nav.variantId);
     else if (nav?.type === "version") void executeSwitchVersion(nav.targetFormId);
-    else {
+    else if (nav?.type === "activate") {
+      // Discard means don't save and don't activate dirty draft
+      setToast({ message: "Unsaved modifications discarded.", type: "info" });
+    } else {
       setView("list");
       setActiveForm(null);
       setSelectedFieldId(null);
@@ -457,6 +613,7 @@ export function useFormSaveAndNavigation(params: {
   return {
     persistFormToBackend,
     propagationImpact,
+    saveChangeSummary,
     isPropagationDialogOpen,
     setIsPropagationDialogOpen,
     handleOpenSaveFlow,

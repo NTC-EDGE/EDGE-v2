@@ -158,15 +158,15 @@ export function useFormBuilderCatalogAndList(params: {
         }
         return activeForm.fields.some((f) => {
           if (f.type === "divider") return false;
-          if (!isFieldApplicableForVariant(f, v.name) || isExclusiveToVariant(f, v.name)) {
+          if (!isFieldApplicableForVariant(f, v.name, v.id) || isExclusiveToVariant(f, v.name, v.id)) {
             return true;
           }
-          if (findVariantOverrideEntry(f.variantOverrides, v.name) !== undefined) {
+          if (findVariantOverrideEntry(f.variantOverrides, v.name, v.id) !== undefined) {
             return true;
           }
           if (f.variantTitles) {
             for (const k of Object.keys(f.variantTitles)) {
-              if (variantNamesMatch(k, v.name)) return true;
+              if (variantNamesMatch(k, v.name, v.id)) return true;
             }
           }
           return false;

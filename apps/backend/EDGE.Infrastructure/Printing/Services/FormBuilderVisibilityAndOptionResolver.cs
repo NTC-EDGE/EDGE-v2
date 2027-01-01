@@ -25,7 +25,7 @@ public static class FormBuilderVisibilityAndOptionResolver
             return fieldValues;
         }
 
-        // Build lookup of submitted field values by FieldId (and label fallback) for dependency checks
+        // Build lookup of submitted field values by FieldKey, FieldId (and label fallback) for dependency checks
         var valuesByFieldId = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var valuesByLabel = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (var fv in fieldValues)
@@ -35,6 +35,11 @@ public static class FormBuilderVisibilityAndOptionResolver
             if (!valuesByFieldId.ContainsKey(key) || !string.IsNullOrWhiteSpace(fv.Value))
             {
                 valuesByFieldId[key] = fv.Value;
+            }
+            var fKey = (fv.Field?.FieldKey ?? string.Empty).Trim();
+            if (!string.IsNullOrWhiteSpace(fKey) && (!valuesByFieldId.ContainsKey(fKey) || !string.IsNullOrWhiteSpace(fv.Value)))
+            {
+                valuesByFieldId[fKey] = fv.Value;
             }
             var lbl = (fv.CustomLabel ?? fv.Field?.Label ?? string.Empty).Trim();
             if (!string.IsNullOrWhiteSpace(lbl) && (!valuesByLabel.ContainsKey(lbl) || !string.IsNullOrWhiteSpace(fv.Value)))
@@ -303,8 +308,9 @@ public static class FormBuilderVisibilityAndOptionResolver
                 return isAny ? anyPassed : allPassed;
             }
 
-            // 3. Direct single dependency object ({ fieldId / dependsOnFieldId, operator, value })
-            if (root.TryGetProperty("fieldId", out _) ||
+            // 3. Direct single dependency object ({ fieldKey / fieldId / dependsOnFieldId, operator, value })
+            if (root.TryGetProperty("fieldKey", out _) ||
+                root.TryGetProperty("fieldId", out _) ||
                 root.TryGetProperty("dependsOnFieldId", out _) ||
                 root.TryGetProperty("columnKey", out _))
             {
@@ -325,10 +331,10 @@ public static class FormBuilderVisibilityAndOptionResolver
         Dictionary<string, string> valuesByFieldId,
         Dictionary<string, string> valuesByLabel)
     {
-        var targetKey = ReadString(dep, "fieldId")
-            ?? ReadString(dep, "dependsOnFieldId")
+        var targetKey = ReadString(dep, "fieldKey")
             ?? ReadString(dep, "columnKey")
-            ?? ReadString(dep, "fieldKey");
+            ?? ReadString(dep, "fieldId")
+            ?? ReadString(dep, "dependsOnFieldId");
         if (string.IsNullOrWhiteSpace(targetKey)) return true;
 
         string actualRaw = string.Empty;

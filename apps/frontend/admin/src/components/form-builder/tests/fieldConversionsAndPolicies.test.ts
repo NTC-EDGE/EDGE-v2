@@ -36,6 +36,7 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
     const fields: FormField[] = [
       {
         id: parentId,
+        fieldKey: "band",
         type: "select",
         label: "Band",
         required: true,
@@ -48,7 +49,7 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
         label: "Frequency Details",
         required: false,
         condition: {
-          fieldDependencies: [{ fieldId: parentId, operator: "equals", value: "VHF" }],
+          fieldDependencies: [{ fieldKey: "band", operator: "equals", value: "VHF" }],
         },
       },
     ];
@@ -87,8 +88,8 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
         contractRequired: true,
         required: false,
       },
-      { id: makeId, type: "text", label: "Make / Brand", required: true },
-      { id: modelId, type: "number", label: "Power Output (W)", required: false },
+      { id: makeId, fieldKey: "make_brand", type: "text", label: "Make / Brand", required: true },
+      { id: modelId, fieldKey: "power_output_w", type: "number", label: "Power Output (W)", required: false },
       {
         id: "sec-other",
         type: "section-header",
@@ -102,7 +103,7 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
         type: "text",
         label: "Follow-up",
         required: false,
-        condition: { fieldDependencies: [{ fieldId: makeId, operator: "is_not_empty" }] },
+        condition: { fieldDependencies: [{ fieldKey: "make_brand", operator: "is_not_empty" }] },
       },
     ];
 
@@ -137,16 +138,17 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
     const fields: FormField[] = [
       {
         id: idA,
+        fieldKey: "field_a",
         type: "text",
         label: "Field A",
         required: false,
-        condition: { fieldDependencies: [{ fieldId: idB, operator: "equals", value: "Yes" }] },
+        condition: { fieldDependencies: [{ fieldKey: "field_b", operator: "equals", value: "Yes" }] },
       },
-      { id: idB, type: "text", label: "Field B", required: false },
+      { id: idB, fieldKey: "field_b", type: "text", label: "Field B", required: false },
     ];
 
     const check = detectCircularDependency(fields, idB, {
-      fieldDependencies: [{ fieldId: idA, operator: "equals", value: "Yes" }],
+      fieldDependencies: [{ fieldKey: "field_a", operator: "equals", value: "Yes" }],
     });
     expect(check.hasCycle).toBe(true);
     expect(check.cyclePath.length).toBeGreaterThanOrEqual(2);
@@ -170,7 +172,7 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
         accessPolicy: { mode: "client_readonly", clientDisabledNotice: "Assigned by NTC" },
         condition: {
           combinator: "OR",
-          fieldDependencies: [{ fieldId: idB, operator: "is_not_empty" }],
+          fieldDependencies: [{ fieldKey: "field_b", operator: "is_not_empty" }],
           behaviorRules: [
             {
               id: "r1",
@@ -334,5 +336,42 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
     expect(
       getBlockingVariantsForSectionDeletion(savedSection, [savedField], variants, savedFieldIds)
     ).toHaveLength(2);
+  });
+
+  it("reserves original and global keys on structural conversion and clears originalFieldKey on duplicates", () => {
+    const persistedScalar: FormField = {
+      id: "11111111-1111-1111-1111-111111111111",
+      fieldKey: "station_equipment",
+      originalFieldKey: "station_equipment",
+      isPersisted: true,
+      type: "text",
+      label: "Station Equipment",
+      required: true,
+    };
+    const secHeader: FormField = {
+      id: "sec-1",
+      type: "section-header",
+      label: "Details",
+      sectionTitle: "Details",
+      sectionKey: "details",
+      required: false,
+    };
+
+    const globalKeyMap = new Map<string, string>([
+      ["station_equipment", "11111111-1111-1111-1111-111111111111"],
+      ["details_station_equipment", "22222222-2222-2222-2222-222222222222"],
+    ]);
+
+    const converted = convertFieldType([secHeader, persistedScalar], persistedScalar.id, "repeater", {
+      globalKeyToFieldId: globalKeyMap,
+    });
+    expect(converted.mintedFreshId).toBe(true);
+    const convertedField = converted.fields.find((f) => f.id === converted.newFieldId);
+    expect(convertedField).toBeDefined();
+    // Must NOT reuse original persisted key or global key owned by another field
+    expect(convertedField?.fieldKey).not.toBe("station_equipment");
+    expect(convertedField?.fieldKey).not.toBe("details_station_equipment");
+    expect(convertedField?.originalFieldKey).toBeUndefined();
+    expect(convertedField?.isPersisted).toBe(false);
   });
 });

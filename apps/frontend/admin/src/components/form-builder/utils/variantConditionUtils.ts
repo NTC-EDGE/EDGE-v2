@@ -35,6 +35,33 @@ export function deleteFieldWithSection(fields: FormField[], id: string): FormFie
 }
 
 const normalize = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function splitServiceDisambiguation(value: string): { base: string; serviceSuffix: string | null } {
+  const idx = value.indexOf(" — ");
+  if (idx < 0) {
+    return { base: value.trim(), serviceSuffix: null };
+  }
+  const base = value.slice(0, idx).trim();
+  const suffix = value.slice(idx + 3).trim();
+  return { base, serviceSuffix: suffix.length > 0 ? suffix : null };
+}
+
+function variantMatchesServiceSuffix(variant: ServiceVariantToolbarItem, serviceSuffix: string): boolean {
+  const normSuffix = normalize(serviceSuffix);
+  if (!normSuffix) return false;
+  const normSvcName = variant.serviceName ? normalize(variant.serviceName) : "";
+  const normSvcCode = variant.serviceCode ? normalize(variant.serviceCode) : "";
+  const normNameSuffix = splitServiceDisambiguation(variant.name).serviceSuffix;
+  if (normNameSuffix && normalize(normNameSuffix) === normSuffix) return true;
+  if (normSvcName && (normSvcName === normSuffix || normSvcName.includes(normSuffix) || normSuffix.includes(normSvcName))) {
+    return true;
+  }
+  if (normSvcCode && (normSvcCode === normSuffix || normSvcCode.includes(normSuffix))) {
+    return true;
+  }
+  return false;
+}
 
 export function formatApplicationTypeLabel(rawType?: string): string {
   if (!rawType) return "";
@@ -90,55 +117,107 @@ export function inferApplicationTypeFromVariantName(
 
 export function findMatchingVariant(
   variants: ServiceVariantToolbarItem[] | undefined,
-  targetVariant: string | undefined
+  targetVariant: string | undefined,
+  targetVariantId?: string | null
 ): ServiceVariantToolbarItem | undefined {
-  if (!variants || variants.length === 0 || !targetVariant || targetVariant === "ALL") {
+  if (!variants || variants.length === 0) {
+    return undefined;
+  }
+
+  // 1. Authoritative match by explicit ServiceVariant.Id (GUID)
+  if (targetVariantId && targetVariantId.trim().length > 0) {
+    const idLower = targetVariantId.trim().toLowerCase();
+    const byExplicitId = variants.find((v) => v.id && v.id.trim().toLowerCase() === idLower);
+    if (byExplicitId) return byExplicitId;
+  }
+
+  if (!targetVariant || targetVariant === "ALL") {
     return undefined;
   }
   const trimmed = targetVariant.trim();
   const trimmedLower = trimmed.toLowerCase();
 
-  // 1. Direct match by id
-  const byId = variants.find((v) => v.id && v.id.toLowerCase() === trimmedLower);
+  // 2. Direct match when targetVariant itself is a variant ID
+  const byId = variants.find((v) => v.id && v.id.trim().toLowerCase() === trimmedLower);
   if (byId) return byId;
 
-  // 2. Exact match by name
+  // 3. Exact match by full display name (handles disambiguated "Certified True Copy — LICENSES")
   const byName = variants.find((v) => v.name.toLowerCase().trim() === trimmedLower);
   if (byName) return byName;
 
-  // 3. Match using variantNamesMatch
-  const byVariantNamesMatch = variants.find((v) => variantNamesMatch(v.name, trimmed));
-  if (byVariantNamesMatch) return byVariantNamesMatch;
+  // 4. If target carries a service suffix ("Variant — SERVICE"), NEVER match a variant from a different service!
+  const targetParts = splitServiceDisambiguation(trimmed);
+  if (targetParts.serviceSuffix !== null) {
+    const normTargetBase = normalize(targetParts.base);
+    const bySuffixedService = variants.find((v) => {
+      const vParts = splitServiceDisambiguation(v.name);
+      return (
+        normalize(vParts.base) === normTargetBase &&
+        variantMatchesServiceSuffix(v, targetParts.serviceSuffix ?? "")
+      );
+    });
+    return bySuffixedService;
+  }
 
-  // 4. Normalized alphanumeric match
+  // 5. Exact normalized name match (strict — never substring containment, which collides
+  //    "MOBILE PHONES" <-> "NON-MOBILE PHONES", "Commercial" <-> "Non-Commercial",
+  //    "Radio Station License" <-> "Radio Station License - Microwave", etc.)
   const normTarget = normalize(trimmed);
   const byNorm = variants.find((v) => normalize(v.name) === normTarget);
   if (byNorm) return byNorm;
 
-  // 5. Substring / containment match
-  const byContainment = variants.find((v) => {
-    const normV = normalize(v.name);
-    return (
-      (normV.length >= 3 && normTarget.includes(normV)) ||
-      (normTarget.length >= 3 && normV.includes(normTarget))
-    );
-  });
-  if (byContainment) return byContainment;
+  // 6. Strict variantNamesMatch (only if uniquely unambiguous)
+  const matching = variants.filter((v) => variantNamesMatch(v.name, trimmed));
+  if (matching.length === 1) {
+    return matching[0];
+  }
 
   return undefined;
 }
 
-export function variantNamesMatch(item: string, targetVariant: string): boolean {
-  const normItem = normalize(item);
-  const normTarget = normalize(targetVariant);
+export function variantNamesMatch(
+  item: string,
+  targetVariant: string,
+  targetVariantId?: string | null
+): boolean {
+  const trimmedItem = (item ?? "").trim();
+  const trimmedTarget = (targetVariant ?? "").trim();
+  if (!trimmedItem || !trimmedTarget) return false;
+
+  // Strict UUID check: a UUID token ONLY matches when the exact targetVariantId (or UUID target) matches
+  if (UUID_PATTERN.test(trimmedItem)) {
+    const lowerItem = trimmedItem.toLowerCase();
+    if (targetVariantId && targetVariantId.trim().toLowerCase() === lowerItem) {
+      return true;
+    }
+    return trimmedTarget.toLowerCase() === lowerItem;
+  }
+  if (UUID_PATTERN.test(trimmedTarget)) {
+    return trimmedItem.toLowerCase() === trimmedTarget.toLowerCase();
+  }
+
+  const normItem = normalize(trimmedItem);
+  const normTarget = normalize(trimmedTarget);
   if (!normItem || !normTarget || normItem === "none" || normItem === "all") return false;
   if (normItem === normTarget) return true;
 
-  // Strip disambiguated service suffix (" — Service Name") when only one side carries it
-  const itemHasServiceSuffix = item.includes(" — ");
-  const targetHasServiceSuffix = targetVariant.includes(" — ");
-  const cleanItem = !itemHasServiceSuffix && targetHasServiceSuffix ? item : item.split(" — ")[0] ?? item;
-  const cleanTarget = targetHasServiceSuffix && !itemHasServiceSuffix ? (targetVariant.split(" — ")[0] ?? targetVariant) : targetVariant;
+  const itemParts = splitServiceDisambiguation(trimmedItem);
+  const targetParts = splitServiceDisambiguation(trimmedTarget);
+
+  // If BOTH carry a service suffix (" — SERVICE"), BOTH base AND suffix must match strictly!
+  if (itemParts.serviceSuffix !== null && targetParts.serviceSuffix !== null) {
+    const normItemSuffix = normalize(itemParts.serviceSuffix);
+    const normTargetSuffix = normalize(targetParts.serviceSuffix);
+    if (normItemSuffix !== normTargetSuffix) {
+      return false;
+    }
+    return normalize(itemParts.base) === normalize(targetParts.base);
+  }
+
+  // If ONLY ONE side carries a service suffix (e.g. legacy unsuffixed condition token vs disambiguated variant name),
+  // compare the clean base strings without corrupting the other side.
+  const cleanItem = itemParts.base;
+  const cleanTarget = targetParts.base;
   const normCleanItem = normalize(cleanItem);
   const normCleanTarget = normalize(cleanTarget);
   if (normCleanItem.length > 0 && normCleanItem === normCleanTarget) return true;
@@ -170,7 +249,11 @@ export function getVariantEquivalentKey(variantName: string): string {
  *   orfields temporarily unused across variants).
  * - When a specific `selectedVariant` is active, evaluates variant inclusions, exclusions, and applicationTypes.
  */
-export function isFieldApplicableForVariant(field: FormField, selectedVariant: string): boolean {
+export function isFieldApplicableForVariant(
+  field: FormField,
+  selectedVariant: string,
+  selectedVariantId?: string | null
+): boolean {
   if (field.type === "divider") return true;
 
   if (!selectedVariant || selectedVariant === "ALL") {
@@ -186,7 +269,9 @@ export function isFieldApplicableForVariant(field: FormField, selectedVariant: s
   if (cond.excludedVariants && cond.excludedVariants.length > 0) {
     if (
       cond.excludedVariants.some(
-        (v) => v.toUpperCase().trim() === "ALL" || variantNamesMatch(v, selectedVariant)
+        (v) =>
+          v.toUpperCase().trim() === "ALL" ||
+          variantNamesMatch(v, selectedVariant, selectedVariantId)
       )
     ) {
       return false;
@@ -206,10 +291,16 @@ export function isFieldApplicableForVariant(field: FormField, selectedVariant: s
   }
 
   const matchesVariants = hasVariants
-    ? Boolean(cond.variants && cond.variants.some((v) => variantNamesMatch(v, selectedVariant)))
+    ? Boolean(
+        cond.variants &&
+          cond.variants.some((v) => variantNamesMatch(v, selectedVariant, selectedVariantId))
+      )
     : true;
   const matchesAppTypes = hasAppTypes
-    ? Boolean(cond.applicationTypes && cond.applicationTypes.some((a) => variantNamesMatch(a, selectedVariant)))
+    ? Boolean(
+        cond.applicationTypes &&
+          cond.applicationTypes.some((a) => variantNamesMatch(a, selectedVariant, selectedVariantId))
+      )
     : true;
 
   return hasVariants && hasAppTypes ? matchesVariants || matchesAppTypes : hasVariants ? matchesVariants : matchesAppTypes;
@@ -241,7 +332,7 @@ export function getVariantsUsingField(
   allVariants: ServiceVariantToolbarItem[]
 ): ServiceVariantToolbarItem[] {
   if (field.type === "divider" || allVariants.length === 0) return [];
-  return allVariants.filter((v) => isFieldApplicableForVariant(field, v.name));
+  return allVariants.filter((v) => isFieldApplicableForVariant(field, v.name, v.id));
 }
 
 export function getVariantsUsingSection(
@@ -251,14 +342,14 @@ export function getVariantsUsingSection(
 ): ServiceVariantToolbarItem[] {
   if (allVariants.length === 0) return [];
   return allVariants.filter((v) => {
-    if (headerField && !isFieldApplicableForVariant(headerField, v.name)) {
+    if (headerField && !isFieldApplicableForVariant(headerField, v.name, v.id)) {
       return false;
     }
     const realChildren = childFields.filter((cf) => cf.type !== "divider");
     if (realChildren.length === 0) {
-      return headerField ? isFieldApplicableForVariant(headerField, v.name) : false;
+      return headerField ? isFieldApplicableForVariant(headerField, v.name, v.id) : false;
     }
-    return realChildren.some((cf) => isFieldApplicableForVariant(cf, v.name));
+    return realChildren.some((cf) => isFieldApplicableForVariant(cf, v.name, v.id));
   });
 }
 
@@ -319,25 +410,56 @@ export function getBlockingVariantsForSectionDeletion(
 
 export function findVariantOverrideEntry(
   overrides: Record<string, FieldVariantOverride> | undefined,
-  selectedVariant: string
+  selectedVariant: string,
+  selectedVariantId?: string | null
 ): FieldVariantOverride | undefined {
   if (!overrides || !selectedVariant || selectedVariant === "ALL") return undefined;
+
+  // 1. Prefer exact ServiceVariant.Id (GUID) key first
+  if (selectedVariantId && selectedVariantId.trim().length > 0) {
+    const idLower = selectedVariantId.trim().toLowerCase();
+    for (const [key, val] of Object.entries(overrides)) {
+      if (key.trim().toLowerCase() === idLower) {
+        return val;
+      }
+    }
+  }
+
+  // 2. Exact display name key
   if (selectedVariant in overrides) return overrides[selectedVariant];
+
+  // 3. Fallback matching (skipping other variants' GUID keys)
   for (const [key, val] of Object.entries(overrides)) {
-    if (variantNamesMatch(key, selectedVariant)) {
+    if (variantNamesMatch(key, selectedVariant, selectedVariantId)) {
       return val;
     }
   }
   return undefined;
 }
 
-export function resolveFieldForVariant(field: FormField, selectedVariant: string): FormField {
+export function resolveFieldForVariant(
+  field: FormField,
+  selectedVariant: string,
+  selectedVariantId?: string | null
+): FormField {
   if (!selectedVariant || selectedVariant === "ALL") return field;
   if (field.type === "section-header") {
-    let customTitle = field.variantTitles?.[selectedVariant];
+    let customTitle: string | undefined;
+    if (selectedVariantId && field.variantTitles) {
+      const idLower = selectedVariantId.trim().toLowerCase();
+      for (const [k, v] of Object.entries(field.variantTitles)) {
+        if (k.trim().toLowerCase() === idLower) {
+          customTitle = v;
+          break;
+        }
+      }
+    }
+    if (!customTitle) {
+      customTitle = field.variantTitles?.[selectedVariant];
+    }
     if (!customTitle && field.variantTitles) {
       for (const [k, v] of Object.entries(field.variantTitles)) {
-        if (variantNamesMatch(k, selectedVariant)) {
+        if (variantNamesMatch(k, selectedVariant, selectedVariantId)) {
           customTitle = v;
           break;
         }
@@ -349,7 +471,7 @@ export function resolveFieldForVariant(field: FormField, selectedVariant: string
     return field;
   }
 
-  const ov = findVariantOverrideEntry(field.variantOverrides, selectedVariant);
+  const ov = findVariantOverrideEntry(field.variantOverrides, selectedVariant, selectedVariantId);
   if (!ov) return field;
 
   return {
@@ -431,17 +553,19 @@ export function applyVariantPropertyOverride(
   };
 }
 
-export function isExclusiveToVariant(field: FormField, variantName: string): boolean {
+export function isExclusiveToVariant(
+  field: FormField,
+  variantName: string,
+  variantId?: string | null
+): boolean {
   if (!variantName || variantName === "ALL") return false;
   const cond =
     field.condition ??
     (field.visibilityCondition ? parseFieldCondition(field.visibilityCondition) : undefined);
   if (!cond?.variants || cond.variants.length === 0) return false;
-  const nonUuidTokens = cond.variants.filter(
-    (v) => !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v.trim())
-  );
+  const nonUuidTokens = cond.variants.filter((v) => !UUID_PATTERN.test(v.trim()));
   const checkList = nonUuidTokens.length > 0 ? nonUuidTokens : cond.variants;
-  return checkList.every((v) => variantNamesMatch(v, variantName));
+  return checkList.every((v) => variantNamesMatch(v, variantName, variantId));
 }
 
 export function excludeVariantFromField(
@@ -580,6 +704,105 @@ export function resetVariantToBaseFields(
     });
 }
 
+function describeFieldModification(prev: FormField, cur: FormField): string | null {
+  const labelChanged =
+    (cur.label || "").trim() !== (prev.label || "").trim() ||
+    (cur.sectionTitle || "").trim() !== (prev.sectionTitle || "").trim();
+  const reqChanged = Boolean(cur.required) !== Boolean(prev.required);
+  const typeChanged = cur.type !== prev.type;
+  const colsChanged = (cur.cols ?? 2) !== (prev.cols ?? 2);
+  const optsChanged = JSON.stringify(cur.options ?? []) !== JSON.stringify(prev.options ?? []);
+  const repColsChanged =
+    JSON.stringify(cur.repeaterColumns ?? []) !== JSON.stringify(prev.repeaterColumns ?? []);
+  const phOrHelpChanged =
+    (cur.placeholder ?? "") !== (prev.placeholder ?? "") ||
+    (cur.helpText ?? "") !== (prev.helpText ?? "") ||
+    (cur.defaultValue ?? "") !== (prev.defaultValue ?? "");
+  const boundsChanged =
+    cur.min !== prev.min ||
+    cur.max !== prev.max ||
+    cur.minLength !== prev.minLength ||
+    cur.maxLength !== prev.max ||
+    JSON.stringify(cur.accessPolicy ?? null) !== JSON.stringify(prev.accessPolicy ?? null);
+
+  if (
+    !labelChanged &&
+    !reqChanged &&
+    !typeChanged &&
+    !colsChanged &&
+    !optsChanged &&
+    !repColsChanged &&
+    !phOrHelpChanged &&
+    !boundsChanged
+  ) {
+    return null;
+  }
+
+  if (labelChanged) {
+    return `Renamed "${prev.sectionTitle || prev.label}" → "${cur.sectionTitle || cur.label}"`;
+  }
+  if (optsChanged || repColsChanged) {
+    return `Updated options/columns on "${cur.sectionTitle || cur.label}"`;
+  }
+  if (reqChanged && !typeChanged && !colsChanged && !phOrHelpChanged && !boundsChanged) {
+    return `Marked "${cur.sectionTitle || cur.label}" as ${cur.required ? "required" : "optional"}`;
+  }
+  return `Updated properties on "${cur.sectionTitle || cur.label}"`;
+}
+
+export function buildFormChangeSummary(
+  originalForm: FormSchema | null,
+  updatedForm: FormSchema,
+  masterBaseForm?: FormSchema | null
+): string[] {
+  if (!originalForm) return [];
+
+  const origById = new Map<string, FormField>();
+  for (const f of originalForm.fields) {
+    origById.set(f.id, f);
+  }
+  const curById = new Map<string, FormField>();
+  for (const f of updatedForm.fields) {
+    curById.set(f.id, f);
+  }
+  const masterIds = new Set<string>(
+    (masterBaseForm?.fields ?? []).map((f) => f.id)
+  );
+
+  const summary: string[] = [];
+
+  for (const cur of updatedForm.fields) {
+    if (cur.type === "divider") continue;
+    const prev = origById.get(cur.id);
+    const kind = cur.type === "section-header" ? "section" : "field";
+    const name = cur.sectionTitle || cur.label || "Untitled";
+    if (!prev) {
+      if (masterIds.has(cur.id)) {
+        summary.push(`Added ${kind} "${name}" from Master Fields`);
+      } else {
+        summary.push(`Added new ${kind} "${name}"`);
+      }
+      continue;
+    }
+
+    const modDesc = describeFieldModification(prev, cur);
+    if (modDesc !== null) {
+      summary.push(modDesc);
+    }
+  }
+
+  for (const prev of originalForm.fields) {
+    if (prev.type === "divider") continue;
+    if (!curById.has(prev.id)) {
+      const kind = prev.type === "section-header" ? "section" : "field";
+      const name = prev.sectionTitle || prev.label || "Untitled";
+      summary.push(`Removed ${kind} "${name}"`);
+    }
+  }
+
+  return summary;
+}
+
 export function detectSharedChangesImpact(
   originalForm: FormSchema | null,
   updatedForm: FormSchema,
@@ -615,57 +838,106 @@ export function detectSharedChangesImpact(
       continue;
     }
 
-    const labelChanged =
-      (cur.label || "").trim() !== (prev.label || "").trim() ||
-      (cur.sectionTitle || "").trim() !== (prev.sectionTitle || "").trim();
-    const reqChanged = Boolean(cur.required) !== Boolean(prev.required);
-    const typeChanged = cur.type !== prev.type;
-    const colsChanged = (cur.cols ?? 2) !== (prev.cols ?? 2);
-    const optsChanged = JSON.stringify(cur.options ?? []) !== JSON.stringify(prev.options ?? []);
-    const repColsChanged =
-      JSON.stringify(cur.repeaterColumns ?? []) !== JSON.stringify(prev.repeaterColumns ?? []);
-    const phOrHelpChanged =
-      (cur.placeholder ?? "") !== (prev.placeholder ?? "") ||
-      (cur.helpText ?? "") !== (prev.helpText ?? "");
-
-    if (
-      labelChanged ||
-      reqChanged ||
-      typeChanged ||
-      colsChanged ||
-      optsChanged ||
-      repColsChanged ||
-      phOrHelpChanged
-    ) {
-      if (labelChanged) {
-        modifiedItems.push(`Renamed "${prev.sectionTitle || prev.label}" → "${cur.sectionTitle || cur.label}"`);
-      } else if (optsChanged || repColsChanged) {
-        modifiedItems.push(`Updated options/columns on "${cur.label}"`);
-      } else {
-        modifiedItems.push(`Updated properties on "${cur.sectionTitle || cur.label}"`);
-      }
+    const modDesc = describeFieldModification(prev, cur);
+    if (modDesc !== null) {
+      modifiedItems.push(modDesc);
       for (const v of usingVariants) affectedSet.add(v.name);
     }
   }
 
-  // Also detect removed fields/sections or reordered fields
-  const updatedIds = new Set(updatedForm.fields.map((f) => f.id));
-  for (const prev of originalForm.fields) {
-    if (prev.type === "divider") continue;
-    if (!updatedIds.has(prev.id)) {
-      const usingVariants = getVariantsUsingField(prev, allVariants);
-      if (usingVariants.length > 0) {
-        modifiedItems.push(
-          `Removed ${prev.type === "section-header" ? "section" : "field"} "${prev.sectionTitle || prev.label}"`
-        );
-        for (const v of usingVariants) affectedSet.add(v.name);
+  // Note: Removing a field/section from Master does NOT remove it from connected services
+  // that already use it (services preserve their existing copy), so master-only removals do not
+  // require variant propagation confirmation on Save.
+
+  const affectedVariantNames = Array.from(affectedSet);
+  const affectedCustomizedVariantNames = affectedVariantNames.filter((vName) =>
+    customizedVariantNames.some((cv) => variantNamesMatch(cv, vName))
+  );
+
+  return {
+    hasSharedUpdates: modifiedItems.length > 0 && affectedVariantNames.length > 0,
+    modifiedItems,
+    affectedVariantNames,
+    affectedCustomizedVariantNames,
+  };
+}
+
+/**
+ * Detects whether edits made inside a specific Service Variant modify any shared Master field
+ * that is also used by one or more OTHER Service Variants.
+ * Only edits to existing fields present in both the variant and Master trigger propagation choice;
+ * variant-only additions, restorations, and removals stay strictly scoped to the current variant.
+ */
+export function detectVariantSaveImpact(
+  originalForm: FormSchema | null,
+  updatedForm: FormSchema,
+  masterBaseForm: FormSchema | null | undefined,
+  selectedVariant: string,
+  allVariants: ServiceVariantToolbarItem[],
+  customizedVariantNames: string[],
+  selectedVariantId?: string | null
+): SharedChangesImpact {
+  if (
+    !originalForm ||
+    !masterBaseForm ||
+    !selectedVariant ||
+    selectedVariant === "ALL" ||
+    allVariants.length <= 1
+  ) {
+    return {
+      hasSharedUpdates: false,
+      modifiedItems: [],
+      affectedVariantNames: [],
+      affectedCustomizedVariantNames: [],
+    };
+  }
+
+  const origById = new Map<string, FormField>();
+  for (const f of originalForm.fields) {
+    origById.set(f.id, f);
+  }
+
+  const masterById = new Map<string, FormField>();
+  for (const mf of masterBaseForm.fields) {
+    masterById.set(mf.id, mf);
+  }
+
+  const modifiedItems: string[] = [];
+  const affectedSet = new Set<string>();
+  const selectedIdLower = selectedVariantId?.trim().toLowerCase() ?? "";
+  const selectedNameLower = selectedVariant.trim().toLowerCase();
+
+  for (const cur of updatedForm.fields) {
+    if (cur.type === "divider" || cur.type === "section-header") continue;
+    const prev = origById.get(cur.id);
+    if (!prev) continue;
+
+    const modDesc = describeFieldModification(prev, cur);
+    if (modDesc === null) continue;
+
+    const masterField = masterById.get(cur.id);
+    if (!masterField) continue;
+
+    const otherUsingVariants = getVariantsUsingField(masterField, allVariants).filter((v) => {
+      if (selectedIdLower.length > 0 && v.id && v.id.trim().toLowerCase() === selectedIdLower) {
+        return false;
       }
+      if (v.name.trim().toLowerCase() === selectedNameLower) {
+        return false;
+      }
+      return !variantNamesMatch(v.name, selectedVariant, selectedVariantId);
+    });
+    if (otherUsingVariants.length === 0) continue;
+
+    modifiedItems.push(modDesc);
+    for (const v of otherUsingVariants) {
+      affectedSet.add(v.name);
     }
   }
 
   const affectedVariantNames = Array.from(affectedSet);
   const affectedCustomizedVariantNames = affectedVariantNames.filter((vName) =>
-    customizedVariantNames.some((cv) => variantNamesMatch(cv, vName))
+    customizedVariantNames.some((cv) => cv.trim().toLowerCase() === vName.trim().toLowerCase())
   );
 
   return {

@@ -1,7 +1,7 @@
 "use client";
 
 import React from "react";
-import { Radio, Copy, Trash2, Layers, RotateCcw, Lock } from "lucide-react";
+import { Radio, Copy, Trash2, Layers, RotateCcw, Lock, Plus } from "lucide-react";
 import { FormSchema } from "../types";
 
 export function CanvasVersionBar({
@@ -152,6 +152,8 @@ export function CanvasSectionsControlBar({
   onExpandAll,
   onOpenResetConfirm,
   canResetVariant,
+  availableMasterFieldsCount = 0,
+  onOpenMasterFieldsPicker,
 }: {
   sectionCount: number;
   totalFieldsCount: number;
@@ -162,6 +164,8 @@ export function CanvasSectionsControlBar({
   onExpandAll: () => void;
   onOpenResetConfirm: () => void;
   canResetVariant: boolean;
+  availableMasterFieldsCount?: number;
+  onOpenMasterFieldsPicker?: () => void;
 }) {
   return (
     <div
@@ -186,6 +190,17 @@ export function CanvasSectionsControlBar({
       </div>
 
       <div className="flex items-center gap-2 shrink-0 flex-wrap">
+        {selectedVariant !== "ALL" && availableMasterFieldsCount > 0 && onOpenMasterFieldsPicker && (
+          <button
+            type="button"
+            onClick={onOpenMasterFieldsPicker}
+            className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-200 bg-indigo-50 dark:bg-indigo-950/60 hover:bg-indigo-100 dark:hover:bg-indigo-900/60 border border-indigo-200 dark:border-indigo-800 px-2.5 py-1 rounded-lg transition-colors cursor-pointer"
+            title="Add or restore fields from Master Fields"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Master Fields ({availableMasterFieldsCount})</span>
+          </button>
+        )}
         {hasSections && (
           <div className="flex items-center gap-1">
             <button

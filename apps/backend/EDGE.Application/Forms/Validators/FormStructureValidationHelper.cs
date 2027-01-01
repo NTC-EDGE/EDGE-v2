@@ -3,11 +3,14 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using EDGE.Application.Forms.Dtos;
+using EDGE.Application.Forms.Helpers;
+using EDGE.Domain.Helpers;
 
 namespace EDGE.Application.Forms.Validators;
 
 /// <summary>
-/// Shared validation logic for form section/field payloads (JSON integrity & circular dependency prevention).
+/// Shared validation logic for form section/field payloads (JSON integrity, FieldKey validity/uniqueness,
+/// and circular dependency prevention across VisibilityCondition, ValidationRules, and MetadataJson).
 /// </summary>
 public static class FormStructureValidationHelper
 {
@@ -48,31 +51,126 @@ public static class FormStructureValidationHelper
     }
 
     /// <summary>
-    /// Detects cycles in fieldDependencies (e.g., A depends on B and B depends on A).
-    /// Returns true if no circular dependency exists; false if a cycle is detected.
+    /// Validates that any explicitly provided FieldKey matches lowercase snake_case ^[a-z][a-z0-9_]{0,99}$.
+    /// Empty/omitted FieldKeys are auto-generated deterministically on save.
     /// </summary>
-    public static bool HasNoCircularFieldDependencies(List<FormSectionDto>? sections)
+    public static bool IsNullOrValidFieldKey(string? fieldKey)
     {
-        if (sections == null || sections.Count == 0) return true;
+        if (string.IsNullOrWhiteSpace(fieldKey)) return true;
+        return FieldKeyHelper.IsValid(fieldKey);
+    }
 
-        var adjacency = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+    /// <summary>
+    /// Validates that no two distinct fields within the submitted form share the same FieldKey.
+    /// </summary>
+    public static bool HasUniqueFieldKeys(List<FormSectionDto>? sections)
+    {
+        return FindDuplicateFieldKeys(sections).Count == 0;
+    }
+
+    public static List<string> FindDuplicateFieldKeys(List<FormSectionDto>? sections)
+    {
+        var duplicates = new List<string>();
+        if (sections == null || sections.Count == 0) return duplicates;
+
+        var seenKeyToFieldId = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var sec in sections)
         {
             if (sec?.Fields == null) continue;
             foreach (var field in sec.Fields)
             {
-                if (field == null || field.FieldId == Guid.Empty) continue;
-                var fieldIdStr = field.FieldId.ToString();
-                var deps = ExtractDependencyFieldIds(field.VisibilityCondition);
-                if (deps.Count > 0)
+                if (field == null || string.IsNullOrWhiteSpace(field.FieldKey)) continue;
+                var normalized = field.FieldKey.Trim().ToLowerInvariant();
+                if (seenKeyToFieldId.TryGetValue(normalized, out var existingFieldId))
                 {
-                    if (!adjacency.TryGetValue(fieldIdStr, out var list))
+                    // Same FieldId repeated inside payload is deduplicated; distinct fields sharing a key is a conflict
+                    if (existingFieldId != field.FieldId || field.FieldId == Guid.Empty)
+                    {
+                        if (!duplicates.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+                        {
+                            duplicates.Add(normalized);
+                        }
+                    }
+                }
+                else
+                {
+                    seenKeyToFieldId[normalized] = field.FieldId;
+                }
+            }
+        }
+
+        return duplicates;
+    }
+
+    /// <summary>
+    /// Detects cycles in fieldDependencies (e.g., A depends on B and B depends on A) across
+    /// SectionField.VisibilityCondition, Field.ValidationRules, and FormSection.MetadataJson.
+    /// Resolves nodes canonically by FieldKey (with legacy FieldId fallback).
+    /// Returns true if no circular dependency exists; false if a cycle is detected.
+    /// </summary>
+    public static bool HasNoCircularFieldDependencies(List<FormSectionDto>? sections)
+    {
+        if (sections == null || sections.Count == 0) return true;
+
+        // Build canonical node lookup: both FieldId (string) and FieldKey resolve to the same canonical node id
+        var aliasToCanonicalNode = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var sec in sections)
+        {
+            if (sec?.Fields == null) continue;
+            foreach (var field in sec.Fields)
+            {
+                if (field == null) continue;
+                var canonical = ResolveCanonicalNodeId(field);
+                if (string.IsNullOrEmpty(canonical)) continue;
+
+                aliasToCanonicalNode[canonical] = canonical;
+                if (field.FieldId != Guid.Empty)
+                {
+                    aliasToCanonicalNode[field.FieldId.ToString()] = canonical;
+                }
+                if (!string.IsNullOrWhiteSpace(field.FieldKey))
+                {
+                    aliasToCanonicalNode[field.FieldKey.Trim()] = canonical;
+                }
+            }
+        }
+
+        var adjacency = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var sec in sections)
+        {
+            if (sec?.Fields == null) continue;
+            var sectionDeps = new List<FieldRuleReferenceHelper.DependencyTargetRef>();
+            sectionDeps.AddRange(FieldRuleReferenceHelper.ExtractDependencyTargets(sec.VisibilityCondition));
+            sectionDeps.AddRange(FieldRuleReferenceHelper.ExtractDependencyTargets(sec.MetadataJson));
+
+            foreach (var field in sec.Fields)
+            {
+                if (field == null) continue;
+                var node = ResolveCanonicalNodeId(field);
+                if (string.IsNullOrEmpty(node)) continue;
+
+                var fieldDeps = new List<FieldRuleReferenceHelper.DependencyTargetRef>();
+                fieldDeps.AddRange(FieldRuleReferenceHelper.ExtractDependencyTargets(field.VisibilityCondition));
+                fieldDeps.AddRange(FieldRuleReferenceHelper.ExtractDependencyTargets(field.ValidationRules));
+                fieldDeps.AddRange(sectionDeps);
+
+                if (fieldDeps.Count > 0)
+                {
+                    if (!adjacency.TryGetValue(node, out var list))
                     {
                         list = new List<string>();
-                        adjacency[fieldIdStr] = list;
+                        adjacency[node] = list;
                     }
-                    list.AddRange(deps);
+                    foreach (var dep in fieldDeps)
+                    {
+                        var mappedTarget = aliasToCanonicalNode.TryGetValue(dep.Target, out var resolved)
+                            ? resolved
+                            : dep.Target;
+                        list.Add(mappedTarget);
+                    }
                 }
             }
         }
@@ -113,54 +211,12 @@ public static class FormStructureValidationHelper
         return true;
     }
 
-    private static List<string> ExtractDependencyFieldIds(string? conditionJson)
+    private static string ResolveCanonicalNodeId(FormFieldDto field)
     {
-        var result = new List<string>();
-        if (string.IsNullOrWhiteSpace(conditionJson)) return result;
-        var trimmed = conditionJson.Trim();
-        if (!trimmed.StartsWith("{", StringComparison.Ordinal)) return result;
-
-        try
+        if (!string.IsNullOrWhiteSpace(field.FieldKey))
         {
-            using var doc = JsonDocument.Parse(trimmed);
-            if (doc.RootElement.ValueKind != JsonValueKind.Object) return result;
-
-            CollectDepsFromObject(doc.RootElement, result);
-
-            if (doc.RootElement.TryGetProperty("behaviorRules", out var rulesEl) &&
-                rulesEl.ValueKind == JsonValueKind.Array)
-            {
-                foreach (var rule in rulesEl.EnumerateArray())
-                {
-                    if (rule.ValueKind == JsonValueKind.Object)
-                    {
-                        CollectDepsFromObject(rule, result);
-                    }
-                }
-            }
+            return field.FieldKey.Trim().ToLowerInvariant();
         }
-        catch
-        {
-            // Ignore parse errors (validated separately)
-        }
-
-        return result;
-    }
-
-    private static void CollectDepsFromObject(JsonElement obj, List<string> target)
-    {
-        if (obj.TryGetProperty("fieldDependencies", out var depsEl) && depsEl.ValueKind == JsonValueKind.Array)
-        {
-            foreach (var dep in depsEl.EnumerateArray())
-            {
-                if (dep.ValueKind == JsonValueKind.Object &&
-                    dep.TryGetProperty("fieldId", out var fidEl) &&
-                    fidEl.ValueKind == JsonValueKind.String)
-                {
-                    var id = fidEl.GetString()?.Trim();
-                    if (!string.IsNullOrEmpty(id)) target.Add(id);
-                }
-            }
-        }
+        return field.FieldId != Guid.Empty ? field.FieldId.ToString() : string.Empty;
     }
 }

@@ -205,6 +205,17 @@ public class FormSectionDto
                 doc.RootElement.TryGetProperty("sectionVariantTitles", out var titlesEl) &&
                 titlesEl.ValueKind == JsonValueKind.Object)
             {
+                var variantIdStr = activeVariant.Id.ToString();
+                foreach (var prop in titlesEl.EnumerateObject())
+                {
+                    if (string.Equals(prop.Name.Trim(), variantIdStr, StringComparison.OrdinalIgnoreCase) &&
+                        prop.Value.ValueKind == JsonValueKind.String &&
+                        !string.IsNullOrWhiteSpace(prop.Value.GetString()))
+                    {
+                        return prop.Value.GetString();
+                    }
+                }
+
                 foreach (var prop in titlesEl.EnumerateObject())
                 {
                     if (FormFieldDto.MatchesServiceVariant(prop.Name, activeVariant) &&

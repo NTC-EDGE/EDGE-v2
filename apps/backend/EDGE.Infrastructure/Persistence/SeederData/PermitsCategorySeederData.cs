@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using EDGE.Domain.Enums;
 
@@ -28,9 +28,9 @@ public static class PermitsCategorySeederData
         ""applicationTypes"": [""PURCHASE"", ""POSSESS"", ""SELL/TRANSFER"", ""Permit to Purchase"", ""Permit to Possess for Storage"", ""Permit to Purchase/Possess"", ""Permit to Sell/Transfer"", ""Temporary Permit to Operate an Amateur Radio Station - Foreign Visitor"", ""Special Permit for Use of Vanity Call Sign"", ""Special Permit for the Use of Special Event Call Sign""],
         ""elements"": [""Class A"", ""Class B"", ""Class C""],
         ""requiredSections"": [
-            { ""key"": ""stationEquipment"", ""required"": true },
-            { ""key"": ""sourceOfEquipment"", ""required"": false },
-            { ""key"": ""intendedUse"", ""required"": false }
+            { ""key"": ""station_equipment"", ""required"": true },
+            { ""key"": ""source_of_equipment"", ""required"": false },
+            { ""key"": ""intended_use"", ""required"": false }
         ],
         ""allowsBulkSubmission"": false,
         ""categorySpecific"": {
@@ -72,7 +72,7 @@ public static class PermitsCategorySeederData
         ""applicationTypes"": [""Certified True Copy"", ""Duplicate Copy""],
         ""elements"": [],
         ""requiredSections"": [
-            { ""key"": ""permitCopyParticulars"", ""required"": true }
+            { ""key"": ""permit_copy_particulars"", ""required"": true }
         ],
         ""allowsBulkSubmission"": false,
         ""categorySpecific"": {
@@ -525,9 +525,9 @@ public static class PermitsCategorySeederData
         // Shared across NTC_1_09, NTC_AERO_PERMITS, NTC_MAR_PERMITS, NTC_FLM_PERMITS, NTC_PTE_PERMITS
         new("NTC_1_09", Guid.Parse("fb200000-0000-0000-0000-000000000001"), Guid.Parse("fb2a0000-0000-0000-0000-000000000000"), new()
         {
-            new("stationEquipment", "Particulars of Station & Equipment", new() { "callSign", "serviceArea", "frequency", "bandwidth", "bandwidthUnit", "emission", "powerOutput", "hoursOfOperation", "noOfYears", "preferredCallSign", "particulars" }),
-            new("supplierDealer", "Supplier / Dealer / Source", new() { "dealerName", "dealerAddress" }),
-            new("intendedUse", "Intended Use of Equipment", new() { "intendedUseType" })
+            new("station_equipment", "Particulars of Station & Equipment", new() { "callSign", "serviceArea", "frequency", "bandwidth", "bandwidthUnit", "emission", "powerOutput", "hoursOfOperation", "noOfYears", "preferredCallSign", "particulars" }),
+            new("supplier_dealer", "Supplier / Dealer / Source", new() { "dealerName", "dealerAddress" }),
+            new("intended_use", "Intended Use of Equipment", new() { "intendedUseType" })
         })
     };
 

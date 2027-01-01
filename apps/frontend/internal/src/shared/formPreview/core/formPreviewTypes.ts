@@ -5,6 +5,7 @@ import { FormDisplayOption } from '@edge/api';
 
 export interface FormFieldValue {
   fieldId: string;
+  fieldKey?: string;
   fieldLabel: string;
   value: string;
 }

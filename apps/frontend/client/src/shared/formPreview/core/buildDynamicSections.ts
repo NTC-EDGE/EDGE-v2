@@ -39,6 +39,7 @@ import { getSectionIcon, getSectionAccentColor, isRecord } from './formPreviewHe
 export type PreviewRawField = {
   id?: string;
   fieldId?: string;
+  fieldKey?: string;
   label?: string;
   type?: string | null;
   fieldType?: string | null;
@@ -382,21 +383,29 @@ function extractComparableValues(rawVal: string): string[] {
 
 export function extractEffectiveSectionConditions(section: PreviewRawSection): string[] {
   const result: string[] = [];
-  const pushCond = (raw: unknown) => {
+  const pushCond = (raw: unknown): boolean => {
     if (typeof raw === 'string' && raw.trim().length > 0) {
       const trimmed = raw.trim();
       if (!result.includes(trimmed)) result.push(trimmed);
-    } else if (isRecord(raw) && Object.keys(raw).length > 0) {
+      return true;
+    }
+    if (isRecord(raw) && Object.keys(raw).length > 0) {
       const serialized = JSON.stringify(raw);
       if (!result.includes(serialized)) result.push(serialized);
+      return true;
     }
+    return false;
   };
 
-  pushCond(section.visibilityCondition);
+  // Authoritative precedence: section.visibilityCondition -> section.metadataJson -> legacy fields[0].validationRules
+  if (pushCond(section.visibilityCondition)) {
+    return result;
+  }
   const metaObj = parseJsonObjectSafe(section.metadataJson);
   if (metaObj) {
-    pushCond(metaObj['visibilityCondition']);
-    pushCond(metaObj['sectionVisibilityCondition']);
+    if (pushCond(metaObj['visibilityCondition']) || pushCond(metaObj['sectionVisibilityCondition'])) {
+      return result;
+    }
   }
   const firstRules = parseJsonObjectSafe(section.fields?.[0]?.validationRules);
   if (firstRules) {
@@ -407,21 +416,29 @@ export function extractEffectiveSectionConditions(section: PreviewRawSection): s
 
 export function extractEffectiveFieldConditions(field: PreviewRawField): string[] {
   const result: string[] = [];
-  const pushCond = (raw: unknown) => {
+  const pushCond = (raw: unknown): boolean => {
     if (typeof raw === 'string' && raw.trim().length > 0) {
       const trimmed = raw.trim();
       if (!result.includes(trimmed)) result.push(trimmed);
-    } else if (isRecord(raw) && Object.keys(raw).length > 0) {
+      return true;
+    }
+    if (isRecord(raw) && Object.keys(raw).length > 0) {
       const serialized = JSON.stringify(raw);
       if (!result.includes(serialized)) result.push(serialized);
+      return true;
     }
+    return false;
   };
 
-  pushCond(field.visibilityCondition);
+  // Authoritative precedence: field.visibilityCondition -> legacy field.validationRules.condition / visibilityCondition
+  if (pushCond(field.visibilityCondition)) {
+    return result;
+  }
   const rulesObj = parseJsonObjectSafe(field.validationRules);
   if (rulesObj) {
-    pushCond(rulesObj['condition']);
-    pushCond(rulesObj['visibilityCondition']);
+    if (!pushCond(rulesObj['condition'])) {
+      pushCond(rulesObj['visibilityCondition']);
+    }
   }
   return result;
 }
@@ -447,10 +464,10 @@ function evaluateSinglePreviewDependency(
   formMap: Record<string, string>
 ): boolean | null {
   const targetField =
-    typeof item['fieldId'] === 'string'
-      ? item['fieldId'].trim()
-      : typeof item['fieldKey'] === 'string'
+    typeof item['fieldKey'] === 'string' && item['fieldKey'].trim().length > 0
       ? item['fieldKey'].trim()
+      : typeof item['fieldId'] === 'string' && item['fieldId'].trim().length > 0
+      ? item['fieldId'].trim()
       : typeof item['field'] === 'string'
       ? item['field'].trim()
       : '';
@@ -761,6 +778,10 @@ export function buildDynamicSections(
   // Prepare a lookup map of submitted values for fast dependency and match resolution
   const formFieldMap: Record<string, string> = {};
   for (const fv of formFieldValues) {
+    if (fv.fieldKey) {
+      formFieldMap[fv.fieldKey] = fv.value;
+      formFieldMap[fv.fieldKey.toLowerCase().trim()] = fv.value;
+    }
     if (fv.fieldId) {
       formFieldMap[fv.fieldId] = fv.value;
       formFieldMap[fv.fieldId.toLowerCase().trim()] = fv.value;
@@ -768,6 +789,45 @@ export function buildDynamicSections(
     if (fv.fieldLabel) {
       formFieldMap[fv.fieldLabel] = fv.value;
       formFieldMap[fv.fieldLabel.toLowerCase().trim()] = fv.value;
+    }
+  }
+  const schemaLabelCounts = new Map<string, number>();
+  if (form?.sections && Array.isArray(form.sections)) {
+    const previewVariantCtxs = buildPreviewVariantContexts(options);
+    for (const sec of form.sections) {
+      for (const f of sec.fields || []) {
+        const baseLbl = (f.label || '').toLowerCase().trim();
+        if (baseLbl.length > 0) {
+          schemaLabelCounts.set(baseLbl, (schemaLabelCounts.get(baseLbl) ?? 0) + 1);
+        }
+        const resLbl = (resolvePreviewFieldLabel(f, previewVariantCtxs) || '').toLowerCase().trim();
+        if (resLbl.length > 0 && resLbl !== baseLbl) {
+          schemaLabelCounts.set(resLbl, (schemaLabelCounts.get(resLbl) ?? 0) + 1);
+        }
+      }
+    }
+  }
+  const isUniquePreviewLabel = (lbl: string | undefined): boolean => {
+    const norm = (lbl || '').toLowerCase().trim();
+    return norm.length > 0 && schemaLabelCounts.get(norm) === 1;
+  };
+
+  if (form?.sections && Array.isArray(form.sections)) {
+    for (const sec of form.sections) {
+      for (const f of sec.fields || []) {
+        if (typeof f.fieldKey !== 'string' || f.fieldKey.trim().length === 0) continue;
+        const fKey = f.fieldKey.trim();
+        const fid = f.fieldId || f.id || '';
+        const val =
+          (fid ? formFieldMap[fid] ?? formFieldMap[fid.toLowerCase().trim()] : undefined) ??
+          (f.label && isUniquePreviewLabel(f.label)
+            ? formFieldMap[f.label] ?? formFieldMap[f.label.toLowerCase().trim()]
+            : undefined);
+        if (val !== undefined) {
+          formFieldMap[fKey] = val;
+          formFieldMap[fKey.toLowerCase()] = val;
+        }
+      }
     }
   }
 
@@ -847,17 +907,34 @@ export function buildDynamicSections(
         const resolvedLabel = resolvePreviewFieldLabel(field, variantContexts) || fieldLabel;
         const resolvedLabelLower = resolvedLabel.toLowerCase().trim();
 
-        const matchedFv = formFieldValues.find((fv) => {
+        const fKeyLower =
+          typeof field.fieldKey === 'string' && field.fieldKey.trim().length > 0
+            ? field.fieldKey.trim().toLowerCase()
+            : '';
+
+        // Pass 1: Strict match by fieldId / id / fieldKey
+        const exactMatchedFv = formFieldValues.find((fv) => {
           const fvId = (fv.fieldId || '').toLowerCase().trim();
-          const fvLbl = (fv.fieldLabel || '').toLowerCase().trim();
+          const fvKey = typeof fv.fieldKey === 'string' ? fv.fieldKey.toLowerCase().trim() : '';
           return (
             (idLower.length > 0 && fvId === idLower) ||
             (field.id && fvId === field.id.toLowerCase().trim()) ||
             (field.fieldId && fvId === field.fieldId.toLowerCase().trim()) ||
-            (labelLower.length > 0 && fvLbl === labelLower) ||
-            (resolvedLabelLower.length > 0 && fvLbl === resolvedLabelLower)
+            (fKeyLower.length > 0 && (fvKey === fKeyLower || fvId === fKeyLower))
           );
         });
+
+        // Pass 2: Label fallback ONLY when the schema label is unique (never cross-contaminate duplicate labels)
+        const matchedFv =
+          exactMatchedFv ??
+          formFieldValues.find((fv) => {
+            const fvLbl = (fv.fieldLabel || '').toLowerCase().trim();
+            if (fvLbl.length === 0) return false;
+            return (
+              (isUniquePreviewLabel(fieldLabel) && fvLbl === labelLower) ||
+              (isUniquePreviewLabel(resolvedLabel) && fvLbl === resolvedLabelLower)
+            );
+          });
 
         const parsedInstances = matchedFv?.value ? parseSectionInstancesEnvelope(matchedFv.value) : null;
         const accessMode = extractFieldAccessMode(field, sectionAccessMode);
@@ -956,7 +1033,12 @@ export function buildDynamicSections(
               instValuesMap[mf.field.id] = instVal;
               instValuesMap[mf.field.id.toLowerCase().trim()] = instVal;
             }
-            if (mf.fieldLabel) {
+            if (typeof mf.field.fieldKey === 'string' && mf.field.fieldKey.trim().length > 0) {
+              const fKey = mf.field.fieldKey.trim();
+              instValuesMap[fKey] = instVal;
+              instValuesMap[fKey.toLowerCase()] = instVal;
+            }
+            if (mf.fieldLabel && isUniquePreviewLabel(mf.fieldLabel)) {
               instValuesMap[mf.fieldLabel] = instVal;
               instValuesMap[mf.labelLower] = instVal;
             }

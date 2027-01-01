@@ -70,3 +70,16 @@ export {
   reorderFieldsWithSections,
   duplicateFieldWithSection,
 } from "./utils/fieldOperations";
+
+export {
+  FIELD_KEY_MAX_LENGTH,
+  type FieldKeyConflict,
+  isValidFieldKey,
+  normalizeFieldKey,
+  deriveUniqueFieldKey,
+  findFieldKeyConflict,
+  buildUsedFieldKeySet,
+  findSectionKeyForField,
+  cascadeFieldKeyRename,
+  cascadeFieldKeyRenames,
+} from "./utils/fieldKeyUtils";

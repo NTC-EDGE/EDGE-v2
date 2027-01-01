@@ -13,6 +13,8 @@ using EDGE.Application.Forms.Commands.UpdateForm;
 using EDGE.Application.Forms.Commands.DeleteForm;
 using EDGE.Application.Forms.Commands.DuplicateForm;
 using EDGE.Application.Forms.Commands.ActivateForm;
+using EDGE.Application.Forms.Commands.ImportForms;
+using EDGE.Application.Forms.Queries.ExportForms;
 using EDGE.Application.Forms.Queries.GetForms;
 using EDGE.Application.Forms.Queries.GetFormSummaries;
 using EDGE.Application.Forms.Queries.GetFormFilterOptions;
@@ -52,6 +54,30 @@ public static class FormEndpoints
             .WithSummary("Get lightweight service categories and services for Form Builder filters")
             .WithDescription("Retrieves lightweight category and service options on demand without service contract payloads.")
             .Produces<EDGE.Application.Common.Models.ApiResponse<FormFilterOptionsDto>>(StatusCodes.Status200OK);
+
+        forms.MapGet("/field-keys", GetActiveFieldKeys)
+            .WithName("GetActiveFieldKeys")
+            .WithSummary("Get all active field keys for Form Builder uniqueness checks")
+            .WithDescription("Retrieves active FieldId + FieldKey pairs across all forms so the Form Builder can prevent cross-form key conflicts before saving.")
+            .Produces<EDGE.Application.Common.Models.ApiResponse<List<FormFieldKeyEntryDto>>>(StatusCodes.Status200OK);
+
+        forms.MapGet("/export", ExportForms)
+            .WithName("ExportForms")
+            .WithSummary("Export forms as a portable JSON package")
+            .WithDescription("Exports form templates (all, by service, by form, or by service variant) using portable fieldKey and snake_case section keys for cross-environment promotion.")
+            .Produces<EDGE.Application.Common.Models.ApiResponse<FormExportPackageDto>>(StatusCodes.Status200OK);
+
+        forms.MapPost("/import/preview", PreviewImportForms)
+            .WithName("PreviewImportForms")
+            .WithSummary("Preview / dry-run importing a form package")
+            .WithDescription("Validates an exported form package and resolves destination services, variants, and field keys without modifying the database.")
+            .Produces<EDGE.Application.Common.Models.ApiResponse<FormImportPreviewResultDto>>(StatusCodes.Status200OK);
+
+        forms.MapPost("/import", ImportForms)
+            .WithName("ImportForms")
+            .WithSummary("Import a form package into this environment")
+            .WithDescription("Imports forms from a portable JSON package as safe Draft versions or updates active forms in place.")
+            .Produces<EDGE.Application.Common.Models.ApiResponse<FormImportCommitResultDto>>(StatusCodes.Status200OK);
 
         forms.MapGet("/{id:guid}/workspace", GetFormWorkspace)
             .WithName("GetFormWorkspace")
@@ -99,8 +125,15 @@ public static class FormEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        return Results.Created($"/api/v2/forms/{result.FormId}", result);
+        try
+        {
+            var result = await mediator.Send(command);
+            return Results.Created($"/api/v2/forms/{result.FormId}", result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<FormDto>.Fail(ex.Message));
+        }
     }
 
     [Authorize]
@@ -142,6 +175,72 @@ public static class FormEndpoints
     }
 
     [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> GetActiveFieldKeys(
+        EDGE.Application.Common.Interfaces.IFormRepository formRepository,
+        CancellationToken cancellationToken)
+    {
+        var keys = await formRepository.GetAllActiveFieldKeysAsync(cancellationToken);
+        return Results.Ok(EDGE.Application.Common.Models.ApiResponse<List<FormFieldKeyEntryDto>>.Success(keys));
+    }
+
+    [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> ExportForms(
+        IMediator mediator,
+        string scope = "form",
+        Guid? formId = null,
+        Guid? serviceId = null,
+        Guid? serviceVariantId = null,
+        bool includeCustomizedVariants = true)
+    {
+        var result = await mediator.Send(new ExportFormsQuery(
+            scope,
+            formId,
+            serviceId,
+            serviceVariantId,
+            includeCustomizedVariants));
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
+    [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> PreviewImportForms(
+        PreviewImportFormsCommand command,
+        IValidator<PreviewImportFormsCommand> validator,
+        IMediator mediator)
+    {
+        var validationResult = await validator.ValidateAsync(command);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        var result = await mediator.Send(command);
+        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+    }
+
+    [HasPermission(Permissions.SystemAdmin)]
+    public static async Task<IResult> ImportForms(
+        ImportFormsCommand command,
+        IValidator<ImportFormsCommand> validator,
+        IMediator mediator)
+    {
+        var validationResult = await validator.ValidateAsync(command);
+        if (!validationResult.IsValid)
+        {
+            return Results.ValidationProblem(validationResult.ToDictionary());
+        }
+
+        try
+        {
+            var result = await mediator.Send(command);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<FormImportCommitResultDto>.Fail(ex.Message));
+        }
+    }
+
+    [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> GetFormWorkspace(Guid id, IMediator mediator)
     {
         var result = await mediator.Send(new GetFormWorkspaceQuery(id));
@@ -173,13 +272,20 @@ public static class FormEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        if (result.IsNotFound)
+        try
         {
-            return Results.NotFound(result);
-        }
+            var result = await mediator.Send(command);
+            if (result.IsNotFound)
+            {
+                return Results.NotFound(result);
+            }
 
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<FormDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.SystemAdmin)]
@@ -195,13 +301,20 @@ public static class FormEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        if (result.IsNotFound)
+        try
         {
-            return Results.NotFound(result);
-        }
+            var result = await mediator.Send(command);
+            if (result.IsNotFound)
+            {
+                return Results.NotFound(result);
+            }
 
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<FormDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.SystemAdmin)]
@@ -232,25 +345,52 @@ public static class FormEndpoints
         return result.Succeeded ? Results.Created($"/api/v2/forms/{result.Data?.FormId}", result) : Results.BadRequest(result);
     }
 
+    public record ActivateFormRequest(bool PropagateToAllVariants = false);
+
     [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> ActivateForm(
         Guid id,
+        HttpRequest httpRequest,
         IValidator<ActivateFormCommand> validator,
         IMediator mediator)
     {
-        var command = new ActivateFormCommand(id);
+        bool propagateToAllVariants = false;
+        if (httpRequest.HasJsonContentType() && (httpRequest.ContentLength is null or > 0))
+        {
+            try
+            {
+                var body = await httpRequest.ReadFromJsonAsync<ActivateFormRequest>();
+                if (body != null)
+                {
+                    propagateToAllVariants = body.PropagateToAllVariants;
+                }
+            }
+            catch
+            {
+                // Empty or non-JSON body defaults to propagateToAllVariants = false
+            }
+        }
+
+        var command = new ActivateFormCommand(id, propagateToAllVariants);
         var validationResult = await validator.ValidateAsync(command);
         if (!validationResult.IsValid)
         {
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        if (result.IsNotFound)
+        try
         {
-            return Results.NotFound(result);
-        }
+            var result = await mediator.Send(command);
+            if (result.IsNotFound)
+            {
+                return Results.NotFound(result);
+            }
 
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<FormDto>.Fail(ex.Message));
+        }
     }
 }

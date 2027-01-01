@@ -257,7 +257,7 @@ describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
     const backendSections = convertSchemaToBackendSections(s4.fields);
     const reloaded = convertBackendFormToSchema({ formId: "f-multi-opt", sections: backendSections });
 
-    const reloadedSec = reloaded.fields.find((f) => f.type === "section-header" && f.sectionKey === "common-equipment");
+    const reloadedSec = reloaded.fields.find((f) => f.type === "section-header" && f.sectionKey === "common_equipment");
     const reloadedRep = reloaded.fields.find((f) => f.id === repeaterId);
     expect(reloadedSec?.condition?.combinator).toBe("OR");
     expect(reloadedSec?.condition?.fieldDependencies).toHaveLength(2);
@@ -268,13 +268,14 @@ describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
     expect(getOptionBranchItems(reloaded.fields, dropdownId, "Option 2").sections).toHaveLength(1);
   });
 
-  it("remaps fieldDependencies when a parent dropdown has a non-UUID id reminted during save", () => {
+  it("remaps fieldDependencies to deterministic fieldKey when a parent dropdown has a non-UUID id reminted during save", () => {
     const legacyParentId = "legacy-parent-dropdown";
     const repeaterId = "44444444-4444-4444-4444-444444444444";
     const fields: FormField[] = [
       { id: "sec-main", type: "section-header", label: "Main", sectionTitle: "Main", required: false },
       {
         id: legacyParentId,
+        fieldKey: "parent_mode",
         type: "select",
         label: "Parent Mode",
         required: true,
@@ -282,11 +283,12 @@ describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
       },
       {
         id: repeaterId,
+        fieldKey: "alpha_equipment",
         type: "repeater",
         label: "Alpha Equipment",
         required: false,
         condition: {
-          fieldDependencies: [{ fieldId: legacyParentId, operator: "equals", value: "Alpha" }],
+          fieldDependencies: [{ fieldKey: legacyParentId, fieldId: legacyParentId, operator: "equals", value: "Alpha" }],
         },
         visibilityCondition: JSON.stringify({
           fieldDependencies: [{ fieldId: legacyParentId, operator: "equals", value: "Alpha" }],
@@ -301,6 +303,128 @@ describe("Admin Form Builder - Dropdown Option Conditional Branching", () => {
 
     expect(persistedParent).toBeDefined();
     expect(persistedParent?.id).not.toBe(legacyParentId);
-    expect(persistedRepeater?.condition?.fieldDependencies?.[0]?.fieldId).toBe(persistedParent?.id);
+    expect(persistedParent?.fieldKey).toBe("parent_mode");
+    expect(persistedRepeater?.condition?.fieldDependencies?.[0]?.fieldKey).toBe("parent_mode");
+    expect(persistedRepeater?.condition?.fieldDependencies?.[0]?.fieldId).toBeUndefined();
+  });
+
+  it("strips Master-Pool-only __NONE__ when linking existing fields/sections to a choice option and heals branch children on save while keeping standalone pool fields untouched", () => {
+    const stationClassId = "55555555-5555-5555-5555-555555555555";
+    const poolFieldId = "66666666-6666-6666-6666-666666666666";
+    const poolSecId = "sec-pool-branch";
+    const poolSecChildId = "77777777-7777-7777-7777-777777777777";
+    const standalonePoolId = "88888888-8888-8888-8888-888888888888";
+
+    const fields: FormField[] = [
+      { id: "sec-main", type: "section-header", label: "Main", sectionTitle: "Main", sectionKey: "main", required: false },
+      {
+        id: stationClassId,
+        fieldKey: "station_class",
+        type: "select",
+        label: "Station Class",
+        required: true,
+        options: [
+          { id: "o1", label: "Fixed", value: "Fixed" },
+          { id: "o2", label: "Base", value: "Base" },
+        ],
+      },
+      {
+        id: poolFieldId,
+        fieldKey: "fixed_detail",
+        type: "text",
+        label: "Fixed Detail",
+        required: false,
+        condition: { variants: ["__NONE__"] },
+        visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
+      },
+      {
+        id: standalonePoolId,
+        fieldKey: "standalone_pool_field",
+        type: "text",
+        label: "Standalone Pool Field",
+        required: false,
+        condition: { variants: ["__NONE__"] },
+        visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
+      },
+      {
+        id: poolSecId,
+        type: "section-header",
+        label: "Base Station Section",
+        sectionTitle: "Base Station Section",
+        sectionKey: "base_station_section",
+        required: false,
+        condition: { variants: ["__NONE__"] },
+        visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
+      },
+      {
+        id: poolSecChildId,
+        fieldKey: "base_antenna",
+        type: "text",
+        label: "Base Antenna",
+        required: false,
+        condition: { variants: ["__NONE__"] },
+        visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
+      },
+    ];
+
+    // Link Master Pool field to Fixed, and Master Pool section to Base
+    const afterLinkField = linkExistingItemToOption(fields, stationClassId, "Fixed", poolFieldId);
+    const afterLinkSec = linkExistingItemToOption(afterLinkField.fields, stationClassId, "Base", poolSecId);
+
+    const linkedField = afterLinkSec.fields.find((f) => f.id === poolFieldId);
+    const linkedSec = afterLinkSec.fields.find((f) => f.id === poolSecId);
+    const releasedChild = afterLinkSec.fields.find((f) => f.id === poolSecChildId);
+    const untouchedPool = afterLinkSec.fields.find((f) => f.id === standalonePoolId);
+
+    expect(linkedField?.condition?.variants).toBeUndefined();
+    expect(linkedField?.condition?.fieldDependencies?.[0]?.value).toBe("Fixed");
+    expect(linkedSec?.condition?.variants).toBeUndefined();
+    expect(linkedSec?.condition?.fieldDependencies?.[0]?.value).toBe("Base");
+    expect(releasedChild?.condition).toBeUndefined();
+    expect(untouchedPool?.condition?.variants).toEqual(["__NONE__"]);
+
+    // Also verify convertSchemaToBackendSections heals legacy already-corrupted __NONE__ branch fields/sections
+    const legacyCorrupted: FormField[] = [
+      ...fields.slice(0, 2),
+      {
+        ...fields[2],
+        condition: {
+          variants: ["__NONE__"],
+          fieldDependencies: [{ fieldKey: "station_class", operator: "equals", value: "Fixed" }],
+        },
+        visibilityCondition: JSON.stringify({
+          variants: ["__NONE__"],
+          fieldDependencies: [{ fieldKey: "station_class", operator: "equals", value: "Fixed" }],
+        }),
+      },
+      fields[3],
+      {
+        ...fields[4],
+        condition: {
+          variants: ["__NONE__"],
+          fieldDependencies: [{ fieldKey: "station_class", operator: "equals", value: "Base" }],
+        },
+        visibilityCondition: JSON.stringify({
+          variants: ["__NONE__"],
+          fieldDependencies: [{ fieldKey: "station_class", operator: "equals", value: "Base" }],
+        }),
+      },
+      fields[5],
+    ];
+
+    const backendSections = convertSchemaToBackendSections(legacyCorrupted);
+    const mainSec = backendSections.find((s) => s.key === "main");
+    const baseSec = backendSections.find((s) => s.key === "base_station_section");
+
+    const serializedFixed = mainSec?.fields.find((f) => f.fieldId === poolFieldId);
+    const serializedStandalone = mainSec?.fields.find((f) => f.fieldId === standalonePoolId);
+    const serializedBaseChild = baseSec?.fields.find((f) => f.fieldId === poolSecChildId);
+
+    expect(serializedFixed?.visibilityCondition).toContain("station_class");
+    expect(serializedFixed?.visibilityCondition).not.toContain("__NONE__");
+    expect(baseSec?.visibilityCondition).toContain("station_class");
+    expect(baseSec?.visibilityCondition).not.toContain("__NONE__");
+    expect(serializedBaseChild?.visibilityCondition).toBeUndefined();
+    expect(serializedStandalone?.visibilityCondition).toContain("__NONE__");
   });
 });

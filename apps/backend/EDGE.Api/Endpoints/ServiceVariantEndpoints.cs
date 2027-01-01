@@ -29,7 +29,8 @@ public record SaveVariantFormRequest(
     string? Version = null,
     bool? IsActive = true,
     Guid? FormId = null,
-    bool CreateNewVersion = false
+    bool CreateNewVersion = false,
+    bool PropagateToAllVariants = false
 );
 public record ActivateVariantFormRequest(bool IsActive);
 
@@ -249,8 +250,15 @@ public static class ServiceVariantEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        try
+        {
+            var result = await mediator.Send(command);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<EDGE.Application.Forms.Dtos.FormDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.ReadServices)]
@@ -298,7 +306,8 @@ public static class ServiceVariantEndpoints
             request.Version,
             request.IsActive,
             request.FormId,
-            request.CreateNewVersion
+            request.CreateNewVersion,
+            request.PropagateToAllVariants
         );
 
         var validationResult = await validator.ValidateAsync(command);
@@ -307,8 +316,15 @@ public static class ServiceVariantEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        try
+        {
+            var result = await mediator.Send(command);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<EDGE.Application.Forms.Dtos.FormDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.SystemAdmin)]
@@ -325,8 +341,15 @@ public static class ServiceVariantEndpoints
             return Results.ValidationProblem(validationResult.ToDictionary());
         }
 
-        var result = await mediator.Send(command);
-        return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        try
+        {
+            var result = await mediator.Send(command);
+            return result.Succeeded ? Results.Ok(result) : Results.BadRequest(result);
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Results.BadRequest(EDGE.Application.Common.Models.ApiResponse<EDGE.Application.Forms.Dtos.FormDto>.Fail(ex.Message));
+        }
     }
 
     [HasPermission(Permissions.SystemAdmin)]

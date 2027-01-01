@@ -325,11 +325,13 @@ function matchesDependencyTarget(field: FieldDto, targetKey: string | undefined)
   if (!targetKey || targetKey.trim().length === 0) return false;
   const normTarget = normalizeHeaderSlug(targetKey);
   const rawTargetLower = targetKey.trim().toLowerCase();
+  const fKey = typeof field.fieldKey === "string" ? field.fieldKey.trim().toLowerCase() : "";
   const fId = (field.fieldId || field.id || "").trim().toLowerCase();
   const fLabel = (field.label || "").trim().toLowerCase();
   const normLabel = normalizeHeaderSlug(field.label || "");
 
   return (
+    (fKey.length > 0 && fKey === rawTargetLower) ||
     (fId.length > 0 && fId === rawTargetLower) ||
     (fLabel.length > 0 && fLabel === rawTargetLower) ||
     (normTarget.length > 0 && normLabel === normTarget)
@@ -346,7 +348,7 @@ function isFieldDependencyReachable(
   if (deps.length === 0) return true;
 
   for (const dep of deps) {
-    const depTargets = [dep.fieldId, dep.fieldKey, dep.fieldLabel].filter(
+    const depTargets = [dep.fieldKey, dep.fieldId, dep.fieldLabel].filter(
       (t): t is string => typeof t === "string" && t.trim().length > 0
     );
     if (depTargets.length === 0) continue;
@@ -382,6 +384,10 @@ function isFieldDependencyReachable(
               const mockValues: Record<string, string> = {};
               for (const t of depTargets) {
                 mockValues[t] = val;
+              }
+              if (parentEntry.field.fieldKey) {
+                mockValues[parentEntry.field.fieldKey] = val;
+                mockValues[parentEntry.field.fieldKey.toLowerCase()] = val;
               }
               if (parentEntry.field.fieldId) mockValues[parentEntry.field.fieldId] = val;
               if (parentEntry.field.id) mockValues[parentEntry.field.id] = val;

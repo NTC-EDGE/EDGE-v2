@@ -104,7 +104,7 @@ export function CanvasSectionCard({
           isCollapsed={isCollapsed}
           isSectionSelected={isSectionSelected}
           isReadOnly={isReadOnly}
-          isDeleteLocked={isAllView && sectionUsingVariants.length > 0}
+          isDeleteLocked={false}
           usedByVariantsCount={sectionUsingVariants.length}
           onToggleCollapse={onToggleCollapse}
           onSelectField={onSelectField}
@@ -168,12 +168,7 @@ export function CanvasSectionCard({
                           allFields={allFields}
                           selectedVariant={selectedVariant}
                           formVariants={formVariants}
-                          isDeleteLocked={isAllView && fieldUsingVariants.length > 0}
-                          deleteLockTooltip={
-                            isAllView && fieldUsingVariants.length > 0
-                              ? `Used by ${fieldUsingVariants.length} Service Variant(s) — click to see which variants block deletion`
-                              : undefined
-                          }
+                          isDeleteLocked={false}
                           isReadOnly={isReadOnly}
                           onSelect={() => onSelectField(field.id)}
                           onToggleRepeater={

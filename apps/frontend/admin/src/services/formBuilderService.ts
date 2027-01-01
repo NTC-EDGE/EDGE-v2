@@ -4,12 +4,144 @@ import { ServiceCategory, ServiceItem, ServiceVariantItem } from './catalogServi
 
 export interface FormFieldApiDto {
   fieldId: string;
+  fieldKey?: string;
   label: string;
   type: string;
   isRequired: boolean;
   orderIndex: number;
   validationRules?: string;
   visibilityCondition?: string;
+}
+
+export interface FormFieldKeyEntryApiDto {
+  fieldId: string;
+  fieldKey: string;
+}
+
+export type FormExportScope = 'all' | 'service' | 'form' | 'variant';
+
+export interface ExportedServiceRefApiDto {
+  serviceIdHint?: string | null;
+  code?: string | null;
+  name: string;
+}
+
+export interface ExportedVariantRefApiDto {
+  serviceVariantIdHint?: string | null;
+  type: string;
+  description?: string | null;
+  isIndividual: boolean;
+}
+
+export interface ExportedFieldApiDto {
+  fieldKey: string;
+  canonicalFieldIdHint?: string | null;
+  label: string;
+  type: string;
+  isRequired: boolean;
+  orderIndex: number;
+  validationRules?: string | null;
+  visibilityCondition?: string | null;
+}
+
+export interface ExportedSectionApiDto {
+  key: string;
+  title: string;
+  required: boolean;
+  orderIndex: number;
+  visibilityCondition?: string | null;
+  metadataJson?: string | null;
+  fields: ExportedFieldApiDto[];
+}
+
+export interface ExportedFormItemApiDto {
+  formKey: string;
+  name: string;
+  version: string;
+  categorySelectionRequired: boolean;
+  isVariantForm: boolean;
+  service: ExportedServiceRefApiDto;
+  variant?: ExportedVariantRefApiDto | null;
+  sections: ExportedSectionApiDto[];
+}
+
+export interface FormExportPackageApiDto {
+  schemaVersion: string;
+  exportedAtUtc: string;
+  scope: string;
+  includeCustomizedVariants: boolean;
+  forms: ExportedFormItemApiDto[];
+}
+
+export type FormImportPublishMode = 'create_draft' | 'update_active';
+
+export interface FormImportOptionsApiDto {
+  publishMode: FormImportPublishMode;
+  targetServiceIdOverride?: string | null;
+  targetVariantIdOverride?: string | null;
+  skipUnmatched: boolean;
+}
+
+export interface FormImportRequestPayload {
+  package: FormExportPackageApiDto;
+  options: FormImportOptionsApiDto;
+}
+
+export interface FormImportPreviewItemApiDto {
+  index: number;
+  formKey: string;
+  formName: string;
+  sourceVersion: string;
+  isVariantForm: boolean;
+  sourceServiceLabel: string;
+  sourceVariantLabel?: string | null;
+  isMatched: boolean;
+  matchedServiceId?: string | null;
+  matchedServiceName?: string | null;
+  matchedServiceCode?: string | null;
+  matchedVariantId?: string | null;
+  matchedVariantLabel?: string | null;
+  plannedAction: string;
+  plannedVersion: string;
+  sectionsCount: number;
+  fieldsCount: number;
+  fieldsReusedCount: number;
+  fieldsCreatedCount: number;
+  warnings: string[];
+  errors: string[];
+}
+
+export interface FormImportPreviewResultApiDto {
+  canImport: boolean;
+  publishMode: string;
+  totalFormsInPackage: number;
+  importableFormsCount: number;
+  unmatchedFormsCount: number;
+  globalErrors: string[];
+  items: FormImportPreviewItemApiDto[];
+}
+
+export interface FormImportItemResultApiDto {
+  formKey: string;
+  formName: string;
+  isVariantForm: boolean;
+  imported: boolean;
+  formId?: string | null;
+  version: string;
+  isActive: boolean;
+  targetServiceName?: string | null;
+  targetVariantLabel?: string | null;
+  fieldsReusedCount: number;
+  fieldsCreatedCount: number;
+  skipReason?: string | null;
+}
+
+export interface FormImportCommitResultApiDto {
+  importedCount: number;
+  skippedCount: number;
+  totalFieldsReused: number;
+  totalFieldsCreated: number;
+  items: FormImportItemResultApiDto[];
 }
 
 export interface FormSectionApiDto {
@@ -113,6 +245,7 @@ export interface UpdateFormRequest {
   isActive?: boolean;
   categorySelectionRequired: boolean;
   propagateToCustomizedVariants?: boolean;
+  propagateToAllVariants?: boolean;
   sections?: FormSectionApiDto[];
 }
 
@@ -146,9 +279,17 @@ export function useFormBuilderService() {
       (key: unknown) =>
         typeof key === 'string' &&
         (key.includes('/api/v2/fees/variants/') ||
-          key.includes('/api/v2/fees/computation-rules/')),
+          key.includes('/api/v2/fees/computation-rules/') ||
+          key.includes('/api/v2/forms/field-keys')),
       undefined,
       { revalidate: true }
+    );
+  };
+
+  const useGlobalFieldKeys = (enabled = true) => {
+    return useQuery<FormApiResponse<FormFieldKeyEntryApiDto[]>>(
+      enabled ? '/api/v2/forms/field-keys' : null,
+      { revalidateOnFocus: false, dedupingInterval: 15000 }
     );
   };
 
@@ -272,7 +413,9 @@ export function useFormBuilderService() {
   };
 
   const createForm = async (request: CreateFormRequest): Promise<FormApiDto> => {
-    return post<FormApiDto, CreateFormRequest>('/api/v2/forms', request);
+    const res = await post<FormApiDto, CreateFormRequest>('/api/v2/forms', request);
+    invalidateFeeRuleCaches();
+    return res;
   };
 
   const updateForm = async (id: string, request: UpdateFormRequest): Promise<FormApiResponse<FormApiDto>> => {
@@ -288,11 +431,19 @@ export function useFormBuilderService() {
   };
 
   const duplicateForm = async (id: string, version?: string): Promise<FormApiResponse<FormApiDto>> => {
-    return post<FormApiResponse<FormApiDto>, DuplicateFormRequest>(`/api/v2/forms/${id}/duplicate`, { id, version });
+    const res = await post<FormApiResponse<FormApiDto>, DuplicateFormRequest>(`/api/v2/forms/${id}/duplicate`, { id, version });
+    if (res.succeeded) invalidateFeeRuleCaches();
+    return res;
   };
 
-  const activateForm = async (id: string): Promise<FormApiResponse<FormApiDto>> => {
-    const res = await post<FormApiResponse<FormApiDto>, Record<string, never>>(`/api/v2/forms/${id}/activate`, {});
+  const activateForm = async (
+    id: string,
+    propagateToAllVariants = false
+  ): Promise<FormApiResponse<FormApiDto>> => {
+    const res = await post<FormApiResponse<FormApiDto>, { propagateToAllVariants: boolean }>(
+      `/api/v2/forms/${id}/activate`,
+      { propagateToAllVariants }
+    );
     if (res.succeeded) invalidateFeeRuleCaches();
     return res;
   };
@@ -335,10 +486,47 @@ export function useFormBuilderService() {
     return res;
   };
 
+  const exportForms = async (params: {
+    scope: FormExportScope;
+    formId?: string;
+    serviceId?: string;
+    serviceVariantId?: string;
+    includeCustomizedVariants?: boolean;
+  }): Promise<FormApiResponse<FormExportPackageApiDto>> => {
+    const qs = new URLSearchParams();
+    qs.append('scope', params.scope);
+    if (params.formId) qs.append('formId', params.formId);
+    if (params.serviceId) qs.append('serviceId', params.serviceId);
+    if (params.serviceVariantId) qs.append('serviceVariantId', params.serviceVariantId);
+    qs.append('includeCustomizedVariants', String(params.includeCustomizedVariants ?? true));
+    return get<FormApiResponse<FormExportPackageApiDto>>(`/api/v2/forms/export?${qs.toString()}`);
+  };
+
+  const previewImportForms = async (
+    payload: FormImportRequestPayload
+  ): Promise<FormApiResponse<FormImportPreviewResultApiDto>> => {
+    return post<FormApiResponse<FormImportPreviewResultApiDto>, FormImportRequestPayload>(
+      '/api/v2/forms/import/preview',
+      payload
+    );
+  };
+
+  const importForms = async (
+    payload: FormImportRequestPayload
+  ): Promise<FormApiResponse<FormImportCommitResultApiDto>> => {
+    const res = await post<FormApiResponse<FormImportCommitResultApiDto>, FormImportRequestPayload>(
+      '/api/v2/forms/import',
+      payload
+    );
+    if (res.succeeded) invalidateFeeRuleCaches();
+    return res;
+  };
+
   return {
     useForms,
     useFormSummaries,
     useFormFilterOptions,
+    useGlobalFieldKeys,
     useFormById,
     useFormByServiceId,
     getFormById,
@@ -353,5 +541,8 @@ export function useFormBuilderService() {
     saveVariantForm,
     activateVariantForm,
     revertVariantForm,
+    exportForms,
+    previewImportForms,
+    importForms,
   };
 }

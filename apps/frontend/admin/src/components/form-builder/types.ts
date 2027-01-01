@@ -65,6 +65,7 @@ export interface RepeaterColumn {
   options?: FieldOption[];
   accessPolicy?: FieldAccessPolicy;
   sourceFieldId?: string;
+  sourceFieldKey?: string;
   condition?: RepeaterColumnCondition;
   branchSectionTitle?: string;
 }
@@ -79,7 +80,8 @@ export type ConditionalAction =
   | 'require_on_client';
 
 export interface FieldDependencyRule {
-  fieldId: string;
+  fieldKey: string;
+  fieldId?: string;
   operator: 'equals' | 'not_equals' | 'contains' | 'is_empty' | 'is_not_empty';
   value?: string;
 }
@@ -134,6 +136,10 @@ export interface SectionRepeatConfig {
 
 export interface FormField {
   id: string;
+  fieldKey?: string;
+  originalFieldKey?: string;
+  isFieldKeyManual?: boolean;
+  isPersisted?: boolean;
   type: FieldType;
   label: string;
   placeholder?: string;

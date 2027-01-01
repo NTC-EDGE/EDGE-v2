@@ -123,6 +123,7 @@ export function ComputationRuleEditorDialog({
           {
             source: "field",
             fieldId: firstField.fieldId,
+            fieldKey: firstField.fieldKey ?? undefined,
             columnKey: firstRepeaterCol?.key,
             key: firstField.label,
             operator: "equals",
@@ -308,7 +309,13 @@ export function ComputationRuleEditorDialog({
                       : undefined;
                   const selectedField =
                     pred.source === "field"
-                      ? connectedFormFields.find((f) => f.fieldId === pred.fieldId)
+                      ? connectedFormFields.find(
+                          (f) =>
+                            (pred.fieldKey &&
+                              f.fieldKey &&
+                              f.fieldKey.toLowerCase() === pred.fieldKey.toLowerCase()) ||
+                            (pred.fieldId && f.fieldId === pred.fieldId)
+                        )
                       : undefined;
                   const isRepeaterField =
                     selectedField !== undefined &&
@@ -335,7 +342,7 @@ export function ComputationRuleEditorDialog({
 
                   const fieldMissing =
                     pred.source === "field" &&
-                    Boolean(pred.fieldId) &&
+                    Boolean(pred.fieldKey || pred.fieldId) &&
                     selectedField === undefined;
                   const valueMissing =
                     pred.source === "field" &&
@@ -372,7 +379,7 @@ export function ComputationRuleEditorDialog({
                           {pred.source === "field" ? (
                             <>
                               <select
-                                value={pred.fieldId ?? ""}
+                                value={selectedField?.fieldId ?? pred.fieldId ?? ""}
                                 onChange={(e) => {
                                   const nextField = connectedFormFields.find(
                                     (f) => f.fieldId === e.target.value
@@ -391,6 +398,7 @@ export function ComputationRuleEditorDialog({
                                       "";
                                   updatePredicate(idx, {
                                     fieldId: e.target.value,
+                                    fieldKey: nextField?.fieldKey ?? undefined,
                                     columnKey: nextCol?.key,
                                     key: nextField?.label ?? "",
                                     value: nextVal,
@@ -398,14 +406,14 @@ export function ComputationRuleEditorDialog({
                                 }}
                                 className="w-full px-2 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-[11px]"
                               >
-                                {fieldMissing && pred.fieldId && (
-                                  <option value={pred.fieldId}>
-                                    [Removed] {pred.key ?? pred.fieldId}
+                                {fieldMissing && (pred.fieldId || pred.fieldKey) && (
+                                  <option value={pred.fieldId ?? pred.fieldKey ?? ""}>
+                                    [Removed] {pred.key ?? pred.fieldKey ?? pred.fieldId}
                                   </option>
                                 )}
                                 {connectedFormFields.map((f) => (
                                   <option key={f.fieldId} value={f.fieldId}>
-                                    {f.label} ({f.sectionTitle})
+                                    {f.label} ({f.fieldKey || f.sectionTitle})
                                   </option>
                                 ))}
                               </select>

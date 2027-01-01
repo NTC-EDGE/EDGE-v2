@@ -104,6 +104,15 @@ export function CanvasField(props: CanvasFieldProps) {
               {isSectionHeader ? "Section Group" : getFieldLabel(field.type)}
             </span>
 
+            {!isSectionHeader && field.fieldKey && (
+              <span
+                className="text-[9px] px-1.5 py-0.5 rounded bg-slate-100/80 dark:bg-slate-800/80 text-slate-500 dark:text-slate-400 font-mono border border-slate-200/70 dark:border-slate-700/70 flex-shrink-0 max-w-[180px] truncate"
+                title={`Field Key: ${field.fieldKey}`}
+              >
+                {field.fieldKey}
+              </span>
+            )}
+
             {isSectionHeader && (
               <button
                 type="button"
@@ -212,7 +221,7 @@ export function CanvasField(props: CanvasFieldProps) {
                   ? deleteLockTooltip || "Used by Service Variants — click to view which variants use this field"
                   : selectedVariant !== "ALL"
                   ? `Remove from "${selectedVariant}"`
-                  : "Delete field permanently (0 variants use it)"
+                  : "Delete master field"
               }
             >
               {isDeleteLocked ? <Lock className="w-3.5 h-3.5" /> : <Trash2 className="w-3.5 h-3.5" />}

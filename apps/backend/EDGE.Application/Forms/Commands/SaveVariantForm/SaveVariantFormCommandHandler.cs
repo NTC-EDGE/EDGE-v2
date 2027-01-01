@@ -9,6 +9,8 @@ using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Fees.ComputationRules;
 using EDGE.Application.Forms.Dtos;
+using EDGE.Application.Forms.Helpers;
+using EDGE.Application.Forms.Queries.GetFormByVariantId;
 
 namespace EDGE.Application.Forms.Commands.SaveVariantForm;
 
@@ -51,26 +53,56 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
         var formKey = existingVariantVersions.FirstOrDefault()?.Key ?? $"var_{variant.Id}";
 
         // If creating a brand-new Variant Draft version while the variant had 0 customized versions yet,
-        // first materialize v1.0 (Active) from the inherited structure so live clients stay on v1.0 while v2.0 is Draft!
+        // first materialize v1.0 (Active) using ONLY this variant's filtered effective layout so live clients
+        // stay on their exact inherited layout (without exposing __NONE__ or other variants' fields)!
         if (request.CreateNewVersion && existingVariantVersions.Count == 0 && baseForm != null)
         {
-            var initialV1Sections = baseForm.Sections
-                .Where(s => !s.IsDeleted)
-                .OrderBy(s => s.OrderIndex)
-                .Select(s => new FormSectionDto
+            var (applicableSecIds, applicableFieldIds) = BranchConditionHelper.ResolveApplicableItemsForVariant(
+                baseForm.Sections,
+                variant,
+                FormFieldDto.ExtractEffectiveFieldCondition,
+                FormFieldDto.IsConditionApplicableToVariant);
+
+            var initialV1Sections = new List<FormSectionDto>();
+            foreach (var s in baseForm.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
+            {
+                if (!applicableSecIds.Contains(s.Id)) continue;
+
+                var rawSfs = (s.SectionFields ?? Enumerable.Empty<SectionField>())
+                    .OrderBy(sf => sf.OrderIndex)
+                    .ToList();
+                var filteredSfs = rawSfs
+                    .Where(sf => applicableFieldIds.Contains(sf.FieldId))
+                    .ToList();
+
+                if (rawSfs.Count > 0 && filteredSfs.Count == 0) continue;
+
+                var rawSecVis = FormSectionDto.ExtractSectionVisibilityCondition(s);
+                var resolvedSecVis = BranchConditionHelper.PreserveRuntimeCondition(rawSecVis);
+                var sanitizedMeta = GetFormByVariantIdQueryHandler.SanitizeSectionMetadataJson(
+                    FormSectionDto.ExtractEffectiveMetadataJson(s),
+                    resolvedSecVis,
+                    isCustomized: false);
+
+                initialV1Sections.Add(new FormSectionDto
                 {
                     Key = s.Key,
                     Title = FormSectionDto.ResolveTitle(s, variant),
                     Required = true,
-                    OrderIndex = s.OrderIndex,
-                    VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s),
-                    MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
-                    Fields = (s.SectionFields ?? Enumerable.Empty<SectionField>())
-                        .OrderBy(sf => sf.OrderIndex)
-                        .Select(sf => FormFieldDto.FromSectionField(sf, variant))
+                    OrderIndex = initialV1Sections.Count,
+                    VisibilityCondition = resolvedSecVis,
+                    MetadataJson = sanitizedMeta,
+                    Fields = filteredSfs
+                        .Select((sf, idx) =>
+                        {
+                            var dtoField = FormFieldDto.FromSectionField(sf, variant);
+                            dtoField.OrderIndex = idx;
+                            dtoField.VisibilityCondition = BranchConditionHelper.PreserveRuntimeCondition(dtoField.VisibilityCondition);
+                            return dtoField;
+                        })
                         .ToList()
-                })
-                .ToList();
+                });
+            }
 
             await _formRepository.SaveFormStructureAsync(
                 Guid.NewGuid(),
@@ -117,6 +149,52 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
             ? request.Name.Trim()
             : existingVariantVersions.FirstOrDefault()?.Name ?? defaultFormName;
 
+        // Capture the variant's existing FieldIds & projected field content prior to saving so:
+        // 1. SyncVariantFormToBaseFormAsync only pushes genuinely newly created fields up into Master
+        //    and never resurrects fields that were intentionally deleted from Master earlier.
+        // 2. PropagateToAllVariants propagates ONLY fields actually changed in this save.
+        var previousVariantFieldIds = new HashSet<Guid>();
+        var previousVariantFieldsById = new Dictionary<Guid, FormFieldDto>();
+        var existingActiveVariant = existingVariantVersions.FirstOrDefault(v => v.IsActive);
+        if (existingActiveVariant != null)
+        {
+            var loadedPrevVariant = await _formRepository.GetByIdAsync(existingActiveVariant.Id, cancellationToken);
+            if (loadedPrevVariant != null)
+            {
+                foreach (var sf in loadedPrevVariant.Sections
+                    .Where(s => !s.IsDeleted)
+                    .SelectMany(s => s.SectionFields ?? Enumerable.Empty<SectionField>())
+                    .Where(sf => sf.FieldId != Guid.Empty))
+                {
+                    previousVariantFieldIds.Add(sf.FieldId);
+                    if (!previousVariantFieldsById.ContainsKey(sf.FieldId))
+                    {
+                        previousVariantFieldsById[sf.FieldId] = FormFieldDto.FromSectionField(sf, variant, loadedPrevVariant.Id);
+                    }
+                }
+            }
+        }
+        else if (baseForm != null)
+        {
+            foreach (var sec in baseForm.Sections.Where(s => !s.IsDeleted))
+            {
+                var secVis = FormSectionDto.ExtractSectionVisibilityCondition(sec);
+                if (!FormFieldDto.IsConditionApplicableToVariant(secVis, variant)) continue;
+                foreach (var sf in sec.SectionFields ?? Enumerable.Empty<SectionField>())
+                {
+                    var fVis = FormFieldDto.ExtractEffectiveFieldCondition(sf);
+                    if (sf.FieldId != Guid.Empty && FormFieldDto.IsConditionApplicableToVariant(fVis, variant))
+                    {
+                        previousVariantFieldIds.Add(sf.FieldId);
+                        if (!previousVariantFieldsById.ContainsKey(sf.FieldId))
+                        {
+                            previousVariantFieldsById[sf.FieldId] = FormFieldDto.FromSectionField(sf, variant);
+                        }
+                    }
+                }
+            }
+        }
+
         FormRuleSyncSnapshot? beforeSnapshot = null;
         if (_ruleSyncService != null && variant.ServiceId != Guid.Empty)
         {
@@ -142,7 +220,21 @@ public class SaveVariantFormCommandHandler : IRequestHandler<SaveVariantFormComm
         // Only sync newly added fields/exclusions to Master Base Form ("All Sections & Fields") when this variant version is Active!
         if (savedForm.IsActive)
         {
-            await _formRepository.SyncVariantFormToBaseFormAsync(savedForm, variant, cancellationToken);
+            await _formRepository.SyncVariantFormToBaseFormAsync(savedForm, variant, previousVariantFieldIds, cancellationToken);
+            if (request.PropagateToAllVariants)
+            {
+                var changedFieldIds = FormFieldDto.ComputeChangedFieldIds(
+                    previousVariantFieldsById,
+                    request.Sections ?? new List<FormSectionDto>());
+
+                await _formRepository.PropagateVariantSharedFieldEditsAsync(
+                    savedForm,
+                    variant,
+                    request.Sections ?? new List<FormSectionDto>(),
+                    changedFieldIds,
+                    cancellationToken);
+                savedForm = await _formRepository.GetByIdAsync(savedForm.Id, cancellationToken) ?? savedForm;
+            }
             if (_ruleSyncService != null && variant.ServiceId != Guid.Empty)
             {
                 await _ruleSyncService.SyncAfterFormChangeAsync(

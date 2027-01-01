@@ -41,6 +41,8 @@ interface GeneralFilingDetailsStepProps {
   variantElements?: Array<{ id: string; code?: string; description?: string; [key: string]: unknown }>;
 }
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export function GeneralFilingDetailsStep({
   service,
   activeApplicant,
@@ -159,8 +161,28 @@ export function GeneralFilingDetailsStep({
   const isBulk = appMode === "BULK";
   const showBulkCohortBanner = isBulk && applicants.length > 1;
 
+  const schemaLabelCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const sec of effectiveForm?.sections || []) {
+      for (const sf of sec.fields || []) {
+        const lbl = (sf.label || "").toLowerCase().trim();
+        if (lbl.length > 0) {
+          counts.set(lbl, (counts.get(lbl) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [effectiveForm]);
+
   // Build key-value map for dynamic service fields from activeApplicant.formFieldValues and synthesized applicant properties
   const dynamicValuesRecord = useMemo(() => {
+    const isLabelUnique = (lbl: string | undefined): boolean => {
+      const norm = (lbl || "").toLowerCase().trim();
+      if (norm.length === 0) return false;
+      const count = schemaLabelCounts.get(norm);
+      return count === undefined || count === 1;
+    };
+
     const record: Record<string, string> = {};
     if (activeApplicant.formFieldValues && Array.isArray(activeApplicant.formFieldValues)) {
       activeApplicant.formFieldValues.forEach((fv) => {
@@ -168,9 +190,16 @@ export function GeneralFilingDetailsStep({
           record[fv.fieldId] = fv.value;
           record[fv.fieldId.toLowerCase().trim()] = fv.value;
         }
-        if (fv.fieldLabel && fv.value !== undefined && fv.value !== null) {
-          record[fv.fieldLabel] = fv.value;
-          record[fv.fieldLabel.toLowerCase().trim()] = fv.value;
+        if (fv.fieldLabel && fv.value !== undefined && fv.value !== null && isLabelUnique(fv.fieldLabel)) {
+          const lblKey = fv.fieldLabel;
+          const lblLower = fv.fieldLabel.toLowerCase().trim();
+          // Never let a cleared/empty hidden branch field wipe out another field's non-empty value under the same label
+          if (fv.value.trim().length > 0 || !record[lblKey]) {
+            record[lblKey] = fv.value;
+          }
+          if (fv.value.trim().length > 0 || !record[lblLower]) {
+            record[lblLower] = fv.value;
+          }
         }
       });
     }
@@ -181,13 +210,32 @@ export function GeneralFilingDetailsStep({
         record[fv.fieldId] = fv.value;
         record[fv.fieldId.toLowerCase().trim()] = fv.value;
       }
-      if (fv.fieldLabel && fv.value && !record[fv.fieldLabel]) {
+      if (fv.fieldLabel && fv.value && isLabelUnique(fv.fieldLabel) && !record[fv.fieldLabel]) {
         record[fv.fieldLabel] = fv.value;
         record[fv.fieldLabel.toLowerCase().trim()] = fv.value;
       }
     });
 
     const schemaFields = (effectiveForm?.sections || []).flatMap((s) => s.fields || []);
+    // Mirror field values under each schema field's deterministic fieldKey so fieldKey-based rules resolve cleanly
+    for (const sf of schemaFields) {
+      if (typeof sf.fieldKey !== "string" || sf.fieldKey.trim().length === 0) continue;
+      const fKey = sf.fieldKey.trim();
+      const fid = (sf.fieldId || sf.id || "").trim();
+      const valById = fid ? record[fid] ?? record[fid.toLowerCase()] : undefined;
+      const lblLower = (sf.label || "").toLowerCase().trim();
+      const allowLblFallback = lblLower.length > 0 && schemaLabelCounts.get(lblLower) === 1;
+      const val =
+        valById !== undefined
+          ? valById
+          : allowLblFallback && sf.label
+          ? record[sf.label] ?? record[lblLower]
+          : undefined;
+      if (val !== undefined) {
+        record[fKey] = val;
+        record[fKey.toLowerCase()] = val;
+      }
+    }
     const hasSchemaField = (guid: string, keywords: string[]) =>
       schemaFields.some((f) => {
         const fid = (f.fieldId || f.id || "").toLowerCase().trim();
@@ -229,7 +277,7 @@ export function GeneralFilingDetailsStep({
     }
 
     return record;
-  }, [activeApplicant, effectiveForm]);
+  }, [activeApplicant, effectiveForm, schemaLabelCounts]);
 
   useEffect(() => {
     if (!effectiveForm || !effectiveForm.sections || effectiveForm.sections.length === 0) {
@@ -344,11 +392,13 @@ export function GeneralFilingDetailsStep({
         if (rawTargetId && field.label) {
           const idLower = rawTargetId.toLowerCase().trim();
           const lblLower = field.label.toLowerCase().trim();
+          const isUniqueLbl = lblLower.length > 0 && schemaLabelCounts.get(lblLower) === 1;
+          const fKey = typeof field.fieldKey === "string" ? field.fieldKey.trim() : "";
           const existingVal =
             dynamicValuesRecord[rawTargetId] ||
             dynamicValuesRecord[idLower] ||
-            dynamicValuesRecord[field.label] ||
-            dynamicValuesRecord[lblLower];
+            (fKey.length > 0 ? dynamicValuesRecord[fKey] || dynamicValuesRecord[fKey.toLowerCase()] : undefined) ||
+            (isUniqueLbl ? dynamicValuesRecord[field.label] || dynamicValuesRecord[lblLower] : undefined);
 
           if (existingVal && existingVal.trim().length > 0 && isSectionVisibleToClient && effectivePolicy.visible && !effectivePolicy.disabled) {
             autoSyncedEntries.push({
@@ -397,12 +447,17 @@ export function GeneralFilingDetailsStep({
           const prevArr = prevApp.formFieldValues || [];
           const nextArr = [...prevArr];
           for (const entry of autoSyncedEntries) {
-            const idx = nextArr.findIndex(
-              (item) =>
-                (item.fieldId || "").toLowerCase().trim() === entry.fieldId.toLowerCase().trim() ||
-                ((item.fieldLabel || "").toLowerCase().trim() === entry.fieldLabel.toLowerCase().trim() &&
-                  entry.fieldLabel.trim().length > 0)
-            );
+            const entryIdLower = entry.fieldId.toLowerCase().trim();
+            const entryIsUuid = UUID_REGEX.test(entryIdLower);
+            const entryLblLower = entry.fieldLabel.toLowerCase().trim();
+            const entryHasUniqueLbl = entryLblLower.length > 0 && schemaLabelCounts.get(entryLblLower) === 1;
+            const idx = nextArr.findIndex((item) => {
+              const itemIdLower = (item.fieldId || "").toLowerCase().trim();
+              if (itemIdLower === entryIdLower) return true;
+              if (entryIsUuid && UUID_REGEX.test(itemIdLower)) return false;
+              if (!entryHasUniqueLbl) return false;
+              return (item.fieldLabel || "").toLowerCase().trim() === entryLblLower;
+            });
             if (idx === -1) {
               nextArr.push(entry);
             } else if (!nextArr[idx].value || nextArr[idx].value.trim() === "") {
@@ -436,12 +491,18 @@ export function GeneralFilingDetailsStep({
       const currentArr = prevApp.formFieldValues || [];
       const fIdLower = fieldId.toLowerCase().trim();
       const lblLower = fieldLabel.toLowerCase().trim();
+      const labelCountInSchema = lblLower.length > 0 ? schemaLabelCounts.get(lblLower) : undefined;
+      const allowLabelMatch = labelCountInSchema === undefined || labelCountInSchema === 1;
 
       const isMatchingField = (item: { fieldId: string; fieldLabel: string }) => {
         const itemFId = (item.fieldId || '').toLowerCase().trim();
         const itemLbl = (item.fieldLabel || '').toLowerCase().trim();
         if (itemFId === fIdLower) return true;
-        if (lblLower.length > 0 && itemLbl === lblLower) return true;
+
+        // Distinct Form Builder fields (both having UUID fieldIds) OR fields sharing a duplicate label
+        // must NEVER overwrite each other solely because they share the same label.
+        const bothAreDistinctUuids = UUID_REGEX.test(itemFId) && UUID_REGEX.test(fIdLower);
+        if (!bothAreDistinctUuids && allowLabelMatch && lblLower.length > 0 && itemLbl === lblLower) return true;
 
         const isPermitServiceAlias =
           (fIdLower.includes('detailsservice') || fIdLower.includes('details_service') || fIdLower === 'fd000000-0000-0000-0000-000000000244') &&

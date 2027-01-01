@@ -1,7 +1,19 @@
-import { useCallback, MutableRefObject } from "react";
+import { useCallback, useEffect, useState, MutableRefObject } from "react";
 import { FormSchema, FormField, FieldType, ServiceVariantToolbarItem } from "../types";
 import { createDefaultField, isFormSchema } from "../utils/fieldDefaults";
+import { parseFieldCondition } from "../utils/fieldParsers";
+import {
+  buildUsedFieldKeySet,
+  cascadeFieldKeyRename,
+  deriveUniqueFieldKey,
+  findSectionKeyForField,
+  isValidFieldKey,
+} from "../utils/fieldKeyUtils";
 import { reorderFieldsWithSections, duplicateFieldWithSection } from "../utils/fieldOperations";
+import {
+  insertMasterFieldIntoVariant,
+  insertMasterSectionIntoVariant,
+} from "../utils/masterFieldUtils";
 import {
   convertFieldType,
   convertSectionToRepeater,
@@ -42,6 +54,12 @@ export interface BlockedDeletionNotice {
   usedByVariantNames: string[];
 }
 
+export interface PendingMasterDelete {
+  fieldId: string;
+  fieldLabel: string;
+  isSection: boolean;
+}
+
 export function useBuilderFieldActions(params: {
   activeForm: FormSchema | null;
   setActiveForm: React.Dispatch<React.SetStateAction<FormSchema | null>>;
@@ -51,6 +69,8 @@ export function useBuilderFieldActions(params: {
   setSelectedFieldId: React.Dispatch<React.SetStateAction<string | null>>;
   selectedVariant: string;
   setSelectedVariant: React.Dispatch<React.SetStateAction<string>>;
+  selectedVariantId?: string | null;
+  setSelectedVariantId?: React.Dispatch<React.SetStateAction<string | null>>;
   setIsVariantEditMode: React.Dispatch<React.SetStateAction<boolean>>;
   setIsDirty: React.Dispatch<React.SetStateAction<boolean>>;
   setToast: React.Dispatch<React.SetStateAction<ToastMessage | null>>;
@@ -65,6 +85,7 @@ export function useBuilderFieldActions(params: {
   setIsUnsavedDialogOpen?: React.Dispatch<React.SetStateAction<boolean>>;
   setBlockedDeletion?: React.Dispatch<React.SetStateAction<BlockedDeletionNotice | null>>;
   isDirty?: boolean;
+  globalFieldKeyMap?: ReadonlyMap<string, string>;
 }) {
   const {
     activeForm,
@@ -75,6 +96,8 @@ export function useBuilderFieldActions(params: {
     setSelectedFieldId,
     selectedVariant,
     setSelectedVariant,
+    selectedVariantId,
+    setSelectedVariantId,
     setIsVariantEditMode,
     setIsDirty,
     setToast,
@@ -89,6 +112,7 @@ export function useBuilderFieldActions(params: {
     setIsUnsavedDialogOpen,
     setBlockedDeletion,
     isDirty,
+    globalFieldKeyMap,
   } = params;
 
   const { useFormFieldFeeRuleLinks } = useFeesService();
@@ -102,13 +126,20 @@ export function useBuilderFieldActions(params: {
     selectedVariant && selectedVariant !== "ALL" && activeForm?.serviceVariantId
   );
 
+  const [pendingMasterDelete, setPendingMasterDelete] = useState<PendingMasterDelete | null>(null);
+
+  useEffect(() => {
+    setPendingMasterDelete(null);
+  }, [activeForm?.id, selectedVariant]);
+
   const executeSelectVariant = useCallback(
-    async (variantName: string) => {
+    async (variantName: string, variantId?: string | null) => {
       setSelectedFieldId(null);
 
       // 1. Switching back to "All Sections & Fields" ("ALL"): load fresh Master Base Form superset
       if (!variantName || variantName === "ALL") {
         setSelectedVariant("ALL");
+        setSelectedVariantId?.(null);
         setIsVariantEditMode(false);
 
         const baseId = masterBaseForm?.id || activeForm?.baseFormId || activeForm?.id;
@@ -144,20 +175,24 @@ export function useBuilderFieldActions(params: {
         return;
       }
 
-      // 2. Clicking a specific Service Variant: make a dedicated API call to load ONLY its needed sections & fields!
-      setSelectedVariant(variantName);
+      // 2. Clicking a specific Service Variant: resolve by exact ServiceVariant.Id (GUID) first,
+      //    then make a dedicated API call to load ONLY its needed sections & fields!
+      const matchedVariant = findMatchingVariant(backendServiceVariants, variantName, variantId);
+      const resolvedName = matchedVariant?.name ?? variantName;
+      const resolvedId = matchedVariant?.id ?? variantId ?? null;
+      setSelectedVariant(resolvedName);
+      setSelectedVariantId?.(resolvedId);
       setIsVariantEditMode(true);
 
-      const matchedVariant = findMatchingVariant(backendServiceVariants, variantName);
       if (
-        matchedVariant?.id &&
-        !matchedVariant.id.startsWith("var-") &&
-        !matchedVariant.id.startsWith("default-") &&
+        resolvedId &&
+        !resolvedId.startsWith("var-") &&
+        !resolvedId.startsWith("default-") &&
         formService?.getVariantForm
       ) {
         setIsLoadingWorkspace?.(true);
         try {
-          const varRes = await formService.getVariantForm(matchedVariant.id).catch(() => null);
+          const varRes = await formService.getVariantForm(resolvedId).catch(() => null);
           if (varRes && varRes.succeeded && varRes.data) {
             const variantSchema = convertBackendFormToSchema(varRes.data);
             const enrichedVariantSchema: FormSchema = {
@@ -186,6 +221,7 @@ export function useBuilderFieldActions(params: {
       setMasterBaseForm,
       setIsLoadingWorkspace,
       setSelectedVariant,
+      setSelectedVariantId,
       setIsVariantEditMode,
       setSelectedFieldId,
       setIsDirty,
@@ -193,29 +229,35 @@ export function useBuilderFieldActions(params: {
   );
 
   const handleSelectVariant = useCallback(
-    (v: string) => {
-      if (v === selectedVariant) return;
+    (v: string, variantId?: string) => {
+      const sameVariant =
+        v === "ALL"
+          ? selectedVariant === "ALL"
+          : Boolean(variantId && selectedVariantId)
+          ? variantId?.toLowerCase() === selectedVariantId?.toLowerCase()
+          : v === selectedVariant;
+      if (sameVariant) return;
       if (isDirty && setPendingNav && setIsUnsavedDialogOpen) {
-        setPendingNav({ type: "variant", variantName: v });
+        setPendingNav({ type: "variant", variantName: v, variantId });
         setIsUnsavedDialogOpen(true);
         return;
       }
-      void executeSelectVariant(v);
+      void executeSelectVariant(v, variantId);
     },
-    [selectedVariant, isDirty, setPendingNav, setIsUnsavedDialogOpen, executeSelectVariant]
+    [selectedVariant, selectedVariantId, isDirty, setPendingNav, setIsUnsavedDialogOpen, executeSelectVariant]
   );
 
   const handleCustomizeVariant = useCallback(
-    (v: string) => {
+    (v: string, variantId?: string) => {
       if (!activeForm || v === "ALL") return;
-      void executeSelectVariant(v);
+      void executeSelectVariant(v, variantId);
     },
     [activeForm, executeSelectVariant]
   );
 
   const handleResetFromBaseForm = useCallback(async () => {
     if (!activeForm || selectedVariant === "ALL") return;
-    const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant);
+    const matchedVariant = findMatchingVariant(backendServiceVariants, selectedVariant, selectedVariantId);
     if (
       matchedVariant?.id &&
       !matchedVariant.id.startsWith("var-") &&
@@ -250,7 +292,7 @@ export function useBuilderFieldActions(params: {
         );
       }
       await mutate?.();
-      await executeSelectVariant(selectedVariant);
+      await executeSelectVariant(selectedVariant, matchedVariant.id);
       setToast({
         message: `Reset "${selectedVariant}" back to the Base Form blueprint.`,
         type: "info",
@@ -272,6 +314,7 @@ export function useBuilderFieldActions(params: {
     activeForm,
     masterBaseForm,
     selectedVariant,
+    selectedVariantId,
     allVariantNames,
     backendServiceVariants,
     formService,
@@ -285,10 +328,14 @@ export function useBuilderFieldActions(params: {
   ]);
 
   const handleRevertVariantToBase = useCallback(
-    async (v: string) => {
+    async (v: string, variantId?: string) => {
       if (!activeForm || v === "ALL") return;
 
-      const matchedVariant = findMatchingVariant(backendServiceVariants, v);
+      const matchedVariant = findMatchingVariant(
+        backendServiceVariants,
+        v,
+        variantId ?? selectedVariantId
+      );
       if (
         matchedVariant?.id &&
         !matchedVariant.id.startsWith("var-") &&
@@ -320,12 +367,14 @@ export function useBuilderFieldActions(params: {
       setMasterBaseForm?.(updated);
       setIsDirty(true);
       setSelectedVariant("ALL");
+      setSelectedVariantId?.(null);
       setIsVariantEditMode(false);
     },
     [
       activeForm,
       allVariantNames,
       backendServiceVariants,
+      selectedVariantId,
       formService,
       executeSelectVariant,
       setToast,
@@ -333,6 +382,7 @@ export function useBuilderFieldActions(params: {
       setActiveForm,
       setMasterBaseForm,
       setSelectedVariant,
+      setSelectedVariantId,
       setIsVariantEditMode,
       setIsDirty,
     ]
@@ -355,18 +405,10 @@ export function useBuilderFieldActions(params: {
     (type: FieldType, atIndex?: number) => {
       if (!activeForm) return;
       const baseField = createDefaultField(type);
-      const newField: FormField =
-        selectedVariant !== "ALL" && !isDedicatedVariantLoaded
-          ? {
-              ...baseField,
-              condition: { variants: [selectedVariant] },
-              visibilityCondition: JSON.stringify({ variants: [selectedVariant] }),
-            }
-          : baseField;
-
       const fields = [...activeForm.fields];
+      let insertIndex = fields.length;
       if (atIndex !== undefined) {
-        fields.splice(atIndex, 0, newField);
+        insertIndex = Math.max(0, Math.min(atIndex, fields.length));
       } else if (type !== "section-header" && selectedFieldId !== null) {
         const selectedIdx = fields.findIndex((f) => f.id === selectedFieldId);
         if (selectedIdx >= 0) {
@@ -375,19 +417,82 @@ export function useBuilderFieldActions(params: {
             while (sectionEndIdx < fields.length && fields[sectionEndIdx]?.type !== "section-header") {
               sectionEndIdx++;
             }
-            fields.splice(sectionEndIdx, 0, newField);
+            insertIndex = sectionEndIdx;
           } else {
-            fields.splice(selectedIdx + 1, 0, newField);
+            insertIndex = selectedIdx + 1;
           }
-        } else {
-          fields.push(newField);
         }
-      } else {
-        fields.push(newField);
       }
+
+      let enclosingSectionKey: string | undefined;
+      let enclosingSectionHeader: FormField | undefined;
+      for (let i = insertIndex - 1; i >= 0; i--) {
+        const candidate = fields[i];
+        if (candidate?.type === "section-header") {
+          enclosingSectionHeader = candidate;
+          enclosingSectionKey = candidate.sectionKey || candidate.sectionTitle || candidate.label;
+          break;
+        }
+      }
+
+      const usedKeys = buildUsedFieldKeySet(fields, globalFieldKeyMap);
+      const uniqueFieldKey =
+        type === "section-header"
+          ? undefined
+          : deriveUniqueFieldKey(baseField.fieldKey || baseField.label, enclosingSectionKey, usedKeys);
+
+      const isMasterView = !selectedVariant || selectedVariant === "ALL";
+      const enclosingCond =
+        enclosingSectionHeader?.condition ??
+        (enclosingSectionHeader?.visibilityCondition
+          ? parseFieldCondition(enclosingSectionHeader.visibilityCondition)
+          : undefined);
+      const enclosingVariants = enclosingCond?.variants ?? [];
+      const enclosingIsMasterPoolOnly =
+        enclosingVariants.length > 0 &&
+        enclosingVariants.every((v) => v.trim().toUpperCase() === "__NONE__");
+      const enclosingIsActiveBranchSection =
+        type !== "section-header" &&
+        Boolean(enclosingCond?.fieldDependencies && enclosingCond.fieldDependencies.length > 0) &&
+        !enclosingIsMasterPoolOnly;
+
+      const inheritedBranchVariants = enclosingIsActiveBranchSection
+        ? enclosingVariants.filter((v) => v.trim().toUpperCase() !== "__NONE__")
+        : [];
+
+      const masterPoolOnlyCondition =
+        isMasterView && type !== "divider" && !enclosingIsActiveBranchSection
+          ? {
+              condition: { variants: ["__NONE__"] },
+              visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
+            }
+          : enclosingIsActiveBranchSection && inheritedBranchVariants.length > 0
+          ? {
+              condition: { variants: inheritedBranchVariants },
+              visibilityCondition: JSON.stringify({ variants: inheritedBranchVariants }),
+            }
+          : {};
+
+      const newField: FormField =
+        !isMasterView && !isDedicatedVariantLoaded
+          ? {
+              ...baseField,
+              fieldKey: uniqueFieldKey,
+              isPersisted: false,
+              condition: { variants: [selectedVariant] },
+              visibilityCondition: JSON.stringify({ variants: [selectedVariant] }),
+            }
+          : {
+              ...baseField,
+              fieldKey: uniqueFieldKey,
+              isPersisted: false,
+              ...masterPoolOnlyCondition,
+            };
+
+      fields.splice(insertIndex, 0, newField);
       const nextForm: FormSchema = { ...activeForm, fields, updatedAt: new Date().toISOString() };
       setActiveForm(nextForm);
-      if (!selectedVariant || selectedVariant === "ALL") {
+      if (isMasterView) {
         setMasterBaseForm?.(nextForm);
       }
       setSelectedFieldId(newField.id);
@@ -398,6 +503,7 @@ export function useBuilderFieldActions(params: {
       selectedFieldId,
       selectedVariant,
       isDedicatedVariantLoaded,
+      globalFieldKeyMap,
       setActiveForm,
       setMasterBaseForm,
       setSelectedFieldId,
@@ -405,25 +511,97 @@ export function useBuilderFieldActions(params: {
     ]
   );
 
+  const handleAddFieldFromMaster = useCallback(
+    (masterFieldId: string) => {
+      if (!activeForm || !masterBaseForm) return;
+      const result = insertMasterFieldIntoVariant(
+        activeForm.fields,
+        masterBaseForm.fields,
+        masterFieldId
+      );
+      if (result === null) return;
+
+      const addedField = result.fields.find((f) => f.id === result.insertedFieldId);
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: result.fields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      setSelectedFieldId(result.insertedFieldId);
+      setIsDirty(true);
+      setToast({
+        message: `Added "${addedField?.label || "field"}" from Master Fields.`,
+        type: "success",
+      });
+    },
+    [activeForm, masterBaseForm, setActiveForm, setSelectedFieldId, setIsDirty, setToast]
+  );
+
+  const handleAddSectionFromMaster = useCallback(
+    (sectionHeaderId: string) => {
+      if (!activeForm || !masterBaseForm) return;
+      const result = insertMasterSectionIntoVariant(
+        activeForm.fields,
+        masterBaseForm.fields,
+        sectionHeaderId
+      );
+      if (result === null) return;
+
+      const nextForm: FormSchema = {
+        ...activeForm,
+        fields: result.fields,
+        updatedAt: new Date().toISOString(),
+      };
+      setActiveForm(nextForm);
+      setIsDirty(true);
+      setToast({
+        message: `Added ${result.insertedCount} field(s) from Master section.`,
+        type: "success",
+      });
+    },
+    [activeForm, masterBaseForm, setActiveForm, setIsDirty, setToast]
+  );
+
   const handleAddRepeatableSection = useCallback(
     (atIndex?: number) => {
       if (!activeForm) return;
+      const isMasterView = !selectedVariant || selectedVariant === "ALL";
       const effectiveVariant = isDedicatedVariantLoaded ? "ALL" : selectedVariant;
       const { headerField, starterFields } = createRepeatableSectionBlock({
         selectedVariant: effectiveVariant,
       });
+      const usedKeys = buildUsedFieldKeySet(activeForm.fields, globalFieldKeyMap);
+      const secKey = headerField.sectionKey || headerField.sectionTitle || headerField.label;
+      const masterScope = isMasterView
+        ? {
+            condition: { variants: ["__NONE__"] },
+            visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
+          }
+        : {};
+      const scopedHeader: FormField = {
+        ...headerField,
+        isPersisted: false,
+        ...masterScope,
+      };
+      const uniqueStarterFields = starterFields.map((sf) => ({
+        ...sf,
+        fieldKey: deriveUniqueFieldKey(sf.fieldKey || sf.label, secKey, usedKeys),
+        isPersisted: false,
+        ...masterScope,
+      }));
       const fields = [...activeForm.fields];
       if (atIndex !== undefined && atIndex >= 0 && atIndex <= fields.length) {
-        fields.splice(atIndex, 0, headerField, ...starterFields);
+        fields.splice(atIndex, 0, scopedHeader, ...uniqueStarterFields);
       } else {
-        fields.push(headerField, ...starterFields);
+        fields.push(scopedHeader, ...uniqueStarterFields);
       }
       const nextForm: FormSchema = { ...activeForm, fields, updatedAt: new Date().toISOString() };
       setActiveForm(nextForm);
-      if (!selectedVariant || selectedVariant === "ALL") {
+      if (isMasterView) {
         setMasterBaseForm?.(nextForm);
       }
-      setSelectedFieldId(headerField.id);
+      setSelectedFieldId(scopedHeader.id);
       setIsDirty(true);
       setToast({
         message: "Added Repeatable Form Section. Drag any fields into it — clients can add multiple instances with distinct values.",
@@ -434,6 +612,7 @@ export function useBuilderFieldActions(params: {
       activeForm,
       selectedVariant,
       isDedicatedVariantLoaded,
+      globalFieldKeyMap,
       setActiveForm,
       setMasterBaseForm,
       setSelectedFieldId,
@@ -462,135 +641,90 @@ export function useBuilderFieldActions(params: {
   const handleDuplicateField = useCallback(
     (id: string) => {
       if (!activeForm) return;
+      const isMasterView = !selectedVariant || selectedVariant === "ALL";
       const effectiveScope = isDedicatedVariantLoaded ? "ALL" : selectedVariant;
+      const existingIds = new Set(activeForm.fields.map((f) => f.id));
+      let nextFields = duplicateFieldWithSection(activeForm.fields, id, effectiveScope, globalFieldKeyMap);
+      if (isMasterView) {
+        // Newly duplicated standalone fields created in Master stay in the Master Pool (opt-in for services),
+        // EXCEPT conditional branch fields/sections and child fields inside an active conditional branch
+        // section — those preserve their active branch visibility so duplicated branches render on Client.
+        const activeBranchChildIndices = new Set<number>();
+        let insideActiveBranchSec = false;
+        nextFields.forEach((item, idx) => {
+          if (item.type === "section-header") {
+            const hCond =
+              item.condition ??
+              (item.visibilityCondition ? parseFieldCondition(item.visibilityCondition) : undefined);
+            const hVars = hCond?.variants ?? [];
+            const hIsPoolOnly =
+              hVars.length > 0 && hVars.every((v) => v.trim().toUpperCase() === "__NONE__");
+            insideActiveBranchSec =
+              Boolean(hCond?.fieldDependencies && hCond.fieldDependencies.length > 0) && !hIsPoolOnly;
+            return;
+          }
+          if (insideActiveBranchSec) {
+            activeBranchChildIndices.add(idx);
+          }
+        });
+
+        nextFields = nextFields.map((f, idx) => {
+          if (existingIds.has(f.id) || f.type === "divider") return f;
+          const dupCond =
+            f.condition ?? (f.visibilityCondition ? parseFieldCondition(f.visibilityCondition) : undefined);
+          const hasBranchDeps = Boolean(dupCond?.fieldDependencies && dupCond.fieldDependencies.length > 0);
+          const isInsideActiveBranch = activeBranchChildIndices.has(idx);
+
+          if (hasBranchDeps || isInsideActiveBranch) {
+            return {
+              ...f,
+              isPersisted: false,
+            };
+          }
+
+          return {
+            ...f,
+            isPersisted: false,
+            condition: { variants: ["__NONE__"] },
+            visibilityCondition: JSON.stringify({ variants: ["__NONE__"] }),
+          };
+        });
+      }
       const nextForm: FormSchema = {
         ...activeForm,
-        fields: duplicateFieldWithSection(activeForm.fields, id, effectiveScope),
+        fields: nextFields,
         updatedAt: new Date().toISOString(),
       };
       setActiveForm(nextForm);
-      if (!selectedVariant || selectedVariant === "ALL") {
+      if (isMasterView) {
         setMasterBaseForm?.(nextForm);
       }
       setIsDirty(true);
     },
-    [activeForm, selectedVariant, isDedicatedVariantLoaded, setActiveForm, setMasterBaseForm, setIsDirty]
+    [activeForm, selectedVariant, isDedicatedVariantLoaded, globalFieldKeyMap, setActiveForm, setMasterBaseForm, setIsDirty]
   );
 
-  const handleDeleteField = useCallback(
-    (id: string, forceDeleteAllVariants = false) => {
+  const applyDeleteFieldNow = useCallback(
+    (id: string) => {
       if (!activeForm) return;
-
-      // Deletion Protection in "All Sections & Fields":
-      // - Newly added (unsaved) fields and sections are NEVER blocked and delete immediately.
-      // - Saved fields/sections currently used by >= 1 Service Variant warn the admin first,
-      //   unless they explicitly confirm `forceDeleteAllVariants`.
-      if (!forceDeleteAllVariants && (!selectedVariant || selectedVariant === "ALL")) {
-        const savedFieldIds = extractSavedFieldIds(originalFormRef.current);
-
-        if (id === "default-section") {
-          let firstSecIdx = 0;
-          while (firstSecIdx < activeForm.fields.length && activeForm.fields[firstSecIdx]?.type !== "section-header") {
-            firstSecIdx++;
-          }
-          const childBlock = activeForm.fields.slice(0, firstSecIdx);
-          const usingVars = getBlockingVariantsForSectionDeletion(
-            null,
-            childBlock,
-            currentFormVariants,
-            savedFieldIds
-          );
-          if (usingVars.length > 0) {
-            const names = usingVars.map((v) => v.name);
-            if (setBlockedDeletion) {
-              setBlockedDeletion({
-                targetId: id,
-                itemTitle: "General Information",
-                itemKind: "section",
-                usedByVariantNames: names,
-              });
-            } else {
-              setToast({
-                message: `Cannot delete section "General Information" in All Sections because it is used by ${names.length} Service Variant(s).`,
-                type: "error",
-              });
-            }
-            return;
-          }
-        } else {
-          const targetIdx = activeForm.fields.findIndex((f) => f.id === id);
-          const targetField = targetIdx >= 0 ? activeForm.fields[targetIdx] : undefined;
-          if (targetField && targetField.type !== "divider") {
-            if (targetField.type === "section-header") {
-              let blockEnd = targetIdx + 1;
-              while (blockEnd < activeForm.fields.length && activeForm.fields[blockEnd]?.type !== "section-header") {
-                blockEnd++;
-              }
-              const childBlock = activeForm.fields.slice(targetIdx + 1, blockEnd);
-              const usingVars = getBlockingVariantsForSectionDeletion(
-                targetField,
-                childBlock,
-                currentFormVariants,
-                savedFieldIds
-              );
-              if (usingVars.length > 0) {
-                const names = usingVars.map((v) => v.name);
-                const secTitle = targetField.sectionTitle || targetField.label || "Untitled Section";
-                if (setBlockedDeletion) {
-                  setBlockedDeletion({
-                    targetId: id,
-                    itemTitle: secTitle,
-                    itemKind: "section",
-                    usedByVariantNames: names,
-                  });
-                } else {
-                  setToast({
-                    message: `Cannot delete section "${secTitle}" in All Sections because it is used by ${names.length} Service Variant(s).`,
-                    type: "error",
-                  });
-                }
-                return;
-              }
-            } else {
-              const usingVars = getBlockingVariantsForFieldDeletion(
-                targetField,
-                currentFormVariants,
-                savedFieldIds
-              );
-              if (usingVars.length > 0) {
-                const names = usingVars.map((v) => v.name);
-                if (setBlockedDeletion) {
-                  setBlockedDeletion({
-                    targetId: id,
-                    itemTitle: targetField.label || "Untitled Field",
-                    itemKind: "field",
-                    usedByVariantNames: names,
-                  });
-                } else {
-                  setToast({
-                    message: `Cannot delete "${targetField.label}" in All Sections because it is used by ${names.length} Service Variant(s). Remove it from those Service Variants first.`,
-                    type: "error",
-                  });
-                }
-                return;
-              }
-            }
-          }
-        }
-      }
-
       const deletedItem = activeForm.fields.find((f) => f.id === id);
       const fields = isDedicatedVariantLoaded
         ? deleteFieldWithSection(activeForm.fields, id)
         : deleteFieldOrSectionForVariant(activeForm.fields, id, selectedVariant, allVariantNames);
 
       const remainingIds = new Set(fields.map((f) => f.id.toLowerCase()));
-      const removedFieldIds = activeForm.fields
-        .filter((f) => !remainingIds.has(f.id.toLowerCase()))
-        .map((f) => f.id.toLowerCase());
+      const removedFields = activeForm.fields.filter((f) => !remainingIds.has(f.id.toLowerCase()));
+      const removedFieldIds = removedFields.map((f) => f.id.toLowerCase());
+      const removedFieldKeys = removedFields
+        .map((f) => f.fieldKey?.trim().toLowerCase())
+        .filter((k): k is string => Boolean(k));
       const impactedRuleIds = new Set(
         formFeeLinks
-          .filter((l) => l.fieldId && removedFieldIds.includes(l.fieldId.toLowerCase()))
+          .filter(
+            (l) =>
+              (l.fieldKey && removedFieldKeys.includes(l.fieldKey.trim().toLowerCase())) ||
+              (l.fieldId && removedFieldIds.includes(l.fieldId.toLowerCase()))
+          )
           .map((l) => l.ruleId)
       );
 
@@ -612,9 +746,9 @@ export function useBuilderFieldActions(params: {
           message: `Removed "${label}" — ${impactedRuleIds.size} fee rule(s) will be flagged for sync review after saving.`,
           type: "info",
         });
-      } else if (forceDeleteAllVariants) {
+      } else if (selectedVariant && selectedVariant !== "ALL") {
         setToast({
-          message: `Removed "${label}" from the Base Form. Click Save Changes to persist across variants.`,
+          message: `Removed "${label}" from ${selectedVariant}. You can restore it anytime under Master Fields.`,
           type: "info",
         });
       }
@@ -622,27 +756,103 @@ export function useBuilderFieldActions(params: {
     [
       activeForm,
       formFeeLinks,
-      originalFormRef,
       selectedFieldId,
       selectedVariant,
       isDedicatedVariantLoaded,
       allVariantNames,
-      currentFormVariants,
       setActiveForm,
       setMasterBaseForm,
       setSelectedFieldId,
       setIsDirty,
-      setBlockedDeletion,
       setToast,
     ]
   );
 
-  const handleUpdateField = useCallback(
-    (fieldUpdates: Partial<FormField>) => {
-      if (!activeForm || !selectedFieldId) return;
-      const targetIndex = activeForm.fields.findIndex((f) => f.id === selectedFieldId);
+  const handleDeleteField = useCallback(
+    (id: string, bypassConfirm = false) => {
+      if (!activeForm) return;
+
+      const isMasterView = !selectedVariant || selectedVariant === "ALL";
+      if (!bypassConfirm && isMasterView) {
+        const savedFieldIds = extractSavedFieldIds(originalFormRef.current);
+        const targetField = activeForm.fields.find((f) => f.id === id);
+        const isSavedMasterItem = id === "default-section" || savedFieldIds.has(id);
+
+        if (isSavedMasterItem && targetField?.type !== "divider") {
+          setPendingMasterDelete({
+            fieldId: id,
+            fieldLabel:
+              id === "default-section"
+                ? "General Information"
+                : targetField?.sectionTitle || targetField?.label || "Master Field",
+            isSection: id === "default-section" || targetField?.type === "section-header",
+          });
+          return;
+        }
+      }
+
+      applyDeleteFieldNow(id);
+    },
+    [activeForm, originalFormRef, selectedVariant, applyDeleteFieldNow]
+  );
+
+  const confirmPendingMasterDelete = useCallback(() => {
+    if (pendingMasterDelete === null) return;
+    const targetId = pendingMasterDelete.fieldId;
+    setPendingMasterDelete(null);
+    applyDeleteFieldNow(targetId);
+  }, [pendingMasterDelete, applyDeleteFieldNow]);
+
+  const cancelPendingMasterDelete = useCallback(() => {
+    setPendingMasterDelete(null);
+  }, []);
+
+  const applyFieldUpdateNow = useCallback(
+    (targetFieldId: string, fieldUpdates: Partial<FormField>) => {
+      if (!activeForm) return;
+      const targetIndex = activeForm.fields.findIndex((f) => f.id === targetFieldId);
       const targetField = targetIndex >= 0 ? activeForm.fields[targetIndex] : undefined;
       if (!targetField) return;
+
+      const oldFieldKey = targetField.fieldKey?.trim().toLowerCase();
+
+      const applyKeySyncAndCascade = (
+        baseFields: FormField[],
+        updates: Partial<FormField>
+      ): FormField[] => {
+        let effectiveUpdates = updates;
+        let renamedTo: string | undefined;
+
+        if (targetField.type !== "section-header") {
+          if (typeof updates.fieldKey === "string") {
+            const cleaned = updates.fieldKey.trim().toLowerCase();
+            effectiveUpdates = { ...updates, fieldKey: cleaned };
+            if (oldFieldKey && cleaned.length > 0 && cleaned !== oldFieldKey && isValidFieldKey(cleaned)) {
+              renamedTo = cleaned;
+            }
+          } else if (
+            typeof updates.label === "string" &&
+            !targetField.isPersisted &&
+            !targetField.isFieldKeyManual
+          ) {
+            const usedKeys = buildUsedFieldKeySet(baseFields, globalFieldKeyMap, targetField.id);
+            const secKey = findSectionKeyForField(baseFields, targetField.id);
+            const derived = deriveUniqueFieldKey(updates.label, secKey, usedKeys);
+            effectiveUpdates = { ...updates, fieldKey: derived };
+            if (oldFieldKey && derived !== oldFieldKey) {
+              renamedTo = derived;
+            }
+          }
+        }
+
+        let updatedFields = baseFields.map((f) =>
+          f.id === targetFieldId ? { ...f, ...effectiveUpdates } : f
+        );
+        if (oldFieldKey && renamedTo) {
+          updatedFields = cascadeFieldKeyRename(updatedFields, oldFieldKey, renamedTo);
+        }
+        return updatedFields;
+      };
 
       // When editing inside a dedicated variant schema loaded via API, update fields directly!
       if (isDedicatedVariantLoaded) {
@@ -651,9 +861,7 @@ export function useBuilderFieldActions(params: {
           const customTitle = fieldUpdates.variantTitles[selectedVariant];
           normalizedUpdates = { label: customTitle, sectionTitle: customTitle };
         }
-        const fields = activeForm.fields.map((f) =>
-          f.id === selectedFieldId ? { ...f, ...normalizedUpdates } : f
-        );
+        const fields = applyKeySyncAndCascade(activeForm.fields, normalizedUpdates);
         const nextForm: FormSchema = { ...activeForm, fields, updatedAt: new Date().toISOString() };
         setActiveForm(nextForm);
         setIsDirty(true);
@@ -675,7 +883,7 @@ export function useBuilderFieldActions(params: {
             [selectedVariant]: nextTitle,
           };
           const updatedField: FormField = { ...targetField, variantTitles: nextVariantTitles };
-          const fields = activeForm.fields.map((f) => (f.id === selectedFieldId ? updatedField : f));
+          const fields = activeForm.fields.map((f) => (f.id === targetFieldId ? updatedField : f));
           const nextForm: FormSchema = { ...activeForm, fields, updatedAt: new Date().toISOString() };
           setActiveForm(nextForm);
           setMasterBaseForm?.(nextForm);
@@ -684,15 +892,19 @@ export function useBuilderFieldActions(params: {
         }
       }
 
-      const isConditionUpdate = "condition" in fieldUpdates || "visibilityCondition" in fieldUpdates;
+      const isConditionOrKeyUpdate =
+        "condition" in fieldUpdates ||
+        "visibilityCondition" in fieldUpdates ||
+        "fieldKey" in fieldUpdates ||
+        "isFieldKeyManual" in fieldUpdates;
       if (
         selectedVariant !== "ALL" &&
-        !isConditionUpdate &&
+        !isConditionOrKeyUpdate &&
         targetField.type !== "section-header" &&
         !isExclusiveToVariant(targetField, selectedVariant)
       ) {
         const overriddenField = applyVariantPropertyOverride(targetField, selectedVariant, fieldUpdates);
-        const fields = activeForm.fields.map((f) => (f.id === selectedFieldId ? overriddenField : f));
+        const fields = activeForm.fields.map((f) => (f.id === targetFieldId ? overriddenField : f));
         const nextForm: FormSchema = { ...activeForm, fields, updatedAt: new Date().toISOString() };
         setActiveForm(nextForm);
         setMasterBaseForm?.(nextForm);
@@ -700,13 +912,21 @@ export function useBuilderFieldActions(params: {
         return;
       }
 
-      const fields = activeForm.fields.map((f) => (f.id === selectedFieldId ? { ...f, ...fieldUpdates } : f));
+      const fields = applyKeySyncAndCascade(activeForm.fields, fieldUpdates);
       const nextForm: FormSchema = { ...activeForm, fields, updatedAt: new Date().toISOString() };
       setActiveForm(nextForm);
       setMasterBaseForm?.(nextForm);
       setIsDirty(true);
     },
-    [activeForm, selectedFieldId, selectedVariant, isDedicatedVariantLoaded, setActiveForm, setMasterBaseForm, setIsDirty]
+    [activeForm, selectedVariant, isDedicatedVariantLoaded, globalFieldKeyMap, setActiveForm, setMasterBaseForm, setIsDirty]
+  );
+
+  const handleUpdateField = useCallback(
+    (fieldUpdates: Partial<FormField>) => {
+      if (!activeForm || !selectedFieldId) return;
+      applyFieldUpdateNow(selectedFieldId, fieldUpdates);
+    },
+    [activeForm, selectedFieldId, applyFieldUpdateNow]
   );
 
   const handleResetChanges = useCallback(() => {
@@ -730,7 +950,10 @@ export function useBuilderFieldActions(params: {
   const handleConvertFieldType = useCallback(
     (fieldId: string, targetType: FieldType, sourceColumnIndex?: number) => {
       if (!activeForm) return;
-      const result = convertFieldType(activeForm.fields, fieldId, targetType, { sourceColumnIndex });
+      const result = convertFieldType(activeForm.fields, fieldId, targetType, {
+        sourceColumnIndex,
+        globalKeyToFieldId: globalFieldKeyMap,
+      });
       if (result.fields === activeForm.fields) return;
       const nextForm: FormSchema = {
         ...activeForm,
@@ -758,7 +981,7 @@ export function useBuilderFieldActions(params: {
         type: "success",
       });
     },
-    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
+    [activeForm, globalFieldKeyMap, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
   );
 
   const handleEnableRepeatableSection = useCallback(
@@ -808,7 +1031,9 @@ export function useBuilderFieldActions(params: {
   const handleConvertSectionToRepeater = useCallback(
     (sectionHeaderId: string) => {
       if (!activeForm) return;
-      const result = convertSectionToRepeater(activeForm.fields, sectionHeaderId);
+      const result = convertSectionToRepeater(activeForm.fields, sectionHeaderId, {
+        globalKeyToFieldId: globalFieldKeyMap,
+      });
       if (!result) {
         setToast({
           message: "This section has no convertible normal fields to turn into a repeater.",
@@ -834,13 +1059,13 @@ export function useBuilderFieldActions(params: {
         type: "success",
       });
     },
-    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
+    [activeForm, globalFieldKeyMap, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
   );
 
   const handleUnpackRepeater = useCallback(
     (repeaterFieldId: string) => {
       if (!activeForm) return;
-      const result = unpackRepeaterToSectionFields(activeForm.fields, repeaterFieldId);
+      const result = unpackRepeaterToSectionFields(activeForm.fields, repeaterFieldId, globalFieldKeyMap);
       if (!result) return;
       const nextForm: FormSchema = {
         ...activeForm,
@@ -870,7 +1095,8 @@ export function useBuilderFieldActions(params: {
         parentFieldId,
         optionValue,
         fieldType,
-        effectiveScope
+        effectiveScope,
+        globalFieldKeyMap
       );
       const nextForm: FormSchema = {
         ...activeForm,
@@ -887,7 +1113,7 @@ export function useBuilderFieldActions(params: {
         type: "success",
       });
     },
-    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, globalFieldKeyMap, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
   );
 
   const handleAddSectionForOption = useCallback(
@@ -902,6 +1128,7 @@ export function useBuilderFieldActions(params: {
       const res = addSectionForOption(activeForm.fields, parentFieldId, optionValue, sectionTitle, {
         starterFieldType,
         selectedVariant: effectiveScope,
+        globalKeyToFieldId: globalFieldKeyMap,
       });
       const nextForm: FormSchema = {
         ...activeForm,
@@ -918,13 +1145,13 @@ export function useBuilderFieldActions(params: {
         type: "success",
       });
     },
-    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
+    [activeForm, isDedicatedVariantLoaded, selectedVariant, globalFieldKeyMap, setActiveForm, setMasterBaseForm, setIsDirty, setToast]
   );
 
   const handleAddFieldInsideSection = useCallback(
     (sectionHeaderId: string, fieldType: FieldType) => {
       if (!activeForm) return;
-      const res = addFieldInsideBranchSection(activeForm.fields, sectionHeaderId, fieldType);
+      const res = addFieldInsideBranchSection(activeForm.fields, sectionHeaderId, fieldType, globalFieldKeyMap);
       if (!res) return;
       const nextForm: FormSchema = {
         ...activeForm,
@@ -1098,11 +1325,16 @@ export function useBuilderFieldActions(params: {
     handleRevertVariantToBase,
     handleUpdateForm,
     handleAddField,
+    handleAddFieldFromMaster,
+    handleAddSectionFromMaster,
     handleAddRepeatableSection,
     handleReorderFields,
     handleDuplicateField,
     handleDeleteField,
     handleUpdateField,
+    pendingMasterDelete,
+    confirmPendingMasterDelete,
+    cancelPendingMasterDelete,
     handleConvertFieldType,
     handleEnableRepeatableSection,
     handleConvertSectionToRepeater,
