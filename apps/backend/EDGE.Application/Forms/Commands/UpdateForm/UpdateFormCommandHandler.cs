@@ -31,63 +31,68 @@ public class UpdateFormCommandHandler : IRequestHandler<UpdateFormCommand, ApiRe
 
     public async Task<ApiResponse<FormDto>> Handle(UpdateFormCommand request, CancellationToken cancellationToken)
     {
-        if (!request.ServiceVariantId.HasValue && (request.IsActive ?? true))
+        var form = await _formRepository.ExecuteInTransactionAsync(async ct =>
         {
-            // Removing a field/section from Master ("All Sections & Fields") must NOT remove it
-            // from connected services/variants that already use it: snapshot any affected
-            // non-customized variants into independent active variant forms before saving Master.
-            await _formRepository.PreserveRemovedMasterFieldsInConnectedVariantsAsync(
+            if (!request.ServiceVariantId.HasValue && (request.IsActive ?? true))
+            {
+                // Removing a field/section from Master ("All Sections & Fields") must NOT remove it
+                // from connected services/variants that already use it: snapshot any affected
+                // non-customized variants into independent active variant forms before saving Master.
+                await _formRepository.PreserveRemovedMasterFieldsInConnectedVariantsAsync(
+                    request.Id,
+                    request.ServiceId,
+                    request.Sections ?? new List<FormSectionDto>(),
+                    ct);
+            }
+
+            FormRuleSyncSnapshot? beforeSnapshot = null;
+            if (_ruleSyncService != null && request.ServiceId != Guid.Empty)
+            {
+                beforeSnapshot = await _ruleSyncService.CaptureSnapshotAsync(
+                    request.ServiceId,
+                    request.ServiceVariantId,
+                    ct);
+            }
+
+            var savedForm = await _formRepository.SaveFormStructureAsync(
                 request.Id,
                 request.ServiceId,
+                request.Version,
+                request.CategorySelectionRequired,
                 request.Sections ?? new List<FormSectionDto>(),
-                cancellationToken);
-        }
-
-        FormRuleSyncSnapshot? beforeSnapshot = null;
-        if (_ruleSyncService != null && request.ServiceId != Guid.Empty)
-        {
-            beforeSnapshot = await _ruleSyncService.CaptureSnapshotAsync(
-                request.ServiceId,
+                request.Name,
+                request.IsActive,
+                request.Key,
                 request.ServiceVariantId,
-                cancellationToken);
-        }
+                request.BaseFormId,
+                ct);
 
-        var form = await _formRepository.SaveFormStructureAsync(
-            request.Id,
-            request.ServiceId,
-            request.Version,
-            request.CategorySelectionRequired,
-            request.Sections ?? new List<FormSectionDto>(),
-            request.Name,
-            request.IsActive,
-            request.Key,
-            request.ServiceVariantId,
-            request.BaseFormId,
-            cancellationToken);
-
-        if (!form.ServiceVariantId.HasValue && form.IsActive)
-        {
-            await _formRepository.SyncBaseFormToVariantFormsAsync(
-                form,
-                request.PropagateToCustomizedVariants,
-                cancellationToken);
-
-            var reloadedForm = await _formRepository.GetByIdAsync(form.Id, cancellationToken);
-            if (reloadedForm != null)
+            if (!savedForm.ServiceVariantId.HasValue && savedForm.IsActive)
             {
-                form = reloadedForm;
-            }
-        }
+                await _formRepository.SyncBaseFormToVariantFormsAsync(
+                    savedForm,
+                    request.PropagateToCustomizedVariants,
+                    ct);
 
-        if (_ruleSyncService != null && form.ServiceId != Guid.Empty && form.IsActive)
-        {
-            await _ruleSyncService.SyncAfterFormChangeAsync(
-                form.ServiceId,
-                form.ServiceVariantId,
-                beforeSnapshot,
-                isRevert: false,
-                cancellationToken);
-        }
+                var reloadedForm = await _formRepository.GetByIdAsync(savedForm.Id, ct);
+                if (reloadedForm != null)
+                {
+                    savedForm = reloadedForm;
+                }
+            }
+
+            if (_ruleSyncService != null && savedForm.ServiceId != Guid.Empty && savedForm.IsActive)
+            {
+                await _ruleSyncService.SyncAfterFormChangeAsync(
+                    savedForm.ServiceId,
+                    savedForm.ServiceVariantId,
+                    beforeSnapshot,
+                    isRevert: false,
+                    ct);
+            }
+
+            return savedForm;
+        }, cancellationToken);
 
         var requiredSectionKeys = !string.IsNullOrWhiteSpace(form.Service?.Contract)
             ? _contractValidator.GetRequiredSectionKeys(form.Service!.Contract)
@@ -153,18 +158,7 @@ public class UpdateFormCommandHandler : IRequestHandler<UpdateFormCommand, ApiRe
                     MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
                     Fields = s.SectionFields
                         .OrderBy(sf => sf.OrderIndex)
-                        .Select(sf => new FormFieldDto
-                        {
-                            FieldId = sf.FieldId,
-                            FieldKey = sf.Field?.FieldKey ?? string.Empty,
-                            Label = sf.Field?.Label ?? string.Empty,
-                            Type = sf.Field?.FieldType ?? string.Empty,
-                            IsRequired = sf.IsRequired,
-                            OrderIndex = sf.OrderIndex,
-                            ValidationRules = sf.Field?.ValidationRules,
-                            VisibilityCondition = sf.VisibilityCondition,
-                            Options = FormFieldDto.ExtractOptions(sf.Field?.ValidationRules)
-                        }).ToList()
+                        .Select(sf => FormFieldDto.FromSectionField(sf, form.ServiceVariant, form.Id)).ToList()
                 }).ToList()
         };
 

@@ -305,10 +305,10 @@ export function useFormPersistenceAndLifecycle(params: {
     }
   };
 
-  const handleSetActive = async (form: FormSchema) => {
+  const handleSetActive = async (form: FormSchema, propagateToAllVariants = false) => {
     if (!form.serviceId) return;
     try {
-      const res = await activateForm(form.id);
+      const res = await activateForm(form.id, propagateToAllVariants);
       if (res && res.succeeded) {
         const scopeText =
           selectedVariant && selectedVariant !== "ALL"

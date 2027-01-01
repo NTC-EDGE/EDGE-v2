@@ -557,11 +557,30 @@ public sealed class ComputationRuleFormSyncService : IComputationRuleFormSyncSer
         return map;
     }
 
-    internal static Dictionary<string, Dictionary<string, string>> ComputeOptionRenames(
+    public static Dictionary<string, Dictionary<string, string>> ComputeOptionRenames(
         Dictionary<Guid, FormFieldSnapshotEntry> before,
         Dictionary<Guid, FormFieldSnapshotEntry> after)
     {
         var renameMap = new Dictionary<string, Dictionary<string, string>>(StringComparer.OrdinalIgnoreCase);
+
+        static void RegisterRenameTarget(
+            Dictionary<string, Dictionary<string, string>> map,
+            Guid fieldId,
+            string? oldFieldKey,
+            string? newFieldKey,
+            string? colKey,
+            Dictionary<string, string> renames)
+        {
+            map[BuildTargetKey(fieldId, colKey)] = renames;
+            if (!string.IsNullOrWhiteSpace(oldFieldKey))
+            {
+                map[BuildFieldKeyTargetKey(oldFieldKey, colKey)] = renames;
+            }
+            if (!string.IsNullOrWhiteSpace(newFieldKey))
+            {
+                map[BuildFieldKeyTargetKey(newFieldKey, colKey)] = renames;
+            }
+        }
 
         foreach (var (fieldId, oldField) in before)
         {
@@ -570,7 +589,7 @@ public sealed class ComputationRuleFormSyncService : IComputationRuleFormSyncSer
             var scalarRenames = DiffOptionList(oldField.Options, newField.Options);
             if (scalarRenames.Count > 0)
             {
-                renameMap[BuildTargetKey(fieldId, null)] = scalarRenames;
+                RegisterRenameTarget(renameMap, fieldId, oldField.FieldKey, newField.FieldKey, null, scalarRenames);
             }
 
             foreach (var (colKey, oldColOpts) in oldField.RepeaterColumnOptions)
@@ -579,12 +598,20 @@ public sealed class ComputationRuleFormSyncService : IComputationRuleFormSyncSer
                 var colRenames = DiffOptionList(oldColOpts, newColOpts);
                 if (colRenames.Count > 0)
                 {
-                    renameMap[BuildTargetKey(fieldId, colKey)] = colRenames;
+                    RegisterRenameTarget(renameMap, fieldId, oldField.FieldKey, newField.FieldKey, colKey, colRenames);
                 }
             }
         }
 
         return renameMap;
+    }
+
+    private static string BuildFieldKeyTargetKey(string fieldKey, string? colKey)
+    {
+        var normKey = fieldKey.Trim();
+        return string.IsNullOrWhiteSpace(colKey)
+            ? $"key::{normKey}"
+            : $"key::{normKey}::{colKey.Trim()}";
     }
 
     internal static Dictionary<string, string> DiffOptionList(
@@ -644,7 +671,7 @@ public sealed class ComputationRuleFormSyncService : IComputationRuleFormSyncSer
         return map;
     }
 
-    internal static (string? UpdatedJson, int RenamesApplied) ApplyOptionRenamesToConditions(
+    public static (string? UpdatedJson, int RenamesApplied) ApplyOptionRenamesToConditions(
         string conditionsJson,
         Dictionary<string, Dictionary<string, string>> renameMap)
     {
@@ -662,12 +689,34 @@ public sealed class ComputationRuleFormSyncService : IComputationRuleFormSyncSer
                 var source = pred["source"]?.GetValue<string>()?.Trim().ToLowerInvariant() ?? "signal";
                 if (source != "field") continue;
 
-                var fieldIdStr = pred["fieldId"]?.GetValue<string>()?.Trim();
-                if (string.IsNullOrWhiteSpace(fieldIdStr) || !Guid.TryParse(fieldIdStr, out var fieldId)) continue;
-
                 var colKey = pred["columnKey"]?.GetValue<string>()?.Trim();
-                var targetKey = BuildTargetKey(fieldId, colKey);
-                if (!renameMap.TryGetValue(targetKey, out var valueRenames) || valueRenames.Count == 0) continue;
+                Dictionary<string, string>? valueRenames = null;
+
+                var fieldKeyStr = pred["fieldKey"]?.GetValue<string>()?.Trim();
+                if (!string.IsNullOrWhiteSpace(fieldKeyStr))
+                {
+                    renameMap.TryGetValue(BuildFieldKeyTargetKey(fieldKeyStr, colKey), out valueRenames);
+                }
+
+                if (valueRenames == null || valueRenames.Count == 0)
+                {
+                    var fieldIdStr = pred["fieldId"]?.GetValue<string>()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(fieldIdStr) && Guid.TryParse(fieldIdStr, out var fieldId))
+                    {
+                        renameMap.TryGetValue(BuildTargetKey(fieldId, colKey), out valueRenames);
+                    }
+                }
+
+                if (valueRenames == null || valueRenames.Count == 0)
+                {
+                    var keyAliasStr = pred["key"]?.GetValue<string>()?.Trim();
+                    if (!string.IsNullOrWhiteSpace(keyAliasStr))
+                    {
+                        renameMap.TryGetValue(BuildFieldKeyTargetKey(keyAliasStr, colKey), out valueRenames);
+                    }
+                }
+
+                if (valueRenames == null || valueRenames.Count == 0) continue;
 
                 if (pred["value"] is JsonValue valScalar && valScalar.TryGetValue<string>(out var rawStr) && !string.IsNullOrWhiteSpace(rawStr))
                 {

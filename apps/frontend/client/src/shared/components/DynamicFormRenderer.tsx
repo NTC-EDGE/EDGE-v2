@@ -258,6 +258,24 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
 
   const sections = form?.sections || [];
 
+  const schemaLabelCounts = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const sec of sections) {
+      for (const sf of sec.fields || []) {
+        const lbl = (sf.label || "").toLowerCase().trim();
+        if (lbl.length > 0) {
+          counts.set(lbl, (counts.get(lbl) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }, [sections]);
+
+  const isUniqueSchemaLabel = (label: string | undefined): boolean => {
+    const lbl = (label || "").toLowerCase().trim();
+    return lbl.length > 0 && schemaLabelCounts.get(lbl) === 1;
+  };
+
   const hasSeparateOthersSpecField = sections.some((s) =>
     (s.fields || []).some((f) => {
       const id = (f.fieldId || f.id || "").toLowerCase();
@@ -439,22 +457,14 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     const activeEvalContext = instanceCtx ? instanceCtx.instanceEvalContext : evaluationContext;
     const fKeyTrimmed = typeof field.fieldKey === "string" ? field.fieldKey.trim() : "";
     const fKeyLower = fKeyTrimmed.toLowerCase();
-    const isUuidTarget = UUID_REGEX.test(fIdLower);
-    const hasDuplicateLabelInForm =
-      labelLower.length > 0 &&
-      sections.reduce(
-        (count, sec) =>
-          count +
-          (sec.fields || []).filter((sf) => (sf.label || "").toLowerCase().trim() === labelLower).length,
-        0
-      ) > 1;
+    const isLabelUnique = isUniqueSchemaLabel(field.label);
     const rawStoredVal =
       (values && values[rawTargetId]) ||
       (values && values[fIdLower]) ||
       (values && field.id && (values[field.id] || values[field.id.toLowerCase()])) ||
       (values && field.fieldId && (values[field.fieldId] || values[field.fieldId.toLowerCase()])) ||
       (values && fKeyTrimmed.length > 0 && (values[fKeyTrimmed] || values[fKeyLower])) ||
-      (!isUuidTarget || !hasDuplicateLabelInForm
+      (isLabelUnique
         ? values && field.label && (values[field.label] || values[labelLower])
         : undefined) ||
       "";
@@ -471,7 +481,10 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
     const emitValueChange = (fId: string, fLbl: string, newValue: string) => {
       if (instanceCtx) {
         const storedForField =
-          values?.[fId] ?? values?.[fId.toLowerCase()] ?? values?.[fLbl] ?? "";
+          values?.[fId] ??
+          values?.[fId.toLowerCase()] ??
+          (isUniqueSchemaLabel(fLbl) ? values?.[fLbl] : undefined) ??
+          "";
         const encoded = setFieldInstanceValue(
           storedForField,
           instanceCtx.index,
@@ -602,7 +615,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
         err={
           (instanceCtx ? errors?.[`${rawTargetId}__inst_${instanceCtx.index}`] : undefined) ||
           errors?.[rawTargetId] ||
-          errors?.[field.label] ||
+          (isLabelUnique ? errors?.[field.label] : undefined) ||
           (field.id !== undefined ? errors?.[field.id] : undefined) ||
           (field.fieldId !== undefined ? errors?.[field.fieldId] : undefined) ||
           (isIncidentOthersField ? errors?.["incident_others_specify"] : undefined) ||
@@ -658,8 +671,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
               ...activeValues,
               [fId]: newValue,
               [fId.toLowerCase()]: newValue,
-              [fLbl]: newValue,
-              [fLbl.toLowerCase()]: newValue,
+              ...(isUniqueSchemaLabel(fLbl) ? { [fLbl]: newValue, [fLbl.toLowerCase()]: newValue } : {}),
               ...(fKeyTrimmed.length > 0 ? { [fKeyTrimmed]: newValue, [fKeyLower]: newValue } : {}),
             };
             const scopeSections = instanceCtx ? [section] : sections;
@@ -682,8 +694,7 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
               ...activeValues,
               [rawTargetId]: v,
               [fIdLower]: v,
-              [field.label]: v,
-              [labelLower]: v,
+              ...(isLabelUnique ? { [field.label]: v, [labelLower]: v } : {}),
               ...(fKeyTrimmed.length > 0 ? { [fKeyTrimmed]: v, [fKeyLower]: v } : {}),
             };
             const scopeSections = instanceCtx ? [section] : sections;
@@ -867,7 +878,11 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
             for (const rawField of rawFields) {
               const fid = rawField.fieldId || rawField.id || "";
               if (!fid) continue;
-              const existingRaw = values?.[fid] ?? values?.[fid.toLowerCase()] ?? values?.[rawField.label] ?? "";
+              const existingRaw =
+                values?.[fid] ??
+                values?.[fid.toLowerCase()] ??
+                (isUniqueSchemaLabel(rawField.label) ? values?.[rawField.label] : undefined) ??
+                "";
               onChange(fid, rawField.label, appendSectionInstance(existingRaw, instanceCount));
             }
           };
@@ -877,7 +892,11 @@ export const DynamicFormRenderer: React.FC<DynamicFormRendererProps> = ({
             for (const rawField of rawFields) {
               const fid = rawField.fieldId || rawField.id || "";
               if (!fid) continue;
-              const existingRaw = values?.[fid] ?? values?.[fid.toLowerCase()] ?? values?.[rawField.label] ?? "";
+              const existingRaw =
+                values?.[fid] ??
+                values?.[fid.toLowerCase()] ??
+                (isUniqueSchemaLabel(rawField.label) ? values?.[rawField.label] : undefined) ??
+                "";
               onChange(fid, rawField.label, removeSectionInstance(existingRaw, removeIdx, instanceCount));
             }
           };

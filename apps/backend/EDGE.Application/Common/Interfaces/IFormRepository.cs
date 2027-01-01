@@ -46,8 +46,9 @@ public interface IFormRepository
     Task PreserveRemovedMasterFieldsInConnectedVariantsAsync(Guid baseFormId, Guid serviceId, List<FormSectionDto> incomingSections, CancellationToken cancellationToken = default);
     Task<string?> ValidateCanDeleteFormAsync(Form form, CancellationToken cancellationToken = default);
     Task SyncVariantFormToBaseFormAsync(Form variantForm, ServiceVariant variant, IReadOnlySet<Guid>? previousVariantFieldIds = null, CancellationToken cancellationToken = default);
-    Task PropagateVariantSharedFieldEditsAsync(Form variantForm, ServiceVariant sourceVariant, List<FormSectionDto> incomingSections, CancellationToken cancellationToken = default);
+    Task PropagateVariantSharedFieldEditsAsync(Form variantForm, ServiceVariant sourceVariant, List<FormSectionDto> incomingSections, IReadOnlySet<Guid>? changedFieldIds = null, CancellationToken cancellationToken = default);
     Task PromoteVariantDraftOverridesAsync(Form variantForm, ServiceVariant variant, CancellationToken cancellationToken = default);
+    Task PromoteBaseFormDraftOverridesAsync(Form baseForm, CancellationToken cancellationToken = default);
     Task SyncBaseFormToVariantFormsAsync(Form baseForm, bool overwriteCustomizedOverrides, CancellationToken cancellationToken = default);
     Task<(List<FormSummaryDto> Items, int TotalCount)> GetFormSummariesAsync(
         int pageNumber = 1,

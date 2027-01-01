@@ -5,4 +5,4 @@ using EDGE.Application.Forms.Dtos;
 
 namespace EDGE.Application.Forms.Commands.ActivateForm;
 
-public record ActivateFormCommand(Guid Id) : IRequest<ApiResponse<FormDto>>;
+public record ActivateFormCommand(Guid Id, bool PropagateToAllVariants = false) : IRequest<ApiResponse<FormDto>>;

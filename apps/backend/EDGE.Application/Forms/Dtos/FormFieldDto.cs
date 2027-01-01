@@ -46,7 +46,7 @@ public class FormFieldDto
         var isRequired = sf.IsRequired;
         var validationRules = sf.Field?.ValidationRules;
 
-        if (activeVariant != null && !string.IsNullOrWhiteSpace(validationRules) &&
+        if (!string.IsNullOrWhiteSpace(validationRules) &&
             validationRules.Trim().StartsWith("{", StringComparison.Ordinal))
         {
             try
@@ -57,16 +57,17 @@ public class FormFieldDto
                     overridesEl.ValueKind == JsonValueKind.Object)
                 {
                     JsonElement? matchedOv = null;
+                    bool isBaseDraftProjection = activeVariant == null && formId.HasValue && formId.Value != Guid.Empty;
                     string formScopedSuffix = formId.HasValue && formId.Value != Guid.Empty
                         ? $"::form::{formId.Value}"
                         : string.Empty;
 
-                    // 1. Prefer version-specific override if loading a specific Draft variant version
-                    if (!string.IsNullOrEmpty(formScopedSuffix))
+                    if (isBaseDraftProjection)
                     {
+                        var baseDraftKey = $"__base__::form::{formId!.Value}";
                         foreach (var prop in overridesEl.EnumerateObject())
                         {
-                            if (prop.Name.EndsWith(formScopedSuffix, StringComparison.OrdinalIgnoreCase) &&
+                            if (string.Equals(prop.Name.Trim(), baseDraftKey, StringComparison.OrdinalIgnoreCase) &&
                                 prop.Value.ValueKind == JsonValueKind.Object)
                             {
                                 matchedOv = prop.Value;
@@ -74,35 +75,52 @@ public class FormFieldDto
                             }
                         }
                     }
-
-                    // 2. Prefer exact ServiceVariant.Id (GUID) override so identically named variants across
-                    //    sibling services (e.g. NTC 1-21 Certified True Copy: Certificates vs Permits vs Licenses)
-                    //    never collide.
-                    var variantIdStr = activeVariant.Id.ToString();
-                    if (!matchedOv.HasValue)
+                    else if (activeVariant != null)
                     {
-                        foreach (var prop in overridesEl.EnumerateObject())
+                        // 1. Prefer version-specific override if loading a specific Draft variant version
+                        if (!string.IsNullOrEmpty(formScopedSuffix))
                         {
-                            if (prop.Name.Contains("::form::", StringComparison.OrdinalIgnoreCase)) continue;
-                            if (string.Equals(prop.Name.Trim(), variantIdStr, StringComparison.OrdinalIgnoreCase) &&
-                                prop.Value.ValueKind == JsonValueKind.Object)
+                            foreach (var prop in overridesEl.EnumerateObject())
                             {
-                                matchedOv = prop.Value;
-                                break;
+                                if (prop.Name.EndsWith(formScopedSuffix, StringComparison.OrdinalIgnoreCase) &&
+                                    !prop.Name.StartsWith("__base__::", StringComparison.OrdinalIgnoreCase) &&
+                                    prop.Value.ValueKind == JsonValueKind.Object)
+                                {
+                                    matchedOv = prop.Value;
+                                    break;
+                                }
                             }
                         }
-                    }
 
-                    // 3. Otherwise fall back to legacy display-name override matching
-                    if (!matchedOv.HasValue)
-                    {
-                        foreach (var prop in overridesEl.EnumerateObject())
+                        // 2. Prefer exact ServiceVariant.Id (GUID) override so identically named variants across
+                        //    sibling services (e.g. NTC 1-21 Certified True Copy: Certificates vs Permits vs Licenses)
+                        //    never collide.
+                        var variantIdStr = activeVariant.Id.ToString();
+                        if (!matchedOv.HasValue)
                         {
-                            if (prop.Name.Contains("::form::", StringComparison.OrdinalIgnoreCase)) continue;
-                            if (MatchesServiceVariant(prop.Name, activeVariant) && prop.Value.ValueKind == JsonValueKind.Object)
+                            foreach (var prop in overridesEl.EnumerateObject())
                             {
-                                matchedOv = prop.Value;
-                                break;
+                                if (prop.Name.Contains("::form::", StringComparison.OrdinalIgnoreCase)) continue;
+                                if (string.Equals(prop.Name.Trim(), variantIdStr, StringComparison.OrdinalIgnoreCase) &&
+                                    prop.Value.ValueKind == JsonValueKind.Object)
+                                {
+                                    matchedOv = prop.Value;
+                                    break;
+                                }
+                            }
+                        }
+
+                        // 3. Otherwise fall back to legacy display-name override matching
+                        if (!matchedOv.HasValue)
+                        {
+                            foreach (var prop in overridesEl.EnumerateObject())
+                            {
+                                if (prop.Name.Contains("::form::", StringComparison.OrdinalIgnoreCase)) continue;
+                                if (MatchesServiceVariant(prop.Name, activeVariant) && prop.Value.ValueKind == JsonValueKind.Object)
+                                {
+                                    matchedOv = prop.Value;
+                                    break;
+                                }
                             }
                         }
                     }
@@ -160,8 +178,27 @@ public class FormFieldDto
                                 updatedNode["max"] = maxV.GetDouble();
                             if (ov.TryGetProperty("pattern", out var patEl) && patEl.ValueKind == JsonValueKind.String)
                                 updatedNode["pattern"] = patEl.GetString();
-                            updatedNode.Remove("variantOverrides");
-                            updatedNode.Remove("sectionVariantTitles");
+
+                            if (activeVariant != null)
+                            {
+                                updatedNode.Remove("variantOverrides");
+                                updatedNode.Remove("sectionVariantTitles");
+                            }
+                            else if (updatedNode["variantOverrides"] is JsonObject remainingOvs)
+                            {
+                                // Keep real variant overrides intact on Base Forms while stripping internal draft keys
+                                var draftKeys = new List<string>();
+                                foreach (var kvp in remainingOvs)
+                                {
+                                    if (kvp.Key.Contains("::form::", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        draftKeys.Add(kvp.Key);
+                                    }
+                                }
+                                foreach (var dk in draftKeys) remainingOvs.Remove(dk);
+                                if (remainingOvs.Count == 0) updatedNode.Remove("variantOverrides");
+                            }
+
                             validationRules = updatedNode.ToJsonString();
                         }
                     }
@@ -172,6 +209,10 @@ public class FormFieldDto
                 // Ignore JSON parse errors
             }
         }
+
+        // Preserve effective visibility condition (including legacy ValidationRules.condition / visibilityCondition
+        // fallback when sf.VisibilityCondition is null) BEFORE stripping embedded copies from ValidationRules.
+        var effectiveVisibilityCondition = ExtractEffectiveFieldCondition(sf);
 
         // When projecting for a specific Service Variant, strip stale embedded visibility conditions
         // from shared Field.ValidationRules so SectionField.VisibilityCondition and FormSection.VisibilityCondition
@@ -208,9 +249,145 @@ public class FormFieldDto
             IsRequired = isRequired,
             OrderIndex = sf.OrderIndex,
             ValidationRules = validationRules,
-            VisibilityCondition = sf.VisibilityCondition,
+            VisibilityCondition = effectiveVisibilityCondition,
             Options = ExtractOptions(validationRules)
         };
+    }
+
+    public static string? ExtractEffectiveFieldCondition(SectionField sf)
+    {
+        if (!string.IsNullOrWhiteSpace(sf.VisibilityCondition))
+        {
+            return sf.VisibilityCondition;
+        }
+
+        var rules = sf.Field?.ValidationRules;
+        if (!string.IsNullOrWhiteSpace(rules) && rules.Trim().StartsWith("{", StringComparison.Ordinal))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(rules.Trim());
+                if (doc.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var propName in new[] { "condition", "visibilityCondition" })
+                    {
+                        if (!doc.RootElement.TryGetProperty(propName, out var condEl)) continue;
+                        if (condEl.ValueKind == JsonValueKind.Object)
+                        {
+                            var raw = condEl.GetRawText();
+                            if (!string.IsNullOrWhiteSpace(raw) && raw != "{}") return raw;
+                        }
+                        if (condEl.ValueKind == JsonValueKind.String)
+                        {
+                            var str = condEl.GetString();
+                            if (!string.IsNullOrWhiteSpace(str)) return str;
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Ignore malformed JSON
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// Computes the set of FieldIds whose content (Label, Type, IsRequired, or canonical ValidationRules)
+    /// actually changed between a pre-save projected snapshot and the incoming sections payload.
+    /// </summary>
+    public static HashSet<Guid> ComputeChangedFieldIds(
+        IReadOnlyDictionary<Guid, FormFieldDto> previousById,
+        IEnumerable<FormSectionDto>? incomingSections)
+    {
+        var changed = new HashSet<Guid>();
+        if (incomingSections == null) return changed;
+
+        var metaKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "condition",
+            "visibilityCondition",
+            "sectionVisibilityCondition",
+            "variantOverrides",
+            "sectionVariantTitles",
+            "sectionAccessPolicy",
+            "sectionRepeatConfig",
+            "formMetadata"
+        };
+
+        JsonObject ParseContentRules(string? raw)
+        {
+            var content = new JsonObject();
+            if (string.IsNullOrWhiteSpace(raw) || !raw.Trim().StartsWith("{", StringComparison.Ordinal))
+            {
+                return content;
+            }
+            try
+            {
+                if (JsonNode.Parse(raw.Trim()) is JsonObject obj)
+                {
+                    foreach (var prop in obj)
+                    {
+                        if (metaKeys.Contains(prop.Key) || prop.Value == null) continue;
+                        content[prop.Key] = prop.Value.DeepClone();
+                    }
+                }
+            }
+            catch { /* ignore */ }
+            return content;
+        }
+
+        foreach (var sec in incomingSections)
+        {
+            if (sec?.Fields == null) continue;
+            foreach (var dto in sec.Fields)
+            {
+                if (dto == null || dto.FieldId == Guid.Empty) continue;
+                if (!previousById.TryGetValue(dto.FieldId, out var prev))
+                {
+                    changed.Add(dto.FieldId);
+                    continue;
+                }
+
+                bool labelDiff = !string.Equals((dto.Label ?? string.Empty).Trim(), (prev.Label ?? string.Empty).Trim(), StringComparison.Ordinal);
+                bool typeDiff = !string.Equals((dto.Type ?? string.Empty).Trim(), (prev.Type ?? string.Empty).Trim(), StringComparison.OrdinalIgnoreCase);
+                bool reqDiff = dto.IsRequired != prev.IsRequired;
+
+                if (labelDiff || typeDiff || reqDiff)
+                {
+                    changed.Add(dto.FieldId);
+                    continue;
+                }
+
+                // If the caller omitted ValidationRules on a partial DTO update, MergeVariantFieldDtoDiffIntoValidationRules
+                // leaves existing rules untouched — do not falsely treat null ValidationRules as a rule change.
+                if (string.IsNullOrWhiteSpace(dto.ValidationRules))
+                {
+                    continue;
+                }
+
+                var prevContent = ParseContentRules(prev.ValidationRules);
+                var nextContent = ParseContentRules(dto.ValidationRules);
+                var allKeys = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var p in prevContent) allKeys.Add(p.Key);
+                foreach (var p in nextContent) allKeys.Add(p.Key);
+
+                foreach (var key in allKeys)
+                {
+                    var pRaw = prevContent[key]?.ToJsonString() ?? string.Empty;
+                    var nRaw = nextContent[key]?.ToJsonString() ?? string.Empty;
+                    if (!string.Equals(pRaw, nRaw, StringComparison.Ordinal))
+                    {
+                        changed.Add(dto.FieldId);
+                        break;
+                    }
+                }
+            }
+        }
+
+        return changed;
     }
 
     internal static bool IsConditionApplicableToVariant(string? visibilityCondition, ServiceVariant? variant)
@@ -308,8 +485,8 @@ public class FormFieldDto
                 var normSvcName = Norm(variant.Service.Name);
                 var normSvcCode = Norm(variant.Service.Code);
                 bool svcMatches =
-                    (!string.IsNullOrEmpty(normSvcName) && (normSvcName.Contains(normSuffix, StringComparison.Ordinal) || normSuffix.Contains(normSvcName, StringComparison.Ordinal))) ||
-                    (!string.IsNullOrEmpty(normSvcCode) && (normSvcCode == normSuffix || normSvcCode.Contains(normSuffix, StringComparison.Ordinal)));
+                    (!string.IsNullOrEmpty(normSvcName) && (normSvcName == normSuffix || normSvcName.Contains(normSuffix, StringComparison.Ordinal) || normSuffix.Contains(normSvcName, StringComparison.Ordinal))) ||
+                    (!string.IsNullOrEmpty(normSvcCode) && normSvcCode == normSuffix);
                 if (!svcMatches)
                 {
                     return false;
@@ -424,10 +601,6 @@ public class FormFieldDto
                             if (isDefaultLabel && !isDefaultVal)
                             {
                                 label = val;
-                            }
-                            else if (isDefaultVal && !isDefaultLabel)
-                            {
-                                val = label;
                             }
                         }
 

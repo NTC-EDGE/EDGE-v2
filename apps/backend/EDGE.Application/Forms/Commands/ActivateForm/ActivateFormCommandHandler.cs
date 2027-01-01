@@ -30,17 +30,72 @@ public class ActivateFormCommandHandler : IRequestHandler<ActivateFormCommand, A
 
     public async Task<ApiResponse<FormDto>> Handle(ActivateFormCommand request, CancellationToken cancellationToken)
     {
-        FormRuleSyncSnapshot? beforeSnapshot = null;
-        if (_ruleSyncService != null)
+        var targetForm = await _formRepository.GetByIdAsync(request.Id, cancellationToken);
+
+        // Capture pre-activation active variant FieldIds & field snapshots BEFORE SetFormActiveAsync
+        // deactivates the previous active variant, so:
+        // 1. SyncVariantFormToBaseFormAsync never resurrects fields Master intentionally deleted, and
+        // 2. PropagateToAllVariants only propagates fields actually changed in this draft.
+        HashSet<Guid>? previousVariantFieldIds = null;
+        Dictionary<Guid, FormFieldDto>? previousVariantFieldsById = null;
+        if (targetForm != null && targetForm.ServiceVariantId.HasValue && targetForm.ServiceVariantId.Value != Guid.Empty)
         {
-            var existing = await _formRepository.GetByIdAsync(request.Id, cancellationToken);
-            if (existing != null && existing.ServiceId != Guid.Empty)
+            previousVariantFieldIds = new HashSet<Guid>();
+            previousVariantFieldsById = new Dictionary<Guid, FormFieldDto>();
+
+            var prevActiveVariant = await _formRepository.GetActiveVariantFormAsync(
+                targetForm.ServiceVariantId.Value,
+                cancellationToken);
+            if (prevActiveVariant != null && prevActiveVariant.Id != targetForm.Id)
             {
-                beforeSnapshot = await _ruleSyncService.CaptureSnapshotAsync(
-                    existing.ServiceId,
-                    existing.ServiceVariantId,
-                    cancellationToken);
+                foreach (var sf in prevActiveVariant.Sections
+                    .Where(s => !s.IsDeleted)
+                    .SelectMany(s => s.SectionFields ?? Enumerable.Empty<EDGE.Domain.Entities.SectionField>())
+                    .Where(sf => sf.FieldId != Guid.Empty))
+                {
+                    previousVariantFieldIds.Add(sf.FieldId);
+                    if (!previousVariantFieldsById.ContainsKey(sf.FieldId))
+                    {
+                        previousVariantFieldsById[sf.FieldId] = FormFieldDto.FromSectionField(
+                            sf,
+                            prevActiveVariant.ServiceVariant ?? targetForm.ServiceVariant,
+                            prevActiveVariant.Id);
+                    }
+                }
             }
+            else if (targetForm.ServiceId != Guid.Empty)
+            {
+                var baseForm = await _formRepository.GetFormByServiceIdAsync(targetForm.ServiceId, null, null, cancellationToken);
+                if (baseForm != null && targetForm.ServiceVariant != null)
+                {
+                    foreach (var sec in baseForm.Sections.Where(s => !s.IsDeleted))
+                    {
+                        var secVis = FormSectionDto.ExtractSectionVisibilityCondition(sec);
+                        if (!FormFieldDto.IsConditionApplicableToVariant(secVis, targetForm.ServiceVariant)) continue;
+                        foreach (var sf in sec.SectionFields ?? Enumerable.Empty<EDGE.Domain.Entities.SectionField>())
+                        {
+                            var fVis = FormFieldDto.ExtractEffectiveFieldCondition(sf);
+                            if (sf.FieldId != Guid.Empty && FormFieldDto.IsConditionApplicableToVariant(fVis, targetForm.ServiceVariant))
+                            {
+                                previousVariantFieldIds.Add(sf.FieldId);
+                                if (!previousVariantFieldsById.ContainsKey(sf.FieldId))
+                                {
+                                    previousVariantFieldsById[sf.FieldId] = FormFieldDto.FromSectionField(sf, targetForm.ServiceVariant);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        FormRuleSyncSnapshot? beforeSnapshot = null;
+        if (_ruleSyncService != null && targetForm != null && targetForm.ServiceId != Guid.Empty)
+        {
+            beforeSnapshot = await _ruleSyncService.CaptureSnapshotAsync(
+                targetForm.ServiceId,
+                targetForm.ServiceVariantId,
+                cancellationToken);
         }
 
         var form = await _formRepository.SetFormActiveAsync(request.Id, cancellationToken);
@@ -51,12 +106,60 @@ public class ActivateFormCommandHandler : IRequestHandler<ActivateFormCommand, A
 
         if (!form.ServiceVariantId.HasValue)
         {
-            await _formRepository.SyncBaseFormToVariantFormsAsync(form, overwriteCustomizedOverrides: false, cancellationToken);
+            await _formRepository.PromoteBaseFormDraftOverridesAsync(form, cancellationToken);
+            form = await _formRepository.GetByIdAsync(form.Id, cancellationToken) ?? form;
+            await _formRepository.SyncBaseFormToVariantFormsAsync(
+                form,
+                overwriteCustomizedOverrides: request.PropagateToAllVariants,
+                cancellationToken);
+            if (request.PropagateToAllVariants)
+            {
+                form = await _formRepository.GetByIdAsync(form.Id, cancellationToken) ?? form;
+            }
         }
         else if (form.ServiceVariant != null)
         {
-            await _formRepository.PromoteVariantDraftOverridesAsync(form, form.ServiceVariant, cancellationToken);
-            await _formRepository.SyncVariantFormToBaseFormAsync(form, form.ServiceVariant, null, cancellationToken);
+            var activatedVariant = form.ServiceVariant;
+            await _formRepository.PromoteVariantDraftOverridesAsync(form, activatedVariant, cancellationToken);
+            form = await _formRepository.GetByIdAsync(form.Id, cancellationToken) ?? form;
+            await _formRepository.SyncVariantFormToBaseFormAsync(
+                form,
+                activatedVariant,
+                previousVariantFieldIds,
+                cancellationToken);
+
+            if (request.PropagateToAllVariants)
+            {
+                var promotedSections = form.Sections
+                    .Where(s => !s.IsDeleted)
+                    .OrderBy(s => s.OrderIndex)
+                    .Select(s => new FormSectionDto
+                    {
+                        Key = s.Key,
+                        Title = FormSectionDto.ResolveTitle(s, activatedVariant),
+                        OrderIndex = s.OrderIndex,
+                        VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s),
+                        MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
+                        Fields = s.SectionFields
+                            .OrderBy(sf => sf.OrderIndex)
+                            .Select(sf => FormFieldDto.FromSectionField(sf, activatedVariant, form.Id))
+                            .ToList()
+                    })
+                    .ToList();
+
+                var changedFieldIds = previousVariantFieldsById != null && previousVariantFieldsById.Count > 0
+                    ? FormFieldDto.ComputeChangedFieldIds(previousVariantFieldsById, promotedSections)
+                    : null;
+
+                await _formRepository.PropagateVariantSharedFieldEditsAsync(
+                    form,
+                    activatedVariant,
+                    promotedSections,
+                    changedFieldIds,
+                    cancellationToken);
+
+                form = await _formRepository.GetByIdAsync(form.Id, cancellationToken) ?? form;
+            }
         }
 
         if (_ruleSyncService != null && form.ServiceId != Guid.Empty)

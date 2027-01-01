@@ -329,6 +329,20 @@ export function EditFormValuesModal({
   // Build live visibility-filtered display sections matching the application form schema
   const displaySections: EditFormSectionItem[] = React.useMemo(() => {
     if (formSections && formSections.length > 0) {
+      const schemaLabelCounts = new Map<string, number>();
+      for (const sec of formSections) {
+        for (const f of sec.fields) {
+          const lbl = (f.label || "").toLowerCase().trim();
+          if (lbl.length > 0) {
+            schemaLabelCounts.set(lbl, (schemaLabelCounts.get(lbl) ?? 0) + 1);
+          }
+        }
+      }
+      const isUniqueLabel = (lbl: string | undefined): boolean => {
+        const norm = (lbl || "").toLowerCase().trim();
+        return norm.length > 0 && schemaLabelCounts.get(norm) === 1;
+      };
+
       const liveValuesMap: Record<string, string> = {};
       for (const fv of flatFormValues) {
         const val = editedValues[fv.fieldId] ?? fv.value ?? "";
@@ -340,7 +354,7 @@ export function EditFormValuesModal({
           liveValuesMap[fv.fieldId] = val;
           liveValuesMap[fv.fieldId.toLowerCase().trim()] = val;
         }
-        if (fv.fieldLabel) {
+        if (fv.fieldLabel && isUniqueLabel(fv.fieldLabel)) {
           liveValuesMap[fv.fieldLabel] = val;
           liveValuesMap[fv.fieldLabel.toLowerCase().trim()] = val;
         }
@@ -362,7 +376,7 @@ export function EditFormValuesModal({
             liveValuesMap[f.id] = val;
             liveValuesMap[f.id.toLowerCase().trim()] = val;
           }
-          if (f.label) {
+          if (f.label && isUniqueLabel(f.label)) {
             liveValuesMap[f.label] = val;
             liveValuesMap[f.label.toLowerCase().trim()] = val;
           }

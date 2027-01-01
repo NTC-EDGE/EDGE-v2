@@ -94,8 +94,6 @@ function normalizeRepeaterColumn(value: unknown, index: number): FormRepeaterCol
         const isDefaultVal = /^option[_\s]*\d+$/i.test(v);
         if (isDefaultLabel && v.length > 0 && !isDefaultVal) {
           l = v;
-        } else if (isDefaultVal && l.length > 0 && !isDefaultLabel) {
-          v = l;
         }
         if (l.length > 0 || v.length > 0) {
           parsedOptions.push({ label: l || v, value: v || l });

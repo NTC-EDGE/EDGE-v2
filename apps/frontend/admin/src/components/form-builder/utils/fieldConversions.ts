@@ -571,7 +571,7 @@ export function convertFieldType(
   fields: FormField[],
   fieldId: string,
   targetType: FieldType,
-  options?: { sourceColumnIndex?: number }
+  options?: { sourceColumnIndex?: number; globalKeyToFieldId?: ReadonlyMap<string, string> }
 ): FieldTypeConversionResult {
   const idx = fields.findIndex((f) => f.id === fieldId);
   if (idx < 0) {
@@ -682,14 +682,28 @@ export function convertFieldType(
     .filter((f) => !idsToRemove.has(f.id));
 
   if (mintedFreshId) {
-    const usedKeys = buildUsedFieldKeySet(nextFields, undefined, nextId);
+    const usedKeys = buildUsedFieldKeySet(nextFields, options?.globalKeyToFieldId, nextId);
+    // Reserve the original field's persisted key(s) so the newly minted FieldId never collides
+    // with the historical Field row in the database unique FieldKey index on save.
+    if (typeof current.fieldKey === "string" && current.fieldKey.trim().length > 0) {
+      usedKeys.add(current.fieldKey.trim().toLowerCase());
+    }
+    if (typeof current.originalFieldKey === "string" && current.originalFieldKey.trim().length > 0) {
+      usedKeys.add(current.originalFieldKey.trim().toLowerCase());
+    }
     const secKey = findSectionKeyForField(nextFields, nextId);
     const freshKey = deriveUniqueFieldKey(
       converted.fieldKey || converted.label,
       secKey,
       usedKeys
     );
-    converted = { ...converted, fieldKey: freshKey, isPersisted: false };
+    converted = {
+      ...converted,
+      fieldKey: freshKey,
+      originalFieldKey: undefined,
+      isPersisted: false,
+      isFieldKeyManual: false,
+    };
     nextFields = nextFields.map((f) => (f.id === nextId ? converted : f));
 
     const refMap = new Map<string, string>([[current.id, freshKey], [current.id.toLowerCase(), freshKey]]);
@@ -826,7 +840,7 @@ export function analyzeSectionConversionImpact(
 export function convertSectionToRepeater(
   fields: FormField[],
   sectionHeaderId: string,
-  options?: { repeaterLabel?: string; addButtonLabel?: string }
+  options?: { repeaterLabel?: string; addButtonLabel?: string; globalKeyToFieldId?: ReadonlyMap<string, string> }
 ): SectionToRepeaterResult | null {
   const bounds = getSectionBounds(fields, sectionHeaderId);
   if (!bounds) return null;
@@ -942,7 +956,7 @@ export function convertSectionToRepeater(
   const repeaterFieldId = generateId();
   const anyRequired = convertible.some((c) => c.required);
 
-  const repeaterUsedKeys = buildUsedFieldKeySet(fields);
+  const repeaterUsedKeys = buildUsedFieldKeySet(fields, options?.globalKeyToFieldId);
   const repeaterLabel = options?.repeaterLabel?.trim() || sectionTitle;
   const repeaterFieldKey = deriveUniqueFieldKey(
     repeaterLabel,
@@ -1128,7 +1142,8 @@ export function createRepeatableSectionBlock(options?: {
  */
 export function unpackRepeaterToSectionFields(
   fields: FormField[],
-  repeaterFieldId: string
+  repeaterFieldId: string,
+  globalKeyToFieldId?: ReadonlyMap<string, string>
 ): UnpackRepeaterResult | null {
   const idx = fields.findIndex((f) => f.id === repeaterFieldId && f.type === "repeater");
   if (idx < 0) return null;
@@ -1139,7 +1154,11 @@ export function unpackRepeaterToSectionFields(
   const cols = repeater.repeaterColumns ?? [];
   if (cols.length === 0) return null;
 
-  const usedFieldKeys = buildUsedFieldKeySet(fields, undefined, repeaterFieldId);
+  // Reserve all form keys + global DB keys + original repeater key so newly minted fields never collide on save
+  const usedFieldKeys = buildUsedFieldKeySet(fields, globalKeyToFieldId);
+  if (typeof repeater.originalFieldKey === "string" && repeater.originalFieldKey.trim().length > 0) {
+    usedFieldKeys.add(repeater.originalFieldKey.trim().toLowerCase());
+  }
   const secKey = findSectionKeyForField(fields, repeaterFieldId);
   const keyToNewFieldKey = new Map<string, string>();
   const newIds: string[] = [];

@@ -8,6 +8,8 @@ using EDGE.Application.Common.Interfaces;
 using EDGE.Application.Common.Models;
 using EDGE.Application.Fees.ComputationRules;
 using EDGE.Application.Forms.Dtos;
+using EDGE.Application.Forms.Helpers;
+using EDGE.Application.Forms.Queries.GetFormByVariantId;
 using EDGE.Domain.Entities;
 
 namespace EDGE.Application.Forms.Commands.ImportForms;
@@ -277,26 +279,56 @@ public class ImportFormsCommandHandler
                         : $"{FormImportResolutionHelper.FormatVariantLabel(targetVariant)} Form";
 
                     // When importing a Variant Form as Draft on a variant that had 0 customized versions yet,
-                    // first materialize v1.0 (Active) from Base Form so live clients continue seeing the current active layout!
+                    // materialize v1.0 (Active) using ONLY this variant's filtered effective layout (never copying
+                    // Master-Pool-only __NONE__ fields or fields scoped to other variants into the live active snapshot).
                     if (!shouldBeActive && existingVariantVersions.Count == 0 && baseForm != null)
                     {
-                        var initialV1Sections = baseForm.Sections
-                            .Where(s => !s.IsDeleted)
-                            .OrderBy(s => s.OrderIndex)
-                            .Select(s => new FormSectionDto
+                        var (applicableSecIds, applicableFieldIds) = BranchConditionHelper.ResolveApplicableItemsForVariant(
+                            baseForm.Sections,
+                            targetVariant,
+                            FormFieldDto.ExtractEffectiveFieldCondition,
+                            FormFieldDto.IsConditionApplicableToVariant);
+
+                        var initialV1Sections = new List<FormSectionDto>();
+                        foreach (var s in baseForm.Sections.Where(s => !s.IsDeleted).OrderBy(s => s.OrderIndex))
+                        {
+                            if (!applicableSecIds.Contains(s.Id)) continue;
+
+                            var rawSfs = (s.SectionFields ?? Enumerable.Empty<SectionField>())
+                                .OrderBy(sf => sf.OrderIndex)
+                                .ToList();
+                            var filteredSfs = rawSfs
+                                .Where(sf => applicableFieldIds.Contains(sf.FieldId))
+                                .ToList();
+
+                            if (rawSfs.Count > 0 && filteredSfs.Count == 0) continue;
+
+                            var rawSecVis = FormSectionDto.ExtractSectionVisibilityCondition(s);
+                            var resolvedSecVis = BranchConditionHelper.PreserveRuntimeCondition(rawSecVis);
+                            var sanitizedMeta = GetFormByVariantIdQueryHandler.SanitizeSectionMetadataJson(
+                                FormSectionDto.ExtractEffectiveMetadataJson(s),
+                                resolvedSecVis,
+                                isCustomized: false);
+
+                            initialV1Sections.Add(new FormSectionDto
                             {
                                 Key = s.Key,
                                 Title = FormSectionDto.ResolveTitle(s, targetVariant),
                                 Required = true,
-                                OrderIndex = s.OrderIndex,
-                                VisibilityCondition = FormSectionDto.ExtractSectionVisibilityCondition(s),
-                                MetadataJson = FormSectionDto.ExtractEffectiveMetadataJson(s),
-                                Fields = (s.SectionFields ?? Enumerable.Empty<SectionField>())
-                                    .OrderBy(sf => sf.OrderIndex)
-                                    .Select(sf => FormFieldDto.FromSectionField(sf, targetVariant))
+                                OrderIndex = initialV1Sections.Count,
+                                VisibilityCondition = resolvedSecVis,
+                                MetadataJson = sanitizedMeta,
+                                Fields = filteredSfs
+                                    .Select((sf, idx) =>
+                                    {
+                                        var dtoField = FormFieldDto.FromSectionField(sf, targetVariant);
+                                        dtoField.OrderIndex = idx;
+                                        dtoField.VisibilityCondition = BranchConditionHelper.PreserveRuntimeCondition(dtoField.VisibilityCondition);
+                                        return dtoField;
+                                    })
                                     .ToList()
-                            })
-                            .ToList();
+                            });
+                        }
 
                         var materializedActive = await _formRepository.SaveFormStructureAsync(
                             Guid.NewGuid(),
@@ -311,6 +343,20 @@ public class ImportFormsCommandHandler
                             baseForm.Id,
                             ct);
                         existingVariantVersions.Add(materializedActive);
+                    }
+
+                    // Capture prior active variant's FieldIds before overwriting so SyncVariantFormToBaseFormAsync
+                    // never resurrects fields intentionally deleted from Master earlier.
+                    HashSet<Guid>? previousVariantFieldIds = null;
+                    if (shouldBeActive && activeVariantForm != null)
+                    {
+                        var loadedActiveVar = await _formRepository.GetByIdAsync(activeVariantForm.Id, ct) ?? activeVariantForm;
+                        previousVariantFieldIds = loadedActiveVar.Sections
+                            .Where(s => !s.IsDeleted)
+                            .SelectMany(s => s.SectionFields ?? Enumerable.Empty<SectionField>())
+                            .Where(sf => sf.FieldId != Guid.Empty)
+                            .Select(sf => sf.FieldId)
+                            .ToHashSet();
                     }
 
                     var targetFormId = shouldBeActive && activeVariantForm != null ? activeVariantForm.Id : Guid.NewGuid();
@@ -341,7 +387,7 @@ public class ImportFormsCommandHandler
 
                     if (shouldBeActive)
                     {
-                        await _formRepository.SyncVariantFormToBaseFormAsync(saved, targetVariant, null, ct);
+                        await _formRepository.SyncVariantFormToBaseFormAsync(saved, targetVariant, previousVariantFieldIds, ct);
                         if (_ruleSyncService != null)
                         {
                             await _ruleSyncService.SyncAfterFormChangeAsync(

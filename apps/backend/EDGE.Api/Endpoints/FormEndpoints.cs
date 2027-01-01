@@ -345,13 +345,33 @@ public static class FormEndpoints
         return result.Succeeded ? Results.Created($"/api/v2/forms/{result.Data?.FormId}", result) : Results.BadRequest(result);
     }
 
+    public record ActivateFormRequest(bool PropagateToAllVariants = false);
+
     [HasPermission(Permissions.SystemAdmin)]
     public static async Task<IResult> ActivateForm(
         Guid id,
+        HttpRequest httpRequest,
         IValidator<ActivateFormCommand> validator,
         IMediator mediator)
     {
-        var command = new ActivateFormCommand(id);
+        bool propagateToAllVariants = false;
+        if (httpRequest.HasJsonContentType() && (httpRequest.ContentLength is null or > 0))
+        {
+            try
+            {
+                var body = await httpRequest.ReadFromJsonAsync<ActivateFormRequest>();
+                if (body != null)
+                {
+                    propagateToAllVariants = body.PropagateToAllVariants;
+                }
+            }
+            catch
+            {
+                // Empty or non-JSON body defaults to propagateToAllVariants = false
+            }
+        }
+
+        var command = new ActivateFormCommand(id, propagateToAllVariants);
         var validationResult = await validator.ValidateAsync(command);
         if (!validationResult.IsValid)
         {

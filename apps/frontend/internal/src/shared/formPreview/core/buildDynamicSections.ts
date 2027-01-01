@@ -791,6 +791,27 @@ export function buildDynamicSections(
       formFieldMap[fv.fieldLabel.toLowerCase().trim()] = fv.value;
     }
   }
+  const schemaLabelCounts = new Map<string, number>();
+  if (form?.sections && Array.isArray(form.sections)) {
+    const previewVariantCtxs = buildPreviewVariantContexts(options);
+    for (const sec of form.sections) {
+      for (const f of sec.fields || []) {
+        const baseLbl = (f.label || '').toLowerCase().trim();
+        if (baseLbl.length > 0) {
+          schemaLabelCounts.set(baseLbl, (schemaLabelCounts.get(baseLbl) ?? 0) + 1);
+        }
+        const resLbl = (resolvePreviewFieldLabel(f, previewVariantCtxs) || '').toLowerCase().trim();
+        if (resLbl.length > 0 && resLbl !== baseLbl) {
+          schemaLabelCounts.set(resLbl, (schemaLabelCounts.get(resLbl) ?? 0) + 1);
+        }
+      }
+    }
+  }
+  const isUniquePreviewLabel = (lbl: string | undefined): boolean => {
+    const norm = (lbl || '').toLowerCase().trim();
+    return norm.length > 0 && schemaLabelCounts.get(norm) === 1;
+  };
+
   if (form?.sections && Array.isArray(form.sections)) {
     for (const sec of form.sections) {
       for (const f of sec.fields || []) {
@@ -799,7 +820,9 @@ export function buildDynamicSections(
         const fid = f.fieldId || f.id || '';
         const val =
           (fid ? formFieldMap[fid] ?? formFieldMap[fid.toLowerCase().trim()] : undefined) ??
-          (f.label ? formFieldMap[f.label] ?? formFieldMap[f.label.toLowerCase().trim()] : undefined);
+          (f.label && isUniquePreviewLabel(f.label)
+            ? formFieldMap[f.label] ?? formFieldMap[f.label.toLowerCase().trim()]
+            : undefined);
         if (val !== undefined) {
           formFieldMap[fKey] = val;
           formFieldMap[fKey.toLowerCase()] = val;
@@ -884,17 +907,34 @@ export function buildDynamicSections(
         const resolvedLabel = resolvePreviewFieldLabel(field, variantContexts) || fieldLabel;
         const resolvedLabelLower = resolvedLabel.toLowerCase().trim();
 
-        const matchedFv = formFieldValues.find((fv) => {
+        const fKeyLower =
+          typeof field.fieldKey === 'string' && field.fieldKey.trim().length > 0
+            ? field.fieldKey.trim().toLowerCase()
+            : '';
+
+        // Pass 1: Strict match by fieldId / id / fieldKey
+        const exactMatchedFv = formFieldValues.find((fv) => {
           const fvId = (fv.fieldId || '').toLowerCase().trim();
-          const fvLbl = (fv.fieldLabel || '').toLowerCase().trim();
+          const fvKey = typeof fv.fieldKey === 'string' ? fv.fieldKey.toLowerCase().trim() : '';
           return (
             (idLower.length > 0 && fvId === idLower) ||
             (field.id && fvId === field.id.toLowerCase().trim()) ||
             (field.fieldId && fvId === field.fieldId.toLowerCase().trim()) ||
-            (labelLower.length > 0 && fvLbl === labelLower) ||
-            (resolvedLabelLower.length > 0 && fvLbl === resolvedLabelLower)
+            (fKeyLower.length > 0 && (fvKey === fKeyLower || fvId === fKeyLower))
           );
         });
+
+        // Pass 2: Label fallback ONLY when the schema label is unique (never cross-contaminate duplicate labels)
+        const matchedFv =
+          exactMatchedFv ??
+          formFieldValues.find((fv) => {
+            const fvLbl = (fv.fieldLabel || '').toLowerCase().trim();
+            if (fvLbl.length === 0) return false;
+            return (
+              (isUniquePreviewLabel(fieldLabel) && fvLbl === labelLower) ||
+              (isUniquePreviewLabel(resolvedLabel) && fvLbl === resolvedLabelLower)
+            );
+          });
 
         const parsedInstances = matchedFv?.value ? parseSectionInstancesEnvelope(matchedFv.value) : null;
         const accessMode = extractFieldAccessMode(field, sectionAccessMode);
@@ -999,7 +1039,7 @@ export function buildDynamicSections(
               instValuesMap[fKey] = instVal;
               instValuesMap[fKey.toLowerCase()] = instVal;
             }
-            if (mf.fieldLabel) {
+            if (mf.fieldLabel && isUniquePreviewLabel(mf.fieldLabel)) {
               instValuesMap[mf.fieldLabel] = instVal;
               instValuesMap[mf.labelLower] = instVal;
             }

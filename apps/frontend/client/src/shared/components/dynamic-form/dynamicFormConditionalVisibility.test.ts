@@ -1,4 +1,4 @@
-import { evaluateVisibilityCondition, isFieldRowVisible, FormEvaluationContext } from "./dynamicFormUtils";
+import { evaluateVisibilityCondition, isFieldRowVisible, parseOptions, FormEvaluationContext } from "./dynamicFormUtils";
 import { buildDynamicSections } from "../../formPreview/core/buildDynamicSections";
 
 describe("Dynamic Form Conditional Visibility Engine", () => {
@@ -310,8 +310,55 @@ describe("Dynamic Form Conditional Visibility Engine", () => {
         { fieldId: stationClassId, fieldLabel: "Station Class", value: "Base" },
         { fieldId: baseFieldId, fieldLabel: "Base Call Sign", value: "DU1XYZ" },
       ],
-      { actorRole: "client", variantName: "Radio Station License (New)" }
+      { actorRole: "client" }
     );
     expect(builtBase.dynamicSectionsToRender.map((s) => s.title)).toContain("Base Station Details");
+  });
+
+  it("preserves legacy option_1 stored values in parseOptions and isolates duplicate schema labels in buildDynamicSections", () => {
+    const legacyOpts = parseOptions({
+      fieldId: "opt-field-1",
+      label: "Mode",
+      validationRules: JSON.stringify({
+        options: [
+          { id: "o1", label: "Mobile", value: "option_1" },
+          { id: "o2", label: "Option 2", value: "fixed_station" },
+        ],
+      }),
+    });
+    // Stored token "option_1" MUST be preserved so conditions/saved answers comparing against "option_1" keep matching
+    expect(legacyOpts[0]).toEqual({ label: "Mobile", value: "option_1" });
+    // Default placeholder label "Option 2" still adopts meaningful value as display label
+    expect(legacyOpts[1]).toEqual({ label: "fixed_station", value: "fixed_station" });
+
+    // Two distinct fields sharing the exact same label ("Frequency") must NOT cross-contaminate via label fallback
+    const freqAId = "11111111-1111-1111-1111-111111111111";
+    const freqBId = "22222222-2222-2222-2222-222222222222";
+    const built = buildDynamicSections(
+      {
+        sections: [
+          {
+            id: "sec-freq",
+            key: "frequencies",
+            title: "Frequencies",
+            fields: [
+              { fieldId: freqAId, fieldKey: "tx_frequency", label: "Frequency" },
+              { fieldId: freqBId, fieldKey: "rx_frequency", label: "Frequency" },
+            ],
+          },
+        ],
+      },
+      [
+        { fieldId: freqAId, fieldLabel: "Frequency", value: "145.000 MHz" },
+      ],
+      { actorRole: "client" }
+    );
+
+    const renderedFields = built.dynamicSectionsToRender.flatMap((s) => s.fields);
+    const tx = renderedFields.find((f) => f.fieldId === freqAId);
+    const rx = renderedFields.find((f) => f.fieldId === freqBId);
+    expect(tx?.value).toBe("145.000 MHz");
+    // Field B had no value submitted; it MUST NOT steal Field A's value via duplicate-label fallback!
+    expect(rx).toBeUndefined();
   });
 });

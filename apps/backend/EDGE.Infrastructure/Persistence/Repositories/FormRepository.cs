@@ -171,8 +171,8 @@ public class FormRepository : IFormRepository
                 var normSvcName = NormalizeAlphaNum(variant.Service.Name);
                 var normSvcCode = NormalizeAlphaNum(variant.Service.Code);
                 bool svcMatches =
-                    (!string.IsNullOrEmpty(normSvcName) && (normSvcName.Contains(normSuffix, StringComparison.Ordinal) || normSuffix.Contains(normSvcName, StringComparison.Ordinal))) ||
-                    (!string.IsNullOrEmpty(normSvcCode) && (normSvcCode == normSuffix || normSvcCode.Contains(normSuffix, StringComparison.Ordinal)));
+                    (!string.IsNullOrEmpty(normSvcName) && (normSvcName == normSuffix || normSvcName.Contains(normSuffix, StringComparison.Ordinal) || normSuffix.Contains(normSvcName, StringComparison.Ordinal))) ||
+                    (!string.IsNullOrEmpty(normSvcCode) && normSvcCode == normSuffix);
                 if (!svcMatches)
                 {
                     return false;
@@ -1592,6 +1592,7 @@ public class FormRepository : IFormRepository
         var activeVariants = await _context.ServiceVariants
             .IgnoreQueryFilters()
             .AsNoTracking()
+            .Include(v => v.Service)
             .Where(v => groupIds.Contains(v.ServiceId) && !v.IsDeleted)
             .ToListAsync(cancellationToken);
 
@@ -1693,6 +1694,7 @@ public class FormRepository : IFormRepository
         var groupIds = GetCanonicalServiceGroupIds(serviceId != Guid.Empty ? serviceId : existingForm.ServiceId);
         var activeVariants = await _context.ServiceVariants
             .IgnoreQueryFilters()
+            .Include(v => v.Service)
             .Where(v => groupIds.Contains(v.ServiceId) && !v.IsDeleted)
             .ToListAsync(cancellationToken);
 
@@ -1948,8 +1950,13 @@ public class FormRepository : IFormRepository
             await DeactivateOtherActiveFormsInScopeAsync(form, cancellationToken);
         }
 
-        // Determine Base Form Field IDs so saving a Variant Form never mutates shared Base Field labels globally
-        var protectedBaseFieldIds = new HashSet<Guid>();
+        // Determine shared Field IDs that MUST be protected from direct global mutation:
+        // 1. When saving a Variant Form: protect any FieldId referenced by ANY other non-deleted form
+        //    (Base Forms, sibling variants — including fields removed from Master and retained by siblings —
+        //    cross-service forms, or an active version of this same variant when editing a draft).
+        // 2. When saving an inactive Base Form draft: protect any FieldId referenced by any other active
+        //    non-deleted form so draft imports/edits never mutate live shared Field rows until activation.
+        var protectedSharedFieldIds = new HashSet<Guid>();
         string? activeVariantOverrideKey = null;
         if (form.ServiceVariantId.HasValue && form.ServiceVariantId.Value != Guid.Empty)
         {
@@ -1962,22 +1969,37 @@ public class FormRepository : IFormRepository
             // remain 100% isolated.
             activeVariantOverrideKey = (variantEntity?.Id ?? form.ServiceVariantId.Value).ToString();
 
-            var baseFieldList = await _context.FormSections
+            var sharedFieldList = await _context.FormSections
                 .IgnoreQueryFilters()
                 .Where(s => !s.IsDeleted && s.Form != null && !s.Form.IsDeleted &&
-                            s.Form.ServiceVariantId == null && groupIds.Contains(s.Form.ServiceId))
+                            s.FormId != form.Id &&
+                            (s.Form.ServiceVariantId == null ||
+                             s.Form.ServiceVariantId != form.ServiceVariantId ||
+                             s.Form.IsActive))
                 .SelectMany(s => s.SectionFields.Select(sf => sf.FieldId))
                 .Distinct()
                 .ToListAsync(cancellationToken);
 
-            protectedBaseFieldIds = baseFieldList.ToHashSet();
+            protectedSharedFieldIds = sharedFieldList.ToHashSet();
+        }
+        else if (!form.IsActive)
+        {
+            var liveFieldList = await _context.FormSections
+                .IgnoreQueryFilters()
+                .Where(s => !s.IsDeleted && s.Form != null && !s.Form.IsDeleted &&
+                            s.FormId != form.Id && s.Form.IsActive)
+                .SelectMany(s => s.SectionFields.Select(sf => sf.FieldId))
+                .Distinct()
+                .ToListAsync(cancellationToken);
+
+            protectedSharedFieldIds = liveFieldList.ToHashSet();
         }
 
         // Heal conditional branch items accidentally tagged with Master-Pool-only `variants: ["__NONE__"]`
         // when their parent dropdown is active or they reside inside an active conditional branch section.
         BranchConditionHelper.HealIncomingBranchConditionsOnSave(incomingSections);
 
-        // 2. Upsert Fields with deterministic, globally unique FieldKey enforcement
+        // 2. Upsert Fields with deterministic, globally unique FieldKey enforcement (3-phase allocation)
         var sectionKeyByFieldId = new Dictionary<Guid, string>();
         foreach (var sec in incomingSections ?? new List<FormSectionDto>())
         {
@@ -2027,125 +2049,170 @@ public class FormRepository : IFormRepository
 
         var fieldIdToKeyMap = new Dictionary<Guid, string>();
         var fieldKeyRenames = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var isProtectedByFieldId = new Dictionary<Guid, bool>();
 
-        // Process EXISTING persisted fields BEFORE brand-new fields so editing a form always
-        // preserves existing FieldKeys and never lets a newly added field displace an existing key.
-        var orderedFieldDtos = allFieldDtos
-            .OrderBy(f => existingFields.ContainsKey(f.FieldId) ? 0 : 1)
-            .ToList();
-
-        foreach (var fDto in orderedFieldDtos)
+        foreach (var fDto in allFieldDtos)
         {
-            sectionKeyByFieldId.TryGetValue(fDto.FieldId, out var secKey);
+            bool isProtected = existingFields.ContainsKey(fDto.FieldId) &&
+                               protectedSharedFieldIds.Contains(fDto.FieldId);
+            isProtectedByFieldId[fDto.FieldId] = isProtected;
+        }
+
+        // Phase A.1: Release old keys of non-protected existing fields being explicitly renamed in this batch
+        // so two fields in the same form can cleanly swap keys (A: k1->k2, B: k2->k1).
+        foreach (var fDto in allFieldDtos)
+        {
+            if (isProtectedByFieldId[fDto.FieldId]) continue;
+            if (!existingFields.TryGetValue(fDto.FieldId, out var existingField)) continue;
             var requestedKeyRaw = (fDto.FieldKey ?? string.Empty).Trim();
+            var previousKey = (existingField.FieldKey ?? string.Empty).Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(requestedKeyRaw) &&
+                !string.IsNullOrWhiteSpace(previousKey) &&
+                !string.Equals(previousKey, requestedKeyRaw.ToLowerInvariant(), StringComparison.OrdinalIgnoreCase))
+            {
+                if (activeKeyToFieldId.TryGetValue(previousKey, out var currentOwner) && currentOwner == fDto.FieldId)
+                {
+                    activeKeyToFieldId.Remove(previousKey);
+                    usedKeys.Remove(previousKey);
+                }
+            }
+        }
+
+        // Phase A.2: Validate & claim all explicit requested keys BEFORE any auto-generation runs
+        foreach (var fDto in allFieldDtos)
+        {
+            if (isProtectedByFieldId[fDto.FieldId]) continue;
+            var requestedKeyRaw = (fDto.FieldKey ?? string.Empty).Trim();
+            if (string.IsNullOrWhiteSpace(requestedKeyRaw)) continue;
+
+            var desiredKey = requestedKeyRaw.ToLowerInvariant();
+            if (!FieldKeyHelper.IsValid(desiredKey))
+            {
+                throw new InvalidOperationException(
+                    $"Field key '{requestedKeyRaw}' is invalid. Use lowercase snake_case (letters, numbers, underscores; starting with a letter).");
+            }
+            if (activeKeyToFieldId.TryGetValue(desiredKey, out var ownerId) && ownerId != fDto.FieldId)
+            {
+                throw new InvalidOperationException(
+                    $"Field key '{desiredKey}' is already used by another field. Choose a unique key.");
+            }
 
             if (existingFields.TryGetValue(fDto.FieldId, out var existingField))
             {
-                bool isProtectedSharedBaseField = form.ServiceVariantId.HasValue && protectedBaseFieldIds.Contains(fDto.FieldId);
                 var previousKey = (existingField.FieldKey ?? string.Empty).Trim();
-                string resolvedKey;
-
-                if (isProtectedSharedBaseField)
+                if (!string.IsNullOrWhiteSpace(previousKey) &&
+                    !string.Equals(previousKey, desiredKey, StringComparison.OrdinalIgnoreCase))
                 {
-                    // Variant saves never rename shared base FieldKeys
-                    resolvedKey = !string.IsNullOrWhiteSpace(previousKey)
-                        ? previousKey
-                        : FieldKeyHelper.GenerateUnique(fDto.Label, secKey, usedKeys);
-                    existingField.FieldKey = resolvedKey;
+                    fieldKeyRenames[previousKey] = desiredKey;
                 }
-                else if (!string.IsNullOrWhiteSpace(requestedKeyRaw))
-                {
-                    var desiredKey = requestedKeyRaw.ToLowerInvariant();
-                    if (!FieldKeyHelper.IsValid(desiredKey))
-                    {
-                        throw new InvalidOperationException(
-                            $"Field key '{requestedKeyRaw}' is invalid. Use lowercase snake_case (letters, numbers, underscores; starting with a letter).");
-                    }
-                    if (activeKeyToFieldId.TryGetValue(desiredKey, out var ownerId) && ownerId != fDto.FieldId)
-                    {
-                        throw new InvalidOperationException(
-                            $"Field key '{desiredKey}' is already used by another field. Choose a unique key.");
-                    }
+            }
 
-                    if (!string.IsNullOrWhiteSpace(previousKey) &&
-                        !string.Equals(previousKey, desiredKey, StringComparison.OrdinalIgnoreCase))
-                    {
-                        activeKeyToFieldId.Remove(previousKey);
-                        usedKeys.Remove(previousKey);
-                        fieldKeyRenames[previousKey] = desiredKey;
-                    }
+            fieldIdToKeyMap[fDto.FieldId] = desiredKey;
+            activeKeyToFieldId[desiredKey] = fDto.FieldId;
+            usedKeys.Add(desiredKey);
+        }
 
-                    resolvedKey = desiredKey;
-                    existingField.FieldKey = resolvedKey;
-                    activeKeyToFieldId[resolvedKey] = fDto.FieldId;
-                    usedKeys.Add(resolvedKey);
-                }
-                else
-                {
-                    resolvedKey = !string.IsNullOrWhiteSpace(previousKey)
-                        ? previousKey
-                        : FieldKeyHelper.GenerateUnique(fDto.Label, secKey, usedKeys);
-                    existingField.FieldKey = resolvedKey;
-                    activeKeyToFieldId[resolvedKey] = fDto.FieldId;
-                    usedKeys.Add(resolvedKey);
-                }
+        // Phase B: Reserve surviving valid keys for protected fields and existing fields with blank requested keys
+        // (guarding against soft-deleted restoration whose old key was since claimed by another active field).
+        foreach (var fDto in allFieldDtos)
+        {
+            if (fieldIdToKeyMap.ContainsKey(fDto.FieldId)) continue;
+            if (!existingFields.TryGetValue(fDto.FieldId, out var existingField)) continue;
 
-                fieldIdToKeyMap[fDto.FieldId] = resolvedKey;
+            var previousKey = (existingField.FieldKey ?? string.Empty).Trim().ToLowerInvariant();
+            if (!string.IsNullOrWhiteSpace(previousKey) &&
+                (!activeKeyToFieldId.TryGetValue(previousKey, out var ownerId) || ownerId == fDto.FieldId))
+            {
+                fieldIdToKeyMap[fDto.FieldId] = previousKey;
+                activeKeyToFieldId[previousKey] = fDto.FieldId;
+                usedKeys.Add(previousKey);
+            }
+        }
 
-                if (!isProtectedSharedBaseField)
+        // Phase C: Auto-generate unique keys for remaining fields (brand-new without key, or restored/empty existing)
+        foreach (var fDto in allFieldDtos)
+        {
+            if (fieldIdToKeyMap.ContainsKey(fDto.FieldId)) continue;
+            sectionKeyByFieldId.TryGetValue(fDto.FieldId, out var secKey);
+            var generatedKey = FieldKeyHelper.GenerateUnique(fDto.Label, secKey, usedKeys);
+            fieldIdToKeyMap[fDto.FieldId] = generatedKey;
+            activeKeyToFieldId[generatedKey] = fDto.FieldId;
+            usedKeys.Add(generatedKey);
+        }
+
+        // Run a second pass after server-side FieldKey assignment so brand-new branch parents are also healed.
+        BranchConditionHelper.HealIncomingBranchConditionsOnSave(incomingSections, fieldIdToKeyMap);
+
+        var renameLookup = fieldKeyRenames.Count > 0 ? fieldKeyRenames : null;
+
+        // Apply resolved keys and isolated/direct metadata updates to Field entities
+        foreach (var fDto in allFieldDtos)
+        {
+            var resolvedKey = fieldIdToKeyMap[fDto.FieldId];
+            var normalizedIncomingRules = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(
+                fDto.ValidationRules,
+                fieldIdToKeyMap,
+                renameLookup);
+
+            if (existingFields.TryGetValue(fDto.FieldId, out var existingField))
+            {
+                bool isProtected = isProtectedByFieldId[fDto.FieldId];
+                existingField.FieldKey = resolvedKey;
+
+                if (!isProtected)
                 {
                     existingField.Label = fDto.Label ?? string.Empty;
                     existingField.FieldType = fDto.Type ?? "text";
-                    existingField.ValidationRules = fDto.ValidationRules;
+                    // Preserve any pending draft "::form::" overrides when editing an active Base Form
+                    existingField.ValidationRules = PreserveDraftFormOverridesInValidationRules(
+                        existingField.ValidationRules,
+                        normalizedIncomingRules);
                 }
-                else if (!string.IsNullOrWhiteSpace(activeVariantOverrideKey))
+                else
                 {
-                    var overrideKey = form.IsActive
-                        ? activeVariantOverrideKey!
-                        : $"{activeVariantOverrideKey}::form::{form.Id}";
-                    existingField.ValidationRules = MergeVariantFieldDtoDiffIntoValidationRules(
-                        existingField,
-                        fDto,
-                        overrideKey);
+                    string? overrideKey = null;
+                    if (form.ServiceVariantId.HasValue && !string.IsNullOrWhiteSpace(activeVariantOverrideKey))
+                    {
+                        overrideKey = form.IsActive
+                            ? activeVariantOverrideKey!
+                            : $"{activeVariantOverrideKey}::form::{form.Id}";
+                    }
+                    else if (!form.ServiceVariantId.HasValue && !form.IsActive)
+                    {
+                        overrideKey = $"__base__::form::{form.Id}";
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(overrideKey))
+                    {
+                        var dtoForDiff = new FormFieldDto
+                        {
+                            FieldId = fDto.FieldId,
+                            FieldKey = resolvedKey,
+                            Label = fDto.Label,
+                            Type = fDto.Type,
+                            IsRequired = fDto.IsRequired,
+                            OrderIndex = fDto.OrderIndex,
+                            ValidationRules = normalizedIncomingRules,
+                            VisibilityCondition = fDto.VisibilityCondition
+                        };
+                        existingField.ValidationRules = MergeVariantFieldDtoDiffIntoValidationRules(
+                            existingField,
+                            dtoForDiff,
+                            overrideKey);
+                    }
                 }
                 existingField.IsDeleted = false;
                 existingField.LastModifiedAt = DateTime.UtcNow;
             }
             else
             {
-                string resolvedKey;
-                if (!string.IsNullOrWhiteSpace(requestedKeyRaw))
-                {
-                    var desiredKey = requestedKeyRaw.ToLowerInvariant();
-                    if (!FieldKeyHelper.IsValid(desiredKey))
-                    {
-                        throw new InvalidOperationException(
-                            $"Field key '{requestedKeyRaw}' is invalid. Use lowercase snake_case (letters, numbers, underscores; starting with a letter).");
-                    }
-                    if (activeKeyToFieldId.TryGetValue(desiredKey, out var ownerId) && ownerId != fDto.FieldId)
-                    {
-                        throw new InvalidOperationException(
-                            $"Field key '{desiredKey}' is already used by another field. Choose a unique key.");
-                    }
-                    resolvedKey = desiredKey;
-                    activeKeyToFieldId[resolvedKey] = fDto.FieldId;
-                    usedKeys.Add(resolvedKey);
-                }
-                else
-                {
-                    resolvedKey = FieldKeyHelper.GenerateUnique(fDto.Label, secKey, usedKeys);
-                    activeKeyToFieldId[resolvedKey] = fDto.FieldId;
-                }
-
-                fieldIdToKeyMap[fDto.FieldId] = resolvedKey;
-
                 var newField = new Field
                 {
                     Id = fDto.FieldId,
                     FieldKey = resolvedKey,
                     Label = fDto.Label ?? string.Empty,
                     FieldType = fDto.Type ?? "text",
-                    ValidationRules = fDto.ValidationRules,
+                    ValidationRules = normalizedIncomingRules,
                     IsDeleted = false,
                     CreatedAt = DateTime.UtcNow,
                     LastModifiedAt = DateTime.UtcNow
@@ -2155,11 +2222,7 @@ public class FormRepository : IFormRepository
             }
         }
 
-        // Run a second pass after server-side FieldKey assignment so brand-new branch parents are also healed.
-        BranchConditionHelper.HealIncomingBranchConditionsOnSave(incomingSections, fieldIdToKeyMap);
-
-        // Canonicalize all rule references (ValidationRules, VisibilityCondition, MetadataJson) from fieldId -> fieldKey
-        var renameLookup = fieldKeyRenames.Count > 0 ? fieldKeyRenames : null;
+        // Canonicalize all rule references on touched fields from fieldId -> fieldKey
         foreach (var existingField in existingFields.Values)
         {
             var rewritten = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(
@@ -2173,6 +2236,79 @@ public class FormRepository : IFormRepository
         }
 
         await _context.SaveChangesAsync(cancellationToken);
+
+        // Cascade FieldKey renames to ALL remaining persisted references across other forms & fee rules
+        if (renameLookup != null && renameLookup.Count > 0)
+        {
+            var touchedFieldIds = existingFields.Keys.ToHashSet();
+            var otherFields = await _context.Fields
+                .IgnoreQueryFilters()
+                .Where(f => !touchedFieldIds.Contains(f.Id) && f.ValidationRules != null && f.ValidationRules != "")
+                .ToListAsync(cancellationToken);
+            foreach (var of in otherFields)
+            {
+                var rewritten = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(
+                    of.ValidationRules,
+                    fieldIdToKeyMap,
+                    renameLookup);
+                if (!string.Equals(rewritten, of.ValidationRules, StringComparison.Ordinal))
+                {
+                    of.ValidationRules = rewritten;
+                    of.LastModifiedAt = DateTime.UtcNow;
+                }
+            }
+
+            var otherSections = await _context.FormSections
+                .IgnoreQueryFilters()
+                .Where(s => s.FormId != form.Id && s.MetadataJson != null && s.MetadataJson != "")
+                .ToListAsync(cancellationToken);
+            foreach (var os in otherSections)
+            {
+                var rewritten = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(
+                    os.MetadataJson,
+                    fieldIdToKeyMap,
+                    renameLookup);
+                if (!string.Equals(rewritten, os.MetadataJson, StringComparison.Ordinal))
+                {
+                    os.MetadataJson = rewritten;
+                    os.LastModifiedAt = DateTime.UtcNow;
+                }
+            }
+
+            var otherSectionFields = await _context.SectionFields
+                .IgnoreQueryFilters()
+                .Where(sf => sf.FormSection != null && sf.FormSection.FormId != form.Id &&
+                             sf.VisibilityCondition != null && sf.VisibilityCondition != "")
+                .ToListAsync(cancellationToken);
+            foreach (var osf in otherSectionFields)
+            {
+                var rewritten = FieldRuleReferenceHelper.RewriteRuleReferencesToFieldKeys(
+                    osf.VisibilityCondition,
+                    fieldIdToKeyMap,
+                    renameLookup);
+                if (!string.Equals(rewritten, osf.VisibilityCondition, StringComparison.Ordinal))
+                {
+                    osf.VisibilityCondition = rewritten;
+                }
+            }
+
+            var compRules = await _context.ServiceVariantComputationRules
+                .Where(r => !r.IsDeleted && r.ConditionsJson != null && r.ConditionsJson != "")
+                .ToListAsync(cancellationToken);
+            foreach (var rule in compRules)
+            {
+                var rewritten = FieldRuleReferenceHelper.RewriteComputationRuleConditionFieldKeys(
+                    rule.ConditionsJson,
+                    renameLookup);
+                if (!string.Equals(rewritten, rule.ConditionsJson, StringComparison.Ordinal))
+                {
+                    rule.ConditionsJson = rewritten;
+                    rule.LastModifiedAt = DateTime.UtcNow;
+                }
+            }
+
+            await _context.SaveChangesAsync(cancellationToken);
+        }
 
         // 3. Upsert FormSections
         var existingSections = await _context.FormSections
@@ -2459,6 +2595,141 @@ public class FormRepository : IFormRepository
         }
     }
 
+    public async Task PromoteBaseFormDraftOverridesAsync(
+        Form baseForm,
+        CancellationToken cancellationToken = default)
+    {
+        var loadedForm = await _context.Forms
+            .IgnoreQueryFilters()
+            .Include(f => f.Sections.Where(s => !s.IsDeleted))
+                .ThenInclude(s => s.SectionFields)
+                    .ThenInclude(sf => sf.Field)
+            .FirstOrDefaultAsync(f => f.Id == baseForm.Id, cancellationToken) ?? baseForm;
+
+        var baseDraftKey = $"__base__::form::{loadedForm.Id}";
+        bool anyUpdated = false;
+
+        foreach (var sf in loadedForm.Sections.Where(s => !s.IsDeleted).SelectMany(s => s.SectionFields))
+        {
+            if (sf.Field == null || string.IsNullOrWhiteSpace(sf.Field.ValidationRules) ||
+                !sf.Field.ValidationRules.Trim().StartsWith("{", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (JsonNode.Parse(sf.Field.ValidationRules.Trim()) is not JsonObject obj) continue;
+                if (obj["variantOverrides"] is not JsonObject ovObj) continue;
+
+                string? matchedDraftKey = null;
+                foreach (var kvp in ovObj)
+                {
+                    if (string.Equals(kvp.Key, baseDraftKey, StringComparison.OrdinalIgnoreCase))
+                    {
+                        matchedDraftKey = kvp.Key;
+                        break;
+                    }
+                }
+                if (matchedDraftKey == null) continue;
+
+                if (ovObj[matchedDraftKey] is JsonObject draftOv)
+                {
+                    if (draftOv["label"] is JsonValue lblVal && lblVal.TryGetValue<string>(out var lbl) && !string.IsNullOrWhiteSpace(lbl))
+                    {
+                        sf.Field.Label = lbl;
+                    }
+                    if (draftOv["type"] is JsonValue typeVal && typeVal.TryGetValue<string>(out var fType) && !string.IsNullOrWhiteSpace(fType))
+                    {
+                        sf.Field.FieldType = fType;
+                    }
+
+                    foreach (var prop in draftOv)
+                    {
+                        if (string.Equals(prop.Key, "label", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(prop.Key, "type", StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(prop.Key, "required", StringComparison.OrdinalIgnoreCase))
+                        {
+                            continue;
+                        }
+                        if (prop.Value != null)
+                        {
+                            obj[prop.Key] = prop.Value.DeepClone();
+                        }
+                    }
+                }
+
+                ovObj.Remove(matchedDraftKey);
+                if (ovObj.Count == 0)
+                {
+                    obj.Remove("variantOverrides");
+                }
+                else
+                {
+                    obj["variantOverrides"] = ovObj;
+                }
+
+                sf.Field.ValidationRules = obj.ToJsonString();
+                sf.Field.LastModifiedAt = DateTime.UtcNow;
+                anyUpdated = true;
+            }
+            catch
+            {
+                // ignore malformed JSON
+            }
+        }
+
+        if (anyUpdated)
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    private static string? PreserveDraftFormOverridesInValidationRules(
+        string? existingValidationRules,
+        string? incomingValidationRules)
+    {
+        if (string.IsNullOrWhiteSpace(existingValidationRules) ||
+            !existingValidationRules.Trim().StartsWith("{", StringComparison.Ordinal))
+        {
+            return incomingValidationRules;
+        }
+
+        try
+        {
+            if (JsonNode.Parse(existingValidationRules.Trim()) is not JsonObject existingObj) return incomingValidationRules;
+            if (existingObj["variantOverrides"] is not JsonObject existingOvs) return incomingValidationRules;
+
+            var draftEntries = new List<KeyValuePair<string, JsonNode?>>();
+            foreach (var kvp in existingOvs)
+            {
+                if (kvp.Key.Contains("::form::", StringComparison.OrdinalIgnoreCase) && kvp.Value != null)
+                {
+                    draftEntries.Add(new KeyValuePair<string, JsonNode?>(kvp.Key, kvp.Value.DeepClone()));
+                }
+            }
+            if (draftEntries.Count == 0) return incomingValidationRules;
+
+            var incomingObj = (!string.IsNullOrWhiteSpace(incomingValidationRules) && incomingValidationRules.Trim().StartsWith("{", StringComparison.Ordinal)
+                ? JsonNode.Parse(incomingValidationRules.Trim()) as JsonObject
+                : null) ?? new JsonObject();
+            var incomingOvs = incomingObj["variantOverrides"] as JsonObject ?? new JsonObject();
+            foreach (var entry in draftEntries)
+            {
+                if (!incomingOvs.ContainsKey(entry.Key) && entry.Value != null)
+                {
+                    incomingOvs[entry.Key] = entry.Value;
+                }
+            }
+            incomingObj["variantOverrides"] = incomingOvs;
+            return incomingObj.ToJsonString();
+        }
+        catch
+        {
+            return incomingValidationRules;
+        }
+    }
+
     public async Task SyncVariantFormToBaseFormAsync(
         Form variantForm,
         ServiceVariant variant,
@@ -2685,6 +2956,7 @@ public class FormRepository : IFormRepository
         Form variantForm,
         ServiceVariant sourceVariant,
         List<FormSectionDto> incomingSections,
+        IReadOnlySet<Guid>? changedFieldIds = null,
         CancellationToken cancellationToken = default)
     {
         if (!variantForm.IsActive || incomingSections == null || incomingSections.Count == 0)
@@ -2706,16 +2978,32 @@ public class FormRepository : IFormRepository
             .ThenByDescending(f => f.LastModifiedAt ?? f.CreatedAt)
             .FirstOrDefaultAsync(cancellationToken);
 
-        if (baseForm == null)
-        {
-            return;
-        }
+        var siblingVariantForms = await _context.Forms
+            .IgnoreQueryFilters()
+            .Include(f => f.Sections.Where(s => !s.IsDeleted))
+                .ThenInclude(s => s.SectionFields)
+                    .ThenInclude(sf => sf.Field)
+            .Where(f => groupIds.Contains(f.ServiceId) &&
+                        f.ServiceVariantId.HasValue &&
+                        f.Id != variantForm.Id &&
+                        f.IsActive &&
+                        !f.IsDeleted)
+            .ToListAsync(cancellationToken);
 
-        var baseSfByFieldId = baseForm.Sections
-            .Where(s => !s.IsDeleted)
+        var baseSfByFieldId = baseForm != null
+            ? baseForm.Sections
+                .Where(s => !s.IsDeleted)
+                .SelectMany(s => s.SectionFields)
+                .GroupBy(sf => sf.FieldId)
+                .ToDictionary(g => g.Key, g => g.First())
+            : new Dictionary<Guid, SectionField>();
+
+        var siblingFieldById = siblingVariantForms
+            .SelectMany(vf => vf.Sections.Where(s => !s.IsDeleted))
             .SelectMany(s => s.SectionFields)
+            .Where(sf => sf.Field != null)
             .GroupBy(sf => sf.FieldId)
-            .ToDictionary(g => g.Key, g => g.First());
+            .ToDictionary(g => g.Key, g => g.First().Field!);
 
         var incomingDtoByFieldId = incomingSections
             .SelectMany(s => s.Fields ?? new List<FormFieldDto>())
@@ -2725,31 +3013,40 @@ public class FormRepository : IFormRepository
 
         var propagatedRequiredByFieldId = new Dictionary<Guid, bool>();
         bool anyChanges = false;
+        bool baseChanged = false;
 
         foreach (var kvp in incomingDtoByFieldId)
         {
             var fieldId = kvp.Key;
             var dto = kvp.Value;
 
-            if (!baseSfByFieldId.TryGetValue(fieldId, out var baseSf) || baseSf.Field == null)
+            // Only propagate fields that were actually edited in this save (never clobber untouched fields
+            // or older variant-local overrides on unrelated fields).
+            if (changedFieldIds != null && !changedFieldIds.Contains(fieldId))
             {
                 continue;
             }
 
-            var baseField = baseSf.Field;
+            baseSfByFieldId.TryGetValue(fieldId, out var baseSf);
+            var sharedField = baseSf?.Field ?? (siblingFieldById.TryGetValue(fieldId, out var sibField) ? sibField : null);
+            if (sharedField == null)
+            {
+                continue;
+            }
+
             var incomingLabel = (dto.Label ?? string.Empty).Trim();
-            var baseLabel = (baseField.Label ?? string.Empty).Trim();
+            var baseLabel = (sharedField.Label ?? string.Empty).Trim();
             var incomingType = (dto.Type ?? string.Empty).Trim();
-            var baseType = (baseField.FieldType ?? string.Empty).Trim();
+            var baseType = (sharedField.FieldType ?? string.Empty).Trim();
 
             bool labelChanged = !string.IsNullOrEmpty(incomingLabel) &&
                                 !string.Equals(incomingLabel, baseLabel, StringComparison.Ordinal);
             bool typeChanged = !string.IsNullOrEmpty(incomingType) &&
                                !string.Equals(incomingType, baseType, StringComparison.OrdinalIgnoreCase);
-            bool requiredChanged = baseSf.IsRequired != dto.IsRequired;
+            bool requiredChanged = baseSf != null ? baseSf.IsRequired != dto.IsRequired : true;
 
             var mergedRules = MergePropagatedValidationRules(
-                baseField.ValidationRules,
+                sharedField.ValidationRules,
                 dto.ValidationRules,
                 out bool contentRulesChanged);
 
@@ -2760,23 +3057,31 @@ public class FormRepository : IFormRepository
 
             if (labelChanged)
             {
-                baseField.Label = incomingLabel;
+                sharedField.Label = incomingLabel;
             }
             if (typeChanged)
             {
-                baseField.FieldType = incomingType;
+                sharedField.FieldType = incomingType;
             }
             if (mergedRules != null)
             {
-                baseField.ValidationRules = mergedRules;
+                sharedField.ValidationRules = PreserveDraftFormOverridesInValidationRules(
+                    sharedField.ValidationRules,
+                    mergedRules);
             }
-            else if (!string.IsNullOrWhiteSpace(baseField.ValidationRules))
+            else if (!string.IsNullOrWhiteSpace(sharedField.ValidationRules))
             {
-                baseField.ValidationRules = ClearVariantOverridesInValidationRules(baseField.ValidationRules);
+                sharedField.ValidationRules = PreserveDraftFormOverridesInValidationRules(
+                    sharedField.ValidationRules,
+                    ClearVariantOverridesInValidationRules(sharedField.ValidationRules));
             }
 
-            baseSf.IsRequired = dto.IsRequired;
-            baseField.LastModifiedAt = DateTime.UtcNow;
+            if (baseSf != null)
+            {
+                baseSf.IsRequired = dto.IsRequired;
+                baseChanged = true;
+            }
+            sharedField.LastModifiedAt = DateTime.UtcNow;
             propagatedRequiredByFieldId[fieldId] = dto.IsRequired;
             anyChanges = true;
         }
@@ -2785,17 +3090,6 @@ public class FormRepository : IFormRepository
         {
             // Propagate IsRequired updates ONLY to active sibling customized variants that ALREADY contain
             // the edited FieldId. Variants where the field was removed stay untouched and never get it re-added.
-            var siblingVariantForms = await _context.Forms
-                .IgnoreQueryFilters()
-                .Include(f => f.Sections.Where(s => !s.IsDeleted))
-                    .ThenInclude(s => s.SectionFields)
-                .Where(f => groupIds.Contains(f.ServiceId) &&
-                            f.ServiceVariantId.HasValue &&
-                            f.Id != variantForm.Id &&
-                            f.IsActive &&
-                            !f.IsDeleted)
-                .ToListAsync(cancellationToken);
-
             foreach (var sibling in siblingVariantForms)
             {
                 bool siblingChanged = false;
@@ -2819,7 +3113,10 @@ public class FormRepository : IFormRepository
 
         if (anyChanges)
         {
-            baseForm.LastModifiedAt = DateTime.UtcNow;
+            if (baseChanged && baseForm != null)
+            {
+                baseForm.LastModifiedAt = DateTime.UtcNow;
+            }
             await _context.SaveChangesAsync(cancellationToken);
         }
     }
@@ -4093,8 +4390,9 @@ public class FormRepository : IFormRepository
         Func<CancellationToken, Task<T>> action,
         CancellationToken cancellationToken = default)
     {
-        // EF Core InMemory provider (used in unit tests) does not support relational transactions
-        if (!_context.Database.IsRelational())
+        // EF Core InMemory provider (used in unit tests) does not support relational transactions,
+        // and nested calls inside an already-open transaction should participate cleanly.
+        if (!_context.Database.IsRelational() || _context.Database.CurrentTransaction != null)
         {
             return await action(cancellationToken);
         }

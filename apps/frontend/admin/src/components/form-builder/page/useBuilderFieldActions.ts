@@ -950,7 +950,10 @@ export function useBuilderFieldActions(params: {
   const handleConvertFieldType = useCallback(
     (fieldId: string, targetType: FieldType, sourceColumnIndex?: number) => {
       if (!activeForm) return;
-      const result = convertFieldType(activeForm.fields, fieldId, targetType, { sourceColumnIndex });
+      const result = convertFieldType(activeForm.fields, fieldId, targetType, {
+        sourceColumnIndex,
+        globalKeyToFieldId: globalFieldKeyMap,
+      });
       if (result.fields === activeForm.fields) return;
       const nextForm: FormSchema = {
         ...activeForm,
@@ -978,7 +981,7 @@ export function useBuilderFieldActions(params: {
         type: "success",
       });
     },
-    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
+    [activeForm, globalFieldKeyMap, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
   );
 
   const handleEnableRepeatableSection = useCallback(
@@ -1028,7 +1031,9 @@ export function useBuilderFieldActions(params: {
   const handleConvertSectionToRepeater = useCallback(
     (sectionHeaderId: string) => {
       if (!activeForm) return;
-      const result = convertSectionToRepeater(activeForm.fields, sectionHeaderId);
+      const result = convertSectionToRepeater(activeForm.fields, sectionHeaderId, {
+        globalKeyToFieldId: globalFieldKeyMap,
+      });
       if (!result) {
         setToast({
           message: "This section has no convertible normal fields to turn into a repeater.",
@@ -1054,13 +1059,13 @@ export function useBuilderFieldActions(params: {
         type: "success",
       });
     },
-    [activeForm, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
+    [activeForm, globalFieldKeyMap, isDedicatedVariantLoaded, selectedVariant, setActiveForm, setMasterBaseForm, setSelectedFieldId, setIsDirty, setToast]
   );
 
   const handleUnpackRepeater = useCallback(
     (repeaterFieldId: string) => {
       if (!activeForm) return;
-      const result = unpackRepeaterToSectionFields(activeForm.fields, repeaterFieldId);
+      const result = unpackRepeaterToSectionFields(activeForm.fields, repeaterFieldId, globalFieldKeyMap);
       if (!result) return;
       const nextForm: FormSchema = {
         ...activeForm,

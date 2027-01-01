@@ -63,8 +63,8 @@ public class ExportFormsQueryHandler : IRequestHandler<ExportFormsQuery, ApiResp
             return ApiResponse<FormExportPackageDto>.Fail("No matching active forms were found for export.");
         }
 
-        // Build ServiceVariantId -> portable variant display name lookup so any GUID-keyed
-        // variant scopes/overrides/section titles export cleanly across environments.
+        // Build ServiceVariantId -> portable variant name (including service identity) so identically
+        // named variants across sibling services never collide in exported variantOverrides/conditions.
         var variantIdToPortableName = new Dictionary<Guid, string>();
         if (_serviceVariantRepository != null)
         {
@@ -73,7 +73,7 @@ public class ExportFormsQueryHandler : IRequestHandler<ExportFormsQuery, ApiResp
             {
                 if (v.Id != Guid.Empty && !variantIdToPortableName.ContainsKey(v.Id))
                 {
-                    variantIdToPortableName[v.Id] = FormImportResolutionHelper.FormatVariantLabel(v);
+                    variantIdToPortableName[v.Id] = FormImportResolutionHelper.FormatPortableVariantName(v);
                 }
             }
         }
@@ -81,11 +81,30 @@ public class ExportFormsQueryHandler : IRequestHandler<ExportFormsQuery, ApiResp
         {
             if (effVar != null && effVar.Id != Guid.Empty && !variantIdToPortableName.ContainsKey(effVar.Id))
             {
-                variantIdToPortableName[effVar.Id] = FormImportResolutionHelper.FormatVariantLabel(effVar);
+                var fallbackSvc = effVar.ServiceId == f.ServiceId ? f.Service : null;
+                variantIdToPortableName[effVar.Id] = FormImportResolutionHelper.FormatPortableVariantName(effVar, fallbackSvc);
             }
             if (f.ServiceVariant != null && f.ServiceVariant.Id != Guid.Empty && !variantIdToPortableName.ContainsKey(f.ServiceVariant.Id))
             {
-                variantIdToPortableName[f.ServiceVariant.Id] = FormImportResolutionHelper.FormatVariantLabel(f.ServiceVariant);
+                var fallbackSvc = f.ServiceVariant.ServiceId == f.ServiceId ? f.Service : null;
+                variantIdToPortableName[f.ServiceVariant.Id] = FormImportResolutionHelper.FormatPortableVariantName(f.ServiceVariant, fallbackSvc);
+            }
+        }
+
+        // Pre-reserve ALL valid persisted FieldKeys across every form in this export package
+        // before generating fallback keys so no auto-generated key can collide with a later persisted key.
+        var globalUsedFieldKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (f, _) in loadedForms)
+        {
+            foreach (var sec in (f.Sections ?? Enumerable.Empty<FormSection>()).Where(s => !s.IsDeleted))
+            {
+                foreach (var sf in sec.SectionFields ?? Enumerable.Empty<SectionField>())
+                {
+                    if (sf.Field != null && !string.IsNullOrWhiteSpace(sf.Field.FieldKey) && FieldKeyHelper.IsValid(sf.Field.FieldKey))
+                    {
+                        globalUsedFieldKeys.Add(sf.Field.FieldKey.Trim().ToLowerInvariant());
+                    }
+                }
             }
         }
 
@@ -105,7 +124,6 @@ public class ExportFormsQueryHandler : IRequestHandler<ExportFormsQuery, ApiResp
 
             // Build fieldId -> fieldKey lookup for this form so all exported rules use deterministic fieldKey (zero raw GUIDs)
             var fieldIdToKeyMap = new Dictionary<Guid, string>();
-            var usedFieldKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var activeSections = (form.Sections ?? Enumerable.Empty<FormSection>())
                 .Where(s => !s.IsDeleted)
                 .OrderBy(s => s.OrderIndex)
@@ -122,8 +140,8 @@ public class ExportFormsQueryHandler : IRequestHandler<ExportFormsQuery, ApiResp
 
                     var fKey = !string.IsNullOrWhiteSpace(sf.Field.FieldKey) && FieldKeyHelper.IsValid(sf.Field.FieldKey)
                         ? sf.Field.FieldKey.Trim().ToLowerInvariant()
-                        : FieldKeyHelper.GenerateUnique(sf.Field.Label, normSecKey, usedFieldKeys);
-                    usedFieldKeys.Add(fKey);
+                        : FieldKeyHelper.GenerateUnique(sf.Field.Label, normSecKey, globalUsedFieldKeys);
+                    globalUsedFieldKeys.Add(fKey);
                     resolvedFieldKeyByFieldId[sf.FieldId] = fKey;
                     fieldIdToKeyMap[sf.FieldId] = fKey;
                 }

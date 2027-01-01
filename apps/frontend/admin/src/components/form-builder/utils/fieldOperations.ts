@@ -105,7 +105,7 @@ export function cloneFormFieldsWithFreshIds(
     const freshId = idMap.get(f.id) ?? generateId();
     const freshKey = f.type === "section-header" ? f.fieldKey : mintedKeys.get(f.id);
     return remapFieldDependenciesWithIdMap(
-      { ...f, id: freshId, fieldKey: freshKey, isPersisted: false, isFieldKeyManual: false },
+      { ...f, id: freshId, fieldKey: freshKey, originalFieldKey: undefined, isPersisted: false, isFieldKeyManual: false },
       refMap
     );
   });
@@ -213,6 +213,7 @@ export function duplicateFieldWithSection(
           ? {
               ...field,
               id: freshId,
+              originalFieldKey: undefined,
               isPersisted: false,
               sectionTitle: `${field.sectionTitle || field.label} (Copy)`,
               label: `${field.label} (Copy)`,
@@ -222,6 +223,7 @@ export function duplicateFieldWithSection(
               ...field,
               id: freshId,
               fieldKey: keyMap.get(field.id) ?? field.fieldKey,
+              originalFieldKey: undefined,
               isPersisted: false,
               isFieldKeyManual: false,
             };
@@ -242,6 +244,7 @@ export function duplicateFieldWithSection(
     ...targetField,
     id: generateId(),
     fieldKey: freshFieldKey,
+    originalFieldKey: undefined,
     isPersisted: false,
     isFieldKeyManual: false,
     label: `${targetField.label} (Copy)`,

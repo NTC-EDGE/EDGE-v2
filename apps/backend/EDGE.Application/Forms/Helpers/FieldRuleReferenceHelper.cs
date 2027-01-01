@@ -40,6 +40,7 @@ public static class FieldRuleReferenceHelper
     {
         if (depth > 4 || obj.ValueKind != JsonValueKind.Object) return;
 
+        TryAddSingleDepTarget(obj, results);
         CollectFromDepArrayProp(obj, "fieldDependencies", results);
         CollectFromDepArrayProp(obj, "dependsOn", results);
         CollectFromDepArrayProp(obj, "when", results);
@@ -172,7 +173,7 @@ public static class FieldRuleReferenceHelper
         int depth)
     {
         if (depth > 4) return false;
-        bool changed = false;
+        bool changed = RewriteSingleDependency(obj, fieldIdToKeyMap, keyRenameMap);
 
         foreach (var depProp in new[] { "fieldDependencies", "dependsOn", "when", "conditions" })
         {
@@ -273,7 +274,76 @@ public static class FieldRuleReferenceHelper
             }
         }
 
+        // Also recurse into variantOverrides so variant-overridden repeaterColumns / conditions stay synchronized
+        if (obj.TryGetPropertyValue("variantOverrides", out var overridesNode) && overridesNode is JsonObject overridesObj)
+        {
+            foreach (var kvp in overridesObj)
+            {
+                if (kvp.Value is JsonObject ovObj && RewriteJsonObject(ovObj, fieldIdToKeyMap, keyRenameMap, depth + 1))
+                {
+                    changed = true;
+                }
+            }
+        }
+
         return changed;
+    }
+
+    /// <summary>
+    /// Rewrites fieldKey references inside ServiceVariantComputationRule.ConditionsJson
+    /// (<c>predicates[]</c> where <c>source == "field"</c>) when a Form Builder FieldKey is renamed.
+    /// </summary>
+    public static string? RewriteComputationRuleConditionFieldKeys(
+        string? conditionsJson,
+        IReadOnlyDictionary<string, string>? keyRenameMap)
+    {
+        if (string.IsNullOrWhiteSpace(conditionsJson) || keyRenameMap == null || keyRenameMap.Count == 0)
+        {
+            return conditionsJson;
+        }
+
+        var trimmed = conditionsJson.Trim();
+        if (!trimmed.StartsWith("{", StringComparison.Ordinal)) return conditionsJson;
+
+        try
+        {
+            if (JsonNode.Parse(trimmed) is not JsonObject rootObj) return conditionsJson;
+            if (rootObj["predicates"] is not JsonArray preds) return conditionsJson;
+
+            bool changed = false;
+            foreach (var item in preds)
+            {
+                if (item is not JsonObject pred) continue;
+                var source = pred["source"]?.GetValue<string>()?.Trim().ToLowerInvariant() ?? "signal";
+                if (source != "field") continue;
+
+                if (pred["fieldKey"] is JsonValue fkVal &&
+                    fkVal.TryGetValue<string>(out var fkStr) &&
+                    !string.IsNullOrWhiteSpace(fkStr) &&
+                    keyRenameMap.TryGetValue(fkStr.Trim(), out var renamedFk) &&
+                    !string.Equals(fkStr.Trim(), renamedFk, StringComparison.Ordinal))
+                {
+                    pred["fieldKey"] = renamedFk;
+                    changed = true;
+                }
+
+                if (pred["key"] is JsonValue keyVal &&
+                    keyVal.TryGetValue<string>(out var keyStr) &&
+                    !string.IsNullOrWhiteSpace(keyStr) &&
+                    keyRenameMap.TryGetValue(keyStr.Trim(), out var renamedKey) &&
+                    !string.Equals(keyStr.Trim(), renamedKey, StringComparison.Ordinal))
+                {
+                    pred["key"] = renamedKey;
+                    changed = true;
+                }
+            }
+
+            return changed ? rootObj.ToJsonString() : conditionsJson;
+        }
+        catch
+        {
+            return conditionsJson;
+        }
     }
 
     /// <summary>
@@ -505,7 +575,7 @@ public static class FieldRuleReferenceHelper
                 depObj.Remove("fieldId");
                 changed = true;
             }
-            if (currentFieldAlias != null && Guid.TryParse(currentFieldAlias, out _) && depObj.ContainsKey("field"))
+            if (currentFieldAlias != null && depObj.ContainsKey("field"))
             {
                 depObj.Remove("field");
                 changed = true;

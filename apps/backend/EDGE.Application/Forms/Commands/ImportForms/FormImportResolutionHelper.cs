@@ -48,6 +48,18 @@ internal static class FormImportResolutionHelper
         return $"{desc} ({typeStr})";
     }
 
+    public static string FormatPortableVariantName(ServiceVariant v, Service? fallbackService = null)
+    {
+        var baseLabel = FormatVariantLabel(v);
+        var svc = v.Service ?? fallbackService;
+        var svcIdentity = !string.IsNullOrWhiteSpace(svc?.Code)
+            ? svc.Code.Trim()
+            : svc?.Name?.Trim();
+        return !string.IsNullOrEmpty(svcIdentity)
+            ? $"{baseLabel} — {svcIdentity}"
+            : baseLabel;
+    }
+
     public static string FormatExportedVariantLabel(ExportedVariantRefDto? v)
     {
         if (v == null) return string.Empty;
@@ -180,19 +192,15 @@ internal static class FormImportResolutionHelper
                 matchedService = ResolveService(src.Service, src.FormKey, allServices);
             }
 
-            // 2. Resolve target ServiceVariant (when IsVariantForm)
+            // 2. Resolve target ServiceVariant (when IsVariantForm) strictly within the resolved service
+            //    so sibling services with identical variant descriptions/types (e.g. NTC 1-21 Certified True Copy)
+            //    never cross-match or overwrite the wrong service.
             if (src.IsVariantForm && matchedVariant == null && matchedService != null)
             {
-                var groupIds = formRepository.GetCanonicalServiceGroupIds(matchedService.Id);
                 var candidateVariants = allVariants
-                    .Where(v => v.ServiceId == matchedService.Id || groupIds.Contains(v.ServiceId))
+                    .Where(v => v.ServiceId == matchedService.Id)
                     .ToList();
                 matchedVariant = ResolveVariant(src.Variant, candidateVariants);
-                if (matchedVariant != null)
-                {
-                    var varOwnerSvc = allServices.FirstOrDefault(s => s.Id == matchedVariant.ServiceId);
-                    if (varOwnerSvc != null) matchedService = varOwnerSvc;
-                }
             }
             else if (!src.IsVariantForm && matchedService != null)
             {

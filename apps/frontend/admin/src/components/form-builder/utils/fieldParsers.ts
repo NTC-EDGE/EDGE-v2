@@ -207,8 +207,6 @@ export function parseFieldOptions(rawList: unknown): FieldOption[] | undefined {
       const isDefaultVal = /^option[_\s]*\d+$/i.test(val.trim());
       if (isDefaultLabel && val.trim().length > 0 && !isDefaultVal) {
         label = val;
-      } else if (isDefaultVal && label.trim().length > 0 && !isDefaultLabel) {
-        val = label;
       }
       const id = typeof rawId === "string" && rawId.length > 0 ? rawId : `opt-${i + 1}-${generateId().slice(0, 4)}`;
       result.push({ id, label, value: val });

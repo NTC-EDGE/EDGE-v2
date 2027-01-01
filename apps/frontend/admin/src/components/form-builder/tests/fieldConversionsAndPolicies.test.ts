@@ -337,4 +337,41 @@ describe("Admin Form Builder - Conversions, Cycle Detection & Section Metadata R
       getBlockingVariantsForSectionDeletion(savedSection, [savedField], variants, savedFieldIds)
     ).toHaveLength(2);
   });
+
+  it("reserves original and global keys on structural conversion and clears originalFieldKey on duplicates", () => {
+    const persistedScalar: FormField = {
+      id: "11111111-1111-1111-1111-111111111111",
+      fieldKey: "station_equipment",
+      originalFieldKey: "station_equipment",
+      isPersisted: true,
+      type: "text",
+      label: "Station Equipment",
+      required: true,
+    };
+    const secHeader: FormField = {
+      id: "sec-1",
+      type: "section-header",
+      label: "Details",
+      sectionTitle: "Details",
+      sectionKey: "details",
+      required: false,
+    };
+
+    const globalKeyMap = new Map<string, string>([
+      ["station_equipment", "11111111-1111-1111-1111-111111111111"],
+      ["details_station_equipment", "22222222-2222-2222-2222-222222222222"],
+    ]);
+
+    const converted = convertFieldType([secHeader, persistedScalar], persistedScalar.id, "repeater", {
+      globalKeyToFieldId: globalKeyMap,
+    });
+    expect(converted.mintedFreshId).toBe(true);
+    const convertedField = converted.fields.find((f) => f.id === converted.newFieldId);
+    expect(convertedField).toBeDefined();
+    // Must NOT reuse original persisted key or global key owned by another field
+    expect(convertedField?.fieldKey).not.toBe("station_equipment");
+    expect(convertedField?.fieldKey).not.toBe("details_station_equipment");
+    expect(convertedField?.originalFieldKey).toBeUndefined();
+    expect(convertedField?.isPersisted).toBe(false);
+  });
 });

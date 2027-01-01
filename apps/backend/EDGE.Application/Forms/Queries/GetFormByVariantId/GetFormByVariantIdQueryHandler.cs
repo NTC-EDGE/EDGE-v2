@@ -285,37 +285,7 @@ public class GetFormByVariantIdQueryHandler : IRequestHandler<GetFormByVariantId
 
     private static string? ExtractEffectiveFieldCondition(SectionField sf)
     {
-        if (!string.IsNullOrWhiteSpace(sf.VisibilityCondition))
-        {
-            return sf.VisibilityCondition;
-        }
-
-        var rules = sf.Field?.ValidationRules;
-        if (!string.IsNullOrWhiteSpace(rules) && rules.Trim().StartsWith("{", StringComparison.Ordinal))
-        {
-            try
-            {
-                using var doc = System.Text.Json.JsonDocument.Parse(rules.Trim());
-                if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object &&
-                    doc.RootElement.TryGetProperty("condition", out var condEl))
-                {
-                    if (condEl.ValueKind == System.Text.Json.JsonValueKind.Object)
-                    {
-                        return condEl.GetRawText();
-                    }
-                    if (condEl.ValueKind == System.Text.Json.JsonValueKind.String)
-                    {
-                        return condEl.GetString();
-                    }
-                }
-            }
-            catch
-            {
-                // ignore malformed JSON
-            }
-        }
-
-        return null;
+        return FormFieldDto.ExtractEffectiveFieldCondition(sf);
     }
 
     private static bool IsVariantConditionApplicable(string? visibilityCondition, ServiceVariant variant)

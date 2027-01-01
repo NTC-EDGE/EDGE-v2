@@ -273,8 +273,6 @@ export function parseOptions(field: FieldDto): Array<{ label: string; value: str
       const isDefaultVal = /^option[_\s]*\d+$/i.test(value);
       if (isDefaultLabel && value.length > 0 && !isDefaultVal) {
         label = value;
-      } else if (isDefaultVal && label.length > 0 && !isDefaultLabel) {
-        value = label;
       }
       if (label.length > 0 || value.length > 0) {
         return {
@@ -1741,15 +1739,37 @@ export function removeSectionInstance(
   return serializeSectionInstanceValues(next.length > 0 ? next : [""]);
 }
 
-function lookupRawFieldValue(values: Record<string, string>, field: FieldDto): string | undefined {
+function buildSectionLabelCounts(section: FormSectionDto): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const f of section.fields || []) {
+    const lbl = (f.label || "").toLowerCase().trim();
+    if (lbl.length > 0) {
+      counts.set(lbl, (counts.get(lbl) ?? 0) + 1);
+    }
+  }
+  return counts;
+}
+
+function lookupRawFieldValue(
+  values: Record<string, string>,
+  field: FieldDto,
+  allowLabelFallback = true
+): string | undefined {
   const fid = field.fieldId || field.id || "";
   if (fid && values[fid] !== undefined) return values[fid];
   if (fid && values[fid.toLowerCase()] !== undefined) return values[fid.toLowerCase()];
   if (field.id && values[field.id] !== undefined) return values[field.id];
   if (field.fieldId && values[field.fieldId] !== undefined) return values[field.fieldId];
-  if (field.label && values[field.label] !== undefined) return values[field.label];
-  if (field.label && values[field.label.toLowerCase().trim()] !== undefined) {
-    return values[field.label.toLowerCase().trim()];
+  if (typeof field.fieldKey === "string" && field.fieldKey.trim().length > 0) {
+    const fKey = field.fieldKey.trim();
+    if (values[fKey] !== undefined) return values[fKey];
+    if (values[fKey.toLowerCase()] !== undefined) return values[fKey.toLowerCase()];
+  }
+  if (allowLabelFallback && field.label) {
+    if (values[field.label] !== undefined) return values[field.label];
+    if (values[field.label.toLowerCase().trim()] !== undefined) {
+      return values[field.label.toLowerCase().trim()];
+    }
   }
   return undefined;
 }
@@ -1759,9 +1779,12 @@ export function getRepeatableSectionInstanceCount(
   values: Record<string, string>,
   minInstances = 1
 ): number {
+  const labelCounts = buildSectionLabelCounts(section);
   let maxLen = Math.max(1, minInstances);
   for (const field of section.fields || []) {
-    const raw = lookupRawFieldValue(values, field);
+    const lblLower = (field.label || "").toLowerCase().trim();
+    const isUniqueLabel = lblLower.length > 0 && labelCounts.get(lblLower) === 1;
+    const raw = lookupRawFieldValue(values, field, isUniqueLabel);
     const parsed = parseSectionInstanceValues(raw);
     if (parsed !== null && parsed.length > maxLen) {
       maxLen = parsed.length;
@@ -1780,9 +1803,12 @@ export function buildInstanceEvaluationValues(
   globalValues: Record<string, string>,
   instanceIndex: number
 ): Record<string, string> {
+  const labelCounts = buildSectionLabelCounts(section);
   const next: Record<string, string> = { ...globalValues };
   for (const field of section.fields || []) {
-    const raw = lookupRawFieldValue(globalValues, field);
+    const lblLower = (field.label || "").toLowerCase().trim();
+    const isUniqueLabel = lblLower.length > 0 && labelCounts.get(lblLower) === 1;
+    const raw = lookupRawFieldValue(globalValues, field, isUniqueLabel);
     const instVal = getFieldInstanceValue(raw, instanceIndex);
     const fid = field.fieldId || field.id || "";
     if (fid) {
@@ -1802,9 +1828,9 @@ export function buildInstanceEvaluationValues(
       next[fKey] = instVal;
       next[fKey.toLowerCase()] = instVal;
     }
-    if (field.label) {
+    if (isUniqueLabel && field.label) {
       next[field.label] = instVal;
-      next[field.label.toLowerCase().trim()] = instVal;
+      next[lblLower] = instVal;
     }
   }
   return next;

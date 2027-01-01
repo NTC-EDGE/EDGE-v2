@@ -102,71 +102,85 @@ public static class FastTrackFormSeeder
         var fieldsPool = FastTrackSeederData.GetFieldsPool();
 
         var existingFields = await context.Fields.IgnoreQueryFilters().ToListAsync();
+        var existingById = existingFields.ToDictionary(x => x.Id);
         var usedFieldKeys = existingFields
             .Where(x => !x.IsDeleted && !string.IsNullOrWhiteSpace(x.FieldKey))
             .Select(x => x.FieldKey.Trim())
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
         bool anyFieldChange = false;
+
+        // Pass 1: Process existing pool fields first (restoring soft-deleted rows & reserving their keys)
+        // so newly inserted pool fields can never steal an existing canonical field's key.
         foreach (var f in fieldsPool.Values)
         {
-            var existing = existingFields.FirstOrDefault(x => x.Id == f.Id);
-            if (existing == null)
-            {
-                if (string.IsNullOrWhiteSpace(f.FieldKey) || usedFieldKeys.Contains(f.FieldKey))
-                {
-                    f.FieldKey = FieldKeyHelper.GenerateUnique(
-                        !string.IsNullOrWhiteSpace(f.FieldKey) ? f.FieldKey : f.Label,
-                        null,
-                        usedFieldKeys);
-                }
-                else
-                {
-                    usedFieldKeys.Add(f.FieldKey);
-                }
+            if (!existingById.TryGetValue(f.Id, out var existing)) continue;
 
-                context.Fields.Add(f);
-                existingFields.Add(f);
+            bool wasDeleted = existing.IsDeleted;
+            if (wasDeleted)
+            {
+                existing.IsDeleted = false;
+                existing.IsDeletedBy = string.Empty;
                 anyFieldChange = true;
             }
-            else
-            {
-                if (existing.IsDeleted)
-                {
-                    existing.IsDeleted = false;
-                    existing.IsDeletedBy = string.Empty;
-                    anyFieldChange = true;
-                }
 
-                if (string.IsNullOrWhiteSpace(existing.FieldKey))
+            if (string.IsNullOrWhiteSpace(existing.FieldKey))
+            {
+                var desiredKey = !string.IsNullOrWhiteSpace(f.FieldKey) ? f.FieldKey : f.Label;
+                existing.FieldKey = FieldKeyHelper.GenerateUnique(desiredKey, null, usedFieldKeys);
+                anyFieldChange = true;
+            }
+            else if (wasDeleted)
+            {
+                var trimmedExistingKey = existing.FieldKey.Trim();
+                if (!usedFieldKeys.Add(trimmedExistingKey))
                 {
-                    var desiredKey = !string.IsNullOrWhiteSpace(f.FieldKey) ? f.FieldKey : f.Label;
+                    var desiredKey = !string.IsNullOrWhiteSpace(f.FieldKey) ? f.FieldKey : trimmedExistingKey;
                     existing.FieldKey = FieldKeyHelper.GenerateUnique(desiredKey, null, usedFieldKeys);
                     anyFieldChange = true;
                 }
-
-                // Preserve custom dropdown options and validation rules set by admin in Form Builder.
-                // Only seed default validation rules if the field currently has none.
-                if ((string.IsNullOrWhiteSpace(existing.ValidationRules) || existing.ValidationRules == "{}" || existing.ValidationRules == "[]") &&
-                    !string.IsNullOrWhiteSpace(f.ValidationRules) &&
-                    existing.ValidationRules != f.ValidationRules)
-                {
-                    existing.ValidationRules = f.ValidationRules;
-                    anyFieldChange = true;
-                }
-
-                if (string.IsNullOrWhiteSpace(existing.Label) && !string.IsNullOrWhiteSpace(f.Label))
-                {
-                    existing.Label = f.Label;
-                    anyFieldChange = true;
-                }
-
-                if (string.IsNullOrWhiteSpace(existing.FieldType) && !string.IsNullOrWhiteSpace(f.FieldType))
-                {
-                    existing.FieldType = f.FieldType;
-                    anyFieldChange = true;
-                }
             }
+
+            // Preserve custom dropdown options and validation rules set by admin in Form Builder.
+            // Only seed default validation rules if the field currently has none.
+            if ((string.IsNullOrWhiteSpace(existing.ValidationRules) || existing.ValidationRules == "{}" || existing.ValidationRules == "[]") &&
+                !string.IsNullOrWhiteSpace(f.ValidationRules) &&
+                existing.ValidationRules != f.ValidationRules)
+            {
+                existing.ValidationRules = f.ValidationRules;
+                anyFieldChange = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(existing.Label) && !string.IsNullOrWhiteSpace(f.Label))
+            {
+                existing.Label = f.Label;
+                anyFieldChange = true;
+            }
+
+            if (string.IsNullOrWhiteSpace(existing.FieldType) && !string.IsNullOrWhiteSpace(f.FieldType))
+            {
+                existing.FieldType = f.FieldType;
+                anyFieldChange = true;
+            }
+        }
+
+        // Pass 2: Insert missing pool fields using remaining free keys
+        foreach (var f in fieldsPool.Values)
+        {
+            if (existingById.ContainsKey(f.Id)) continue;
+
+            if (string.IsNullOrWhiteSpace(f.FieldKey) || !usedFieldKeys.Add(f.FieldKey.Trim()))
+            {
+                f.FieldKey = FieldKeyHelper.GenerateUnique(
+                    !string.IsNullOrWhiteSpace(f.FieldKey) ? f.FieldKey : f.Label,
+                    null,
+                    usedFieldKeys);
+            }
+
+            context.Fields.Add(f);
+            existingFields.Add(f);
+            existingById[f.Id] = f;
+            anyFieldChange = true;
         }
 
         // Backfill any custom fields that do not yet have a valid deterministic FieldKey

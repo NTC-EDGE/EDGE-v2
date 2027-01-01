@@ -583,4 +583,197 @@ public class FormExportImportTests
             s.MetadataJson != null &&
             s.MetadataJson.Contains("application_mode"));
     }
+
+    [Fact]
+    public async Task ExportImport_RestrictsVariantToResolvedService_FiltersDraftSnapshot_PreservesLegacyConditions_AndRewritesTopLevelShorthand()
+    {
+        using var db = CreateDb("pr169_export_import");
+        var formRepo = new FormRepository(db);
+        var svcRepo = new ServiceRepository(db);
+        var varRepo = new ServiceVariantRepository(db);
+
+        var cat = new ServiceCategory { Id = Guid.NewGuid(), Name = "Copy", Code = "CPY", Type = ServiceCategoryType.Certificate };
+        var svcCertId = Guid.NewGuid();
+        var svcLicId = Guid.NewGuid();
+        var svcCert = new Service { Id = svcCertId, ServiceCategoryId = cat.Id, ServiceCategory = cat, Name = "Copy of Certificates", Code = "NTC_1_21", Contract = "{}" };
+        var svcLic = new Service { Id = svcLicId, ServiceCategoryId = cat.Id, ServiceCategory = cat, Name = "Copy of Licenses", Code = "NTC_COPY_LICENSES", Contract = "{}" };
+        var varCertCtc = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcCertId, Service = svcCert, Type = ServiceVariantType.NA, Description = "Certified True Copy" };
+        var varCertDup = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcCertId, Service = svcCert, Type = ServiceVariantType.NA, Description = "Duplicate Copy" };
+        var varLicCtc = new ServiceVariant { Id = Guid.NewGuid(), ServiceId = svcLicId, Service = svcLic, Type = ServiceVariantType.NA, Description = "Certified True Copy" };
+
+        db.ServiceCategories.Add(cat);
+        db.Services.AddRange(svcCert, svcLic);
+        db.ServiceVariants.AddRange(varCertCtc, varCertDup, varLicCtc);
+        await db.SaveChangesAsync();
+
+        var parentId = Guid.NewGuid();
+        var legacyCondFieldId = Guid.NewGuid();
+        var poolOnlyFieldId = Guid.NewGuid();
+        var certOnlyFieldId = Guid.NewGuid();
+
+        // Seed Base Form with:
+        // - legacy field whose ONLY visibility rule is ValidationRules.condition (sf.VisibilityCondition == null) using top-level shorthand { "field": "<parentId>" }
+        // - Master-Pool-only __NONE__ field
+        // - varCertCtc-only field
+        var baseForm = new Form
+        {
+            Id = Guid.NewGuid(),
+            Key = "NTC_1_21",
+            ServiceId = svcCertId,
+            Name = "NTC 1-21 Copy",
+            Version = "1.0",
+            IsActive = true
+        };
+        var fParent = new Field
+        {
+            Id = parentId,
+            FieldKey = "copy_reason",
+            Label = "Copy Reason",
+            FieldType = "select",
+            ValidationRules = "{\"options\":[{\"id\":\"o1\",\"label\":\"Lost\",\"value\":\"option_1\"}]}"
+        };
+        var fLegacy = new Field
+        {
+            Id = legacyCondFieldId,
+            FieldKey = "affidavit_no",
+            Label = "Affidavit No.",
+            FieldType = "text",
+            ValidationRules = $"{{\"condition\":{{\"field\":\"{parentId}\",\"operator\":\"equals\",\"value\":\"option_1\"}}}}"
+        };
+        var fPool = new Field
+        {
+            Id = poolOnlyFieldId,
+            FieldKey = "unused_pool_item",
+            Label = "Unused Pool Item",
+            FieldType = "text"
+        };
+        var fCertOnly = new Field
+        {
+            Id = certOnlyFieldId,
+            FieldKey = "cert_only_item",
+            Label = "Cert Only Item",
+            FieldType = "text"
+        };
+        var sec = new FormSection { Id = Guid.NewGuid(), FormId = baseForm.Id, Key = "details", Title = "Details", OrderIndex = 0 };
+        db.Forms.Add(baseForm);
+        db.Fields.AddRange(fParent, fLegacy, fPool, fCertOnly);
+        db.FormSections.Add(sec);
+        db.SectionFields.AddRange(
+            new SectionField { FormSectionId = sec.Id, FieldId = parentId, OrderIndex = 0 },
+            new SectionField { FormSectionId = sec.Id, FieldId = legacyCondFieldId, OrderIndex = 1, VisibilityCondition = null },
+            new SectionField { FormSectionId = sec.Id, FieldId = poolOnlyFieldId, OrderIndex = 2, VisibilityCondition = "{\"variants\":[\"__NONE__\"]}" },
+            new SectionField { FormSectionId = sec.Id, FieldId = certOnlyFieldId, OrderIndex = 3, VisibilityCondition = $"{{\"variants\":[\"{varCertCtc.Id}\"]}}" }
+        );
+        await db.SaveChangesAsync();
+
+        // 1. Issue #5 & #20: FormFieldDto.FromSectionField preserves legacy ValidationRules.condition onto VisibilityCondition
+        //    AND preserves stored option value "option_1"
+        var parentDto = FormFieldDto.FromSectionField(sec.SectionFields.First(x => x.FieldId == parentId), varLicCtc);
+        parentDto.Options.Should().ContainSingle(o => o.Label == "Lost" && o.Value == "option_1");
+
+        var legacyDto = FormFieldDto.FromSectionField(sec.SectionFields.First(x => x.FieldId == legacyCondFieldId), varLicCtc);
+        legacyDto.VisibilityCondition.Should().Contain(parentId.ToString());
+        legacyDto.ValidationRules.Should().NotContain("\"condition\"");
+
+        // 2. Issue #6 & #16: Export rewrites top-level shorthand { "field": "<guid>" } -> "fieldKey": "copy_reason"
+        //    AND portable variant name includes service code ("Certified True Copy — NTC_1_21")
+        var exportHandler = new ExportFormsQueryHandler(formRepo, varRepo);
+        var expRes = await exportHandler.Handle(new ExportFormsQuery(Scope: "form", FormId: baseForm.Id), CancellationToken.None);
+        expRes.Succeeded.Should().BeTrue();
+        var expFields = expRes.Data!.Forms.Single().Sections.Single().Fields;
+        var expLegacy = expFields.Single(f => f.FieldKey == "affidavit_no");
+        expLegacy.VisibilityCondition.Should().Contain("copy_reason");
+        expLegacy.VisibilityCondition.Should().NotContain(parentId.ToString());
+        var expCertOnly = expFields.Single(f => f.FieldKey == "cert_only_item");
+        expCertOnly.VisibilityCondition.Should().NotBeNullOrWhiteSpace();
+        using (var certVisDoc = System.Text.Json.JsonDocument.Parse(expCertOnly.VisibilityCondition!))
+        {
+            certVisDoc.RootElement.GetProperty("variants")[0].GetString()
+                .Should().Be("Certified True Copy — NTC_1_21");
+        }
+
+        // 3. Issue #2: Importing a variant form for NTC_COPY_LICENSES strictly resolves to varLicCtc (never varCertCtc)
+        var licOnlyPkg = new FormExportPackageDto
+        {
+            SchemaVersion = "1.0",
+            Scope = "variant",
+            Forms = new List<ExportedFormItemDto>
+            {
+                new()
+                {
+                    FormKey = "var_lic_ctc",
+                    Name = "Copy of Licenses Variant",
+                    Version = "1.0",
+                    IsVariantForm = true,
+                    Service = new ExportedServiceRefDto { Code = "NTC_COPY_LICENSES", Name = "Copy of Licenses" },
+                    Variant = new ExportedVariantRefDto { Type = "NA", Description = "Certified True Copy" },
+                    Sections = new List<ExportedSectionDto>
+                    {
+                        new()
+                        {
+                            Key = "details",
+                            Title = "Details",
+                            OrderIndex = 0,
+                            Fields = new List<ExportedFieldDto>
+                            {
+                                new() { FieldKey = "copy_reason", Label = "Copy Reason", Type = "select", OrderIndex = 0 }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+        var importHandler = new ImportFormsCommandHandler(formRepo, svcRepo, varRepo);
+        var licRes = await importHandler.Handle(
+            new ImportFormsCommand(licOnlyPkg, new FormImportOptionsDto { PublishMode = "update_active" }),
+            CancellationToken.None);
+        licRes.Succeeded.Should().BeTrue();
+        (await formRepo.GetActiveVariantFormAsync(varLicCtc.Id, CancellationToken.None)).Should().NotBeNull();
+        (await formRepo.GetActiveVariantFormAsync(varCertCtc.Id, CancellationToken.None)).Should().BeNull();
+
+        // 4. Issue #4: Importing a draft variant form for varCertDup snapshots ONLY varCertDup's filtered effective layout
+        //    (MUST NOT include __NONE__ pool item or varCertCtc-only item in the materialized active v1.0 snapshot!)
+        var draftPkg = new FormExportPackageDto
+        {
+            SchemaVersion = "1.0",
+            Scope = "variant",
+            Forms = new List<ExportedFormItemDto>
+            {
+                new()
+                {
+                    FormKey = "var_cert_dup",
+                    Name = "Copy of Certificates Duplicate Draft",
+                    Version = "2.0",
+                    IsVariantForm = true,
+                    Service = new ExportedServiceRefDto { Code = "NTC_1_21", Name = "Copy of Certificates" },
+                    Variant = new ExportedVariantRefDto { Type = "NA", Description = "Duplicate Copy" },
+                    Sections = new List<ExportedSectionDto>
+                    {
+                        new()
+                        {
+                            Key = "details",
+                            Title = "Details",
+                            OrderIndex = 0,
+                            Fields = new List<ExportedFieldDto>
+                            {
+                                new() { FieldKey = "copy_reason", Label = "Copy Reason", Type = "select", OrderIndex = 0 }
+                            }
+                        }
+                    }
+                }
+            }
+        };
+
+        var importRes = await importHandler.Handle(
+            new ImportFormsCommand(draftPkg, new FormImportOptionsDto { PublishMode = "create_draft" }),
+            CancellationToken.None);
+        importRes.Succeeded.Should().BeTrue();
+
+        var activeDupSnapshot = await formRepo.GetActiveVariantFormAsync(varCertDup.Id, CancellationToken.None);
+        activeDupSnapshot.Should().NotBeNull();
+        var activeDupFieldKeys = activeDupSnapshot!.Sections.SelectMany(s => s.SectionFields).Select(sf => sf.Field!.FieldKey).ToList();
+        activeDupFieldKeys.Should().Contain("copy_reason");
+        activeDupFieldKeys.Should().NotContain("unused_pool_item", "initial v1.0 snapshot must exclude __NONE__ master-pool items");
+        activeDupFieldKeys.Should().NotContain("cert_only_item", "initial v1.0 snapshot must exclude sibling variant items");
+    }
 }

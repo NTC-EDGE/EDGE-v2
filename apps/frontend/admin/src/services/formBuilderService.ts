@@ -436,8 +436,14 @@ export function useFormBuilderService() {
     return res;
   };
 
-  const activateForm = async (id: string): Promise<FormApiResponse<FormApiDto>> => {
-    const res = await post<FormApiResponse<FormApiDto>, Record<string, never>>(`/api/v2/forms/${id}/activate`, {});
+  const activateForm = async (
+    id: string,
+    propagateToAllVariants = false
+  ): Promise<FormApiResponse<FormApiDto>> => {
+    const res = await post<FormApiResponse<FormApiDto>, { propagateToAllVariants: boolean }>(
+      `/api/v2/forms/${id}/activate`,
+      { propagateToAllVariants }
+    );
     if (res.succeeded) invalidateFeeRuleCaches();
     return res;
   };

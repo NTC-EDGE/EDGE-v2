@@ -45,7 +45,7 @@ export function useFormSaveAndNavigation(params: {
   mutate: () => Promise<unknown>;
   executeSelectVariant: (variantName: string, variantId?: string | null) => Promise<void> | void;
   executeSwitchVersion: (targetFormId: string) => Promise<void>;
-  handleSetActive: (form: FormSchema) => Promise<void>;
+  handleSetActive: (form: FormSchema, propagateToAllVariants?: boolean) => Promise<void>;
   selectedVariant?: string;
   selectedVariantId?: string | null;
   backendServiceVariants?: ServiceVariantToolbarItem[];
@@ -382,8 +382,8 @@ export function useFormSaveAndNavigation(params: {
   ]);
 
   const executeActivationRefresh = useCallback(
-    async (targetForm: FormSchema) => {
-      await handleSetActive(targetForm);
+    async (targetForm: FormSchema, propagateToAllVariants = false) => {
+      await handleSetActive(targetForm, propagateToAllVariants);
       try {
         if (selectedVariant && selectedVariant !== "ALL") {
           const matchedVariant = findMatchingVariant(
@@ -409,6 +409,12 @@ export function useFormSaveAndNavigation(params: {
               setActiveForm(enrichedVarSchema);
               originalFormRef.current = JSON.stringify(enrichedVarSchema);
               setIsDirty(false);
+            }
+            if (propagateToAllVariants && masterBaseForm?.id) {
+              const baseRes = await getFormById(masterBaseForm.id);
+              if (baseRes && baseRes.succeeded && baseRes.data) {
+                setMasterBaseForm(convertBackendFormToSchema(baseRes.data));
+              }
             }
             return;
           }
@@ -442,7 +448,7 @@ export function useFormSaveAndNavigation(params: {
   );
 
   const executePendingNavAfterSave = useCallback(
-    async (savedForm: FormSchema, savedMessage: string) => {
+    async (savedForm: FormSchema, savedMessage: string, propagateToAllVariants = false) => {
       const nav = pendingNav;
       setPendingNav(null);
       if (nav?.type === "variant") {
@@ -450,7 +456,7 @@ export function useFormSaveAndNavigation(params: {
       } else if (nav?.type === "version") {
         await executeSwitchVersion(nav.targetFormId);
       } else if (nav?.type === "activate") {
-        await executeActivationRefresh(savedForm);
+        await executeActivationRefresh(savedForm, propagateToAllVariants);
       } else if (nav?.type === "list") {
         setView("list");
         setActiveForm(null);
@@ -500,7 +506,7 @@ export function useFormSaveAndNavigation(params: {
     if (result.success) {
       originalFormRef.current = JSON.stringify(result.form);
       setIsDirty(false);
-      await executePendingNavAfterSave(result.form, result.message);
+      await executePendingNavAfterSave(result.form, result.message, propagateToCustomizedVariants);
     } else {
       setToast({ message: result.message || "Failed to save form.", type: "error" });
     }

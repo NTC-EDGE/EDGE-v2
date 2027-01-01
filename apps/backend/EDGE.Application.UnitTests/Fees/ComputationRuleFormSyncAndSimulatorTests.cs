@@ -591,4 +591,49 @@ public class ComputationRuleFormSyncAndSimulatorTests
         Assert.False(rulesValidator.Validate(new GetVariantComputationRulesQuery(Guid.NewGuid(), PageNumber: 1, PageSize: 200)).IsValid);
         Assert.True(rulesValidator.Validate(new GetVariantComputationRulesQuery(Guid.NewGuid(), PageNumber: 2, PageSize: 25)).IsValid);
     }
+
+    [Fact]
+    public void ApplyOptionRenamesToConditions_CascadesRenamesToFieldKeyOnlyPredicates()
+    {
+        var fieldId = Guid.NewGuid();
+        var before = new Dictionary<Guid, FormFieldSnapshotEntry>
+        {
+            [fieldId] = new FormFieldSnapshotEntry(
+                FieldId: fieldId,
+                Label: "Station Class",
+                FieldType: "select",
+                Options: new List<ConnectedFieldOptionDto>
+                {
+                    new("opt-fixed", "Fixed", "Fixed"),
+                    new("opt-mobile", "Mobile", "Mobile")
+                },
+                RepeaterColumnOptions: new Dictionary<string, List<ConnectedFieldOptionDto>>(StringComparer.OrdinalIgnoreCase),
+                FieldKey: "station_class")
+        };
+
+        var after = new Dictionary<Guid, FormFieldSnapshotEntry>
+        {
+            [fieldId] = new FormFieldSnapshotEntry(
+                FieldId: fieldId,
+                Label: "Station Class",
+                FieldType: "select",
+                Options: new List<ConnectedFieldOptionDto>
+                {
+                    new("opt-fixed", "Fixed Station", "Fixed Station"),
+                    new("opt-mobile", "Mobile", "Mobile")
+                },
+                RepeaterColumnOptions: new Dictionary<string, List<ConnectedFieldOptionDto>>(StringComparer.OrdinalIgnoreCase),
+                FieldKey: "station_class")
+        };
+
+        var renameMap = ComputationRuleFormSyncService.ComputeOptionRenames(before, after);
+
+        // Key-only predicate (no fieldId GUID!) must still receive the cascaded option rename
+        var keyOnlyConditionsJson = "{\"combinator\":\"AND\",\"predicates\":[{\"source\":\"field\",\"fieldKey\":\"station_class\",\"operator\":\"equals\",\"value\":\"Fixed\"}]}";
+        var (updatedJson, appliedCount) = ComputationRuleFormSyncService.ApplyOptionRenamesToConditions(keyOnlyConditionsJson, renameMap);
+
+        Assert.Equal(1, appliedCount);
+        Assert.NotNull(updatedJson);
+        Assert.Contains("Fixed Station", updatedJson);
+    }
 }

@@ -71,11 +71,23 @@ export function stripStaticVariantScopeFromField(field: FormField): FormField {
   if (parsedCond.applicantTypes && parsedCond.applicantTypes.length > 0) {
     runtimeOnly.applicantTypes = parsedCond.applicantTypes;
   }
+  if (parsedCond.elements && parsedCond.elements.length > 0) {
+    runtimeOnly.elements = parsedCond.elements;
+  }
+  if (parsedCond.services && parsedCond.services.length > 0) {
+    runtimeOnly.services = parsedCond.services;
+  }
+  if (parsedCond.serviceCodes && parsedCond.serviceCodes.length > 0) {
+    runtimeOnly.serviceCodes = parsedCond.serviceCodes;
+  }
 
   const hasRuntimeRules =
     Boolean(runtimeOnly.fieldDependencies?.length) ||
     Boolean(runtimeOnly.behaviorRules?.length) ||
-    Boolean(runtimeOnly.applicantTypes?.length);
+    Boolean(runtimeOnly.applicantTypes?.length) ||
+    Boolean(runtimeOnly.elements?.length) ||
+    Boolean(runtimeOnly.services?.length) ||
+    Boolean(runtimeOnly.serviceCodes?.length);
 
   return {
     ...field,
@@ -140,12 +152,19 @@ export function getAvailableMasterFieldsForVariant(
   const activeFieldKeys = new Set<string>();
   const activeSectionKeys = new Set<string>();
   const activeSectionTitles = new Set<string>();
+  const activeKeylessSectionTitles = new Set<string>();
 
   for (const f of activeVariantFields) {
     if (f.type === "section-header") {
-      if (f.sectionKey) activeSectionKeys.add(normToken(f.sectionKey));
+      const hasExplicitKey = typeof f.sectionKey === "string" && f.sectionKey.trim().length > 0;
+      if (hasExplicitKey) activeSectionKeys.add(normToken(f.sectionKey));
       const t = normSectionTitle(f.sectionTitle || f.label);
-      if (t) activeSectionTitles.add(t);
+      if (t) {
+        activeSectionTitles.add(t);
+        if (!hasExplicitKey) {
+          activeKeylessSectionTitles.add(t);
+        }
+      }
     } else if (f.type !== "divider") {
       activeFieldIds.add(f.id);
       if (f.fieldKey) activeFieldKeys.add(normToken(f.fieldKey));
@@ -154,18 +173,21 @@ export function getAvailableMasterFieldsForVariant(
 
   const groups: AvailableMasterSectionGroup[] = [];
   let currentSecKey = "general";
+  let currentHasExplicitSecKey = false;
   let currentSecTitle = "General Information";
   let currentSecHeaderId: string | null = null;
   let currentItems: AvailableMasterFieldItem[] = [];
 
   const flushGroup = () => {
     if (currentItems.length === 0) return;
+    const normTitle = normSectionTitle(currentSecTitle);
     const hasSectionOnVariant =
       currentSecHeaderId === null
         ? true
-        : activeSectionKeys.has(normToken(currentSecKey)) ||
-          (normSectionTitle(currentSecTitle).length > 0 &&
-            activeSectionTitles.has(normSectionTitle(currentSecTitle)));
+        : currentHasExplicitSecKey
+        ? activeSectionKeys.has(normToken(currentSecKey)) ||
+          (normTitle.length > 0 && activeKeylessSectionTitles.has(normTitle))
+        : normTitle.length > 0 && activeSectionTitles.has(normTitle);
 
     groups.push({
       sectionKey: currentSecKey,
@@ -180,7 +202,11 @@ export function getAvailableMasterFieldsForVariant(
   for (const mf of masterFields) {
     if (mf.type === "section-header") {
       flushGroup();
-      currentSecKey = mf.sectionKey || normSectionTitle(mf.sectionTitle || mf.label) || "section";
+      const explicitSecKey = typeof mf.sectionKey === "string" ? mf.sectionKey.trim() : "";
+      currentHasExplicitSecKey = explicitSecKey.length > 0;
+      currentSecKey = currentHasExplicitSecKey
+        ? explicitSecKey
+        : normSectionTitle(mf.sectionTitle || mf.label) || "section";
       currentSecTitle = mf.sectionTitle || mf.label || "Untitled Section";
       currentSecHeaderId = mf.id;
       continue;
@@ -235,7 +261,7 @@ function findMasterSectionForFieldIndex(
 
   return {
     header,
-    sectionKey: header?.sectionKey || "general",
+    sectionKey: header?.sectionKey?.trim() ?? "",
     sectionTitle: header?.sectionTitle || header?.label || "General Information",
     sectionFieldIdsBefore,
   };
@@ -249,20 +275,36 @@ function findSectionRangeInVariant(
   const targetKey = normToken(sectionKey);
   const targetTitle = normSectionTitle(sectionTitle);
 
-  for (let i = 0; i < variantFields.length; i++) {
-    const f = variantFields[i];
-    if (f?.type !== "section-header") continue;
+  const buildRange = (headerIndex: number) => {
+    let end = headerIndex + 1;
+    while (end < variantFields.length && variantFields[end]?.type !== "section-header") {
+      end++;
+    }
+    return { headerIndex, endIndex: end };
+  };
 
-    const keyMatches = targetKey.length > 0 && normToken(f.sectionKey) === targetKey;
-    const titleMatches =
-      targetTitle.length > 0 && normSectionTitle(f.sectionTitle || f.label) === targetTitle;
-
-    if (keyMatches || titleMatches) {
-      let end = i + 1;
-      while (end < variantFields.length && variantFields[end]?.type !== "section-header") {
-        end++;
+  // Pass 1: Prefer exact explicit sectionKey match
+  if (targetKey.length > 0) {
+    for (let i = 0; i < variantFields.length; i++) {
+      const f = variantFields[i];
+      if (f?.type !== "section-header") continue;
+      if (normToken(f.sectionKey) === targetKey) {
+        return buildRange(i);
       }
-      return { headerIndex: i, endIndex: end };
+    }
+  }
+
+  // Pass 2: Title fallback ONLY when at least one side lacks an explicit sectionKey
+  // (never merge two distinct sections that have different explicit sectionKeys)
+  if (targetTitle.length > 0) {
+    for (let i = 0; i < variantFields.length; i++) {
+      const f = variantFields[i];
+      if (f?.type !== "section-header") continue;
+      const candKey = normToken(f.sectionKey);
+      if (targetKey.length > 0 && candKey.length > 0) continue;
+      if (normSectionTitle(f.sectionTitle || f.label) === targetTitle) {
+        return buildRange(i);
+      }
     }
   }
 

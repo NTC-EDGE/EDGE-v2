@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -46,6 +47,19 @@ public class DuplicateFormCommandHandler : IRequestHandler<DuplicateFormCommand,
             CategorySelectionRequired = sourceForm.CategorySelectionRequired
         };
 
+        var existingKeys = await _formRepository.GetAllActiveFieldKeysAsync(cancellationToken);
+        var usedKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (existingKeys != null)
+        {
+            foreach (var entry in existingKeys)
+            {
+                if (!string.IsNullOrWhiteSpace(entry.FieldKey))
+                {
+                    usedKeys.Add(entry.FieldKey.Trim());
+                }
+            }
+        }
+
         foreach (var sourceSection in sourceForm.Sections)
         {
             var clonedSection = new FormSection
@@ -74,11 +88,13 @@ public class DuplicateFormCommandHandler : IRequestHandler<DuplicateFormCommand,
                 }
                 else
                 {
+                    var desiredSeed = !string.IsNullOrWhiteSpace(sourceField.Field?.FieldKey)
+                        ? sourceField.Field.FieldKey
+                        : sourceField.Field?.Label;
+                    var uniqueKey = FieldKeyHelper.GenerateUnique(desiredSeed, sourceSection.Key, usedKeys);
                     var clonedField = new Field
                     {
-                        FieldKey = !string.IsNullOrWhiteSpace(sourceField.Field?.FieldKey)
-                            ? FieldKeyHelper.Normalize($"{sourceField.Field.FieldKey}_{Guid.NewGuid().ToString("N")[..6]}")
-                            : FieldKeyHelper.Normalize($"{sourceField.Field?.Label}_{Guid.NewGuid().ToString("N")[..6]}"),
+                        FieldKey = uniqueKey,
                         Label = sourceField.Field?.Label ?? string.Empty,
                         FieldType = sourceField.Field?.FieldType ?? string.Empty,
                         ValidationRules = sourceField.Field?.ValidationRules,

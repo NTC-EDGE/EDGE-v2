@@ -9,6 +9,7 @@ import {
   insertMasterFieldIntoVariant,
   insertMasterSectionIntoVariant,
   isMasterPoolOnlyField,
+  stripStaticVariantScopeFromField,
 } from "../utils/masterFieldUtils";
 import {
   buildFormChangeSummary,
@@ -434,5 +435,71 @@ describe("Form Builder - Master Fields Repository & Service-Specific Picker", ()
     expect(variantNamesMatch("MOBILE PHONES (New)", "NON-MOBILE PHONES (New)")).toBe(false);
     expect(variantNamesMatch("Radio Station License (Renewal)", "Radio Station License - Microwave (Renewal)")).toBe(false);
     expect(variantNamesMatch("TVRO Registration Certificate (Commercial)", "TVRO Registration Certificate (Non-Commercial)")).toBe(false);
+  });
+
+  test("preserves elements, services, and serviceCodes when restoring Master fields and does not match sections by title when explicit keys differ", () => {
+    const restrictedField: FormField = {
+      id: "f-restricted-1",
+      fieldKey: "element_a_callsign",
+      type: "text",
+      label: "Element A Call Sign",
+      required: true,
+      condition: {
+        variants: ["__NONE__"],
+        excludedVariants: ["v-other"],
+        elements: ["Class A"],
+        services: ["Amateur Radio"],
+        serviceCodes: ["NTC_1_03"],
+      },
+      visibilityCondition: JSON.stringify({
+        variants: ["__NONE__"],
+        excludedVariants: ["v-other"],
+        elements: ["Class A"],
+        services: ["Amateur Radio"],
+        serviceCodes: ["NTC_1_03"],
+      }),
+    };
+
+    const stripped = stripStaticVariantScopeFromField(restrictedField);
+    expect(stripped.condition?.variants).toBeUndefined();
+    expect(stripped.condition?.excludedVariants).toBeUndefined();
+    expect(stripped.condition?.elements).toEqual(["Class A"]);
+    expect(stripped.condition?.services).toEqual(["Amateur Radio"]);
+    expect(stripped.condition?.serviceCodes).toEqual(["NTC_1_03"]);
+
+    // Two distinct branch sections sharing the title "Equipment Details" but with different explicit sectionKeys
+    const secBranchA: FormField = {
+      id: "sec-a",
+      type: "section-header",
+      label: "Equipment Details",
+      sectionTitle: "Equipment Details",
+      sectionKey: "fixed_equipment_details",
+      required: false,
+    };
+    const secBranchB: FormField = {
+      id: "sec-b",
+      type: "section-header",
+      label: "Equipment Details",
+      sectionTitle: "Equipment Details",
+      sectionKey: "mobile_equipment_details",
+      required: false,
+    };
+    const fieldInA: FormField = { id: "f-a", fieldKey: "fixed_power", type: "text", label: "Power", required: false };
+    const fieldInB: FormField = { id: "f-b", fieldKey: "mobile_units", type: "number", label: "Units", required: false };
+
+    const masterFields: FormField[] = [secBranchA, fieldInA, secBranchB, fieldInB];
+    const variantFields: FormField[] = [secBranchA, fieldInA];
+
+    // Variant has fixed_equipment_details ("Equipment Details"), NOT mobile_equipment_details
+    const available = getAvailableMasterFieldsForVariant(masterFields, variantFields, "New", "var-1");
+    expect(available).toHaveLength(1);
+    expect(available[0].sectionKey).toBe("mobile_equipment_details");
+    expect(available[0].isSectionMissingOnVariant).toBe(true);
+
+    // Restoring fieldInB MUST create secBranchB instead of merging into secBranchA
+    const inserted = insertMasterFieldIntoVariant(variantFields, masterFields, "f-b");
+    expect(inserted).not.toBeNull();
+    const secHeaders = (inserted?.fields ?? []).filter((f) => f.type === "section-header");
+    expect(secHeaders.map((h) => h.sectionKey)).toEqual(["fixed_equipment_details", "mobile_equipment_details"]);
   });
 });
